@@ -849,6 +849,10 @@ HERE="$ST_REPO/tools/test_workflow"
 CLAIM="$REPO/.test_run/lab.claim"; HANDOFF="$REPO/.test_run/lab.handoff"
 MANIFEST="$REPO/manifest.json"
 LAB_CONF="$ST_REPO/etc/ndtwin-lab.conf"
+# [Co-developed with claude code -- Adam] The heartbeat row reads this file; on a machine where a heartbeat
+# has run it is a real report whose age is printed in seconds, so two renders a second apart differ. A path in
+# the fixture that does not exist gives the constant "no report" line on every machine.
+HB_REPORT="$ST_REPO/run/ndtwin-lab/heartbeat.json"
 APP_NAMES="te"
 sudo() { return 0; }
 claim_line() { echo none; }
