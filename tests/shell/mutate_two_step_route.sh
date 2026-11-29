@@ -45,8 +45,10 @@ SOURCES=("$BINDING" "$STATS" "$PKG" "$CONVERT" "$ONESTEP" "$PREFLIGHT" "$NDT")
 PROXY_MODULES="tests.test_route_next_table tests.test_ryu_flow_stats tests.test_flow_stats_route \
 tests.test_route_binding tests.test_app_package tests.test_declared_links"
 TOOLS_MODULES="test_route_next_table_flag test_convert test_one_step test_preflight"
+#: ndt's help text is checked from tests/python (ndt is outside tools/p4_exercise).
+HELP_TEST="tests/python/test_ndt_help_route_role.py"
 #: The modules this work added: every test in them must be seen red by some mutation.
-NEW_MODULES="tests.test_route_next_table test_route_next_table_flag"
+NEW_MODULES="tests.test_route_next_table test_route_next_table_flag test_ndt_help_route_role"
 
 # The interpreter: a worktree has no venv of its own, so the main worktree is consulted, asked of
 # git rather than spelled as somebody's home directory. Override with PROXY_PY= .
@@ -85,6 +87,8 @@ lay_out() {   # $1 = a directory to become a repo-shaped copy
     cp -r "$REPO/p4_proxy/p4_src/build" "$d/p4_proxy/p4_src/" 2>/dev/null
     cp -r "$REPO/tools/p4_exercise" "$d/tools/"
     cp "$NDT" "$d/tools/test_workflow/ndt"
+    mkdir -p "$d/tests/python"
+    cp "$REPO/$HELP_TEST" "$d/$HELP_TEST"
     ln -s "$REPO/setting" "$d/setting"
     ln -s "$REPO/doc" "$d/doc"
     find "$d" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
@@ -93,7 +97,7 @@ lay_out() {   # $1 = a directory to become a repo-shaped copy
 # Both suites, one transcript. PYTHONDONTWRITEBYTECODE so a mutant can never be run from a .pyc of
 # its unmutated self. rc is 124 if either run timed out.
 run_against() {
-    local d="$1" rc1 rc2
+    local d="$1" rc1 rc2 rc3
     ( cd "$d/p4_proxy" && HOME="$d/home" TMPDIR="$d/tmp" PYTHONPATH="$d/p4_proxy" \
         PYTHONDONTWRITEBYTECODE=1 timeout 300 "$PY" -m unittest $PROXY_MODULES -v 2>&1 )
     rc1=$?
@@ -101,8 +105,11 @@ run_against() {
         timeout 300 env -u NDTWIN_TUTORIALS_DIR -u NDTWIN_P4DEV_VENV \
         "$PY" -m unittest $TOOLS_MODULES -v 2>&1 )
     rc2=$?
-    if [[ $rc1 -eq 124 || $rc2 -eq 124 ]]; then return 124; fi
-    [[ $rc1 -eq 0 && $rc2 -eq 0 ]]
+    ( cd "$d/tests/python" && HOME="$d/home" TMPDIR="$d/tmp" PYTHONDONTWRITEBYTECODE=1 \
+        timeout 300 "$PY" -m unittest test_ndt_help_route_role -v 2>&1 )
+    rc3=$?
+    if [[ $rc1 -eq 124 || $rc2 -eq 124 || $rc3 -eq 124 ]]; then return 124; fi
+    [[ $rc1 -eq 0 && $rc2 -eq 0 && $rc3 -eq 0 ]]
 }
 
 red_ids() {   # the ids of every FAIL/ERROR in a transcript, one per line
@@ -164,7 +171,7 @@ gate_baseline_skips \
     <<<"$base_out" || exit 2
 
 NEW_IDS="$BK/new_ids.txt"
-( cd "$base/p4_proxy" && PYTHONPATH="$base/p4_proxy:$base/tools/p4_exercise/tests" \
+( cd "$base/p4_proxy" && PYTHONPATH="$base/p4_proxy:$base/tools/p4_exercise/tests:$base/tests/python" \
     HOME="$base/home" TMPDIR="$base/tmp" PYTHONDONTWRITEBYTECODE=1 \
     "$PY" - $NEW_MODULES > "$NEW_IDS.raw" <<'PY'
 import importlib, sys, unittest
@@ -929,6 +936,12 @@ m=$(mutant n_help "$NDT" \
     '--role-ipv4-route [owner=,]table=,match_field=,action=,dst_mac=,port=')
 report "F7: ndt's help does not list the next keys" "$m" \
        "TheNdtHelpNamesTheNextKeysTest.test_the_up_help_lists_the_next_table_keys"
+
+m=$(mutant n_help_read_only "$NDT" \
+    '                                     parameter); read-only, owner package' \
+    '                                     parameter)')
+report "F8: ndt's help does not say the next-hop shape is read-only" "$m" \
+       "TheNdtHelpNamesTheNextKeysTest.test_the_up_help_says_the_next_table_shape_is_read_only"
 
 # --- negative controls: edits no suite specifies, which must stay GREEN -------------------------
 
