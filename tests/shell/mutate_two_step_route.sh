@@ -527,8 +527,8 @@ report "J12b: a route row with NoAction is joined as if it set the next id" "$m"
 m=$(mutant j_drop_route "$STATS" \
     '        if action.get("name") == binding.action and next_id is not None:' \
     '        if action.get("name") in (binding.action, "HopIngress.discard") and next_id is not None:')
-report "J12c: a route row with a drop action is joined as if it set the next id" "$m" \
-       "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_route_row_with_a_drop_action_is_not_read_as_a_drop_either"
+report "J12c: a route row with another action is joined as if it set the next id" "$m" \
+       "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_route_row_with_an_action_neither_bound_nor_a_drop_is_counted"
 
 m=$(mutant j_next_id_zero "$STATS" \
     '        if action.get("name") == binding.action and next_id is not None:' \
@@ -644,7 +644,7 @@ m=$(mutant j_match_field "$STATS" \
     forwarding_actions = {name: binding.next_port_param for name in binding.next_actions}' \
     '    forwarding_actions = {name: binding.next_port_param for name in binding.next_actions}')
 report "J17: the route match field is not read back as nw_dst" "$m" \
-       "TheJoinRendersThePortTheNextRowSetsTest.test_the_listed_row_is_the_route_rows_match_and_priority"
+       "TheJoinRendersThePortTheNextRowSetsTest.test_the_listed_row_is_the_route_rows_match_at_its_prefix_length"
 
 m=$(mutant j_shared_vocabulary "$STATS" \
     '    field_to_ryu = dict(FIELD_TO_RYU)
