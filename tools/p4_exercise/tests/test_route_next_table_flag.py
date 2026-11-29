@@ -7,7 +7,8 @@ The flag writes the second shape of `roles.ipv4_route` into package.json (`param
 `next` block); conversion, `ndt up p4 --app` and pre-flight then say what was declared, in one
 line each. The fixture is p4_proxy/tests/fixtures/two_step_route (route -> nexthop, next ids that
 are not port numbers). What a one-step role prints is pinned by test_convert, test_one_step and
-test_preflight and does not move.
+test_preflight and by TheOneStepFlagSaysWhatItSaidTest below. ndt's help text is checked by
+tests/python/test_ndt_help_route_role.py, since ndt is outside tools/p4_exercise.
 """
 
 from __future__ import annotations
@@ -289,15 +290,6 @@ class PreflightOnAChainPackageTest(unittest.TestCase):
         status, _label, detail = self.row("roles")
         self.assertEqual(status, preflight.FAIL)
         self.assertIn("read-only", detail)
-
-
-class TheNdtHelpNamesTheNextKeysTest(unittest.TestCase):
-    def test_the_up_help_lists_the_next_table_keys(self):
-        with open(os.path.join(common.REPO, "tools", "test_workflow", "ndt"), encoding="utf-8") as fh:
-            text = fh.read()
-        needle = ("--role-ipv4-route [owner=,]table=,match_field=,action=,"
-                  "(dst_mac=|next_id=,next_table=,next_match_field=),port=")
-        self.assertTrue(needle in text, f"ndt's help does not say {needle!r}")
 
 
 if __name__ == "__main__":
