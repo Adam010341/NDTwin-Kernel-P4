@@ -76,6 +76,44 @@ class TheOneStepFlagSaysWhatItSaidTest(unittest.TestCase):
                       one_step.report_lines(result))
 
 
+class TheUnknownKeyTextTest(unittest.TestCase):
+    """The unknown-key text names the next-hop keys only for a flag that is reaching for them.
+
+    Two conditions each way: the flag carries a next-hop key, and the unknown key starts with
+    `next`. Neither: the one-step text, pinned above byte for byte."""
+
+    def refused(self, text):
+        with self.assertRaises(convert.ConversionError) as caught:
+            convert.parse_role_flag(text)
+        return str(caught.exception)
+
+    LONG = ("--role-ipv4-route: unknown key {key!r}; the keys are ['owner', 'table', "
+            "'match_field', 'action', 'dst_mac', 'port'], or ['next_id', 'next_table', "
+            "'next_match_field'] in place of 'dst_mac'")
+
+    def test_neither_condition_gives_the_one_step_text(self):
+        self.assertEqual(
+            self.refused("table=a,dst_mac=d,colour=f"),
+            "--role-ipv4-route: unknown key 'colour'; the keys are ['owner', 'table', "
+            "'match_field', 'action', 'dst_mac', 'port']")
+
+    def test_a_mistyped_next_key_alone_is_told_the_next_keys_too(self):
+        self.assertEqual(self.refused("table=a,dst_mac=d,next_tabel=f"),
+                         self.LONG.format(key="next_tabel"))
+
+    def test_an_unknown_key_beside_a_next_key_is_told_the_next_keys_too(self):
+        self.assertEqual(self.refused("table=a,next_id=b,colour=c"),
+                         self.LONG.format(key="colour"))
+
+    def test_both_conditions_give_the_long_text(self):
+        self.assertEqual(self.refused("table=a,next_id=b,next_tabel=c"),
+                         self.LONG.format(key="next_tabel"))
+
+    def test_a_next_key_after_the_unknown_one_counts_too(self):
+        self.assertEqual(self.refused("table=a,colour=c,next_id=b"),
+                         self.LONG.format(key="colour"))
+
+
 class TheNextTableFlagTest(unittest.TestCase):
     """parse_role_flag: the second shape, and what it refuses."""
 

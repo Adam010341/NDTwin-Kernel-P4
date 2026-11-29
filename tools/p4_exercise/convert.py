@@ -942,13 +942,19 @@ def parse_role_flag(text, owner=None):
         raise ConversionError("--role-ipv4-route needs table=,match_field=,action=,"
                               "dst_mac=,port= (and optionally owner=)")
     values = {}
+    # [Co-developed with claude code -- Adam] A flag that already carries a next-hop key, or a
+    # mistyped key that starts with `next`, is also told the next-hop keys; every other flag gets
+    # the one-step text it always got, byte for byte.
+    spelled = {part.split("=", 1)[0].strip() for part in text.split(",")}
     for part in text.split(","):
         if "=" not in part:
             raise ConversionError(f"--role-ipv4-route: {part!r} is not key=value")
         key, value = (x.strip() for x in part.split("=", 1))
         if key not in ROLE_FLAG_KEYS + ROLE_FLAG_NEXT_KEYS:
-            raise ConversionError(f"--role-ipv4-route: unknown key {key!r}; the keys are "
-                                  f"{list(ROLE_FLAG_KEYS)}")
+            keys = f"{list(ROLE_FLAG_KEYS)}"
+            if spelled & set(ROLE_FLAG_NEXT_KEYS) or key.startswith("next"):
+                keys += f", or {list(ROLE_FLAG_NEXT_KEYS)} in place of 'dst_mac'"
+            raise ConversionError(f"--role-ipv4-route: unknown key {key!r}; the keys are {keys}")
         if key in values:
             raise ConversionError(f"--role-ipv4-route: {key!r} is given twice")
         if not value:
