@@ -582,9 +582,15 @@ except ndtwin.LinkNotRestored as err:      # the link may still be cut
     print("not restored:", err.still_cut, err.remedy)
 ```
 
-Not yet verified on a live fabric: `k.link_down` and `k.restore_link` have been tested only
-against an in-process fake kernel, and no link cut on a P4 fabric has been recorded (see "P4 and
-OVS fabrics" below for what is not measured on bmv2).
+Run on a live fabric on 2026-11-29: on a bmv2 fabric under Mininet, running two different P4
+programs, `k.link_down` cut a link between two switches for 10 s. `tc qdisc show` listed `netem ...
+loss 100%` on the interface at each end, the twin showed both directions of the link as `declared`
+down, and after the block both netems and the declaration were gone. Ctrl-C during the block left no
+declared link and no netem. A link left declared down by an app killed with `kill -9` was refused
+by the next run of the app's `k.link_down` (`Refused`, naming `k.restore_link`), and the loop under
+"What a killed app or a restarted kernel leaves behind" below then withdrew it with
+`k.restore_link` and removed both netems. None of this has been run on an OVS fabric; see "P4 and
+OVS fabrics" below for what is not measured on bmv2.
 
 Entering sends `POST /ndt/inject_link_failure` (§2b) once. The kernel declares both directions of
 the link down in the twin and, on a Mininet deployment, attaches `netem loss 100%` to the
@@ -713,9 +719,11 @@ nothing: `cut.on_wire` is `False` and `cut.why` says so.
 **P4 and OVS fabrics.** The routes do not depend on the data plane: the kernel decides only by
 its deployment mode, and a Mininet fabric, OVS (`ndt up`) or bmv2 (`ndt up p4`), names its
 interfaces `<bridge>-eth<port>` from its topology file. A cut was measured on the OVS fabric
-(§2b: LLDP stops crossing the link and the controller reports it down). On bmv2 it has not been
-measured: whether bmv2 stops forwarding on the cut interfaces as OVS does, and what the P4 proxy
-then reports, only a run on that fabric shows. Outside Mininet nothing is cut (`on_wire` `False`).
+(§2b: LLDP stops crossing the link and the controller reports it down). On bmv2, runs of
+2026-11-29 showed the netem on both ends and the link declared down in the twin. Cuts of 10 s were
+run; whether bmv2 stops forwarding on the cut interfaces as OVS does was not told apart from the
+effect of a switch power-off, and what the P4 proxy reports for a longer cut was not run. Outside
+Mininet nothing is cut (`on_wire` `False`).
 The kernel does not check the lock (`k.lock`) on these routes.
 
 ## Tests

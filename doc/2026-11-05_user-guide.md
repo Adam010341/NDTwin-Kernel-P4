@@ -10,7 +10,7 @@ applications against it and take it down again.
 
 | You want | Read |
 |---|---|
-| Build the kernel | [README](../README.md#build) |
+| Build the kernel | [README, Getting started](../README.md#getting-started) |
 | Install and run a lab (this guide) | this file |
 | The REST API the kernel serves on port 8000 | [2026-01-02_ndt_api.md](2026-01-02_ndt_api.md) |
 | Run your own P4 program in the lab | [2026-10-31_p4-app-guide.md](2026-10-31_p4-app-guide.md) |
@@ -25,7 +25,8 @@ checkout. It also writes three one-line files in `p4_proxy/mininet/` (`host_coun
 
 ## 2. Install and build
 
-1. Build the kernel as the [README](../README.md#build) describes. `ndt` refuses to bring a lab up
+1. Build the kernel as the NDTwin website describes (the README's
+   [Getting started](../README.md#getting-started) links to it). `ndt` refuses to bring a lab up
    without `build/bin/ndtwin_kernel`.
 2. Install the software the fabric runs on. The installation and user manuals at
    <https://ndtwin.org/> list it; in short:
