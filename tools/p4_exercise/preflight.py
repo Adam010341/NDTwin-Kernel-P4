@@ -602,6 +602,22 @@ def suggestion_detail(suggestion):
               "--role-ipv4-route takes them out)")
 
 
+def _chain_rows(report, route_binding, bound):
+    """The rows for a route through a next-hop table: what every switch resolved to, and the next
+    table's actions the twin does not follow. [Co-developed with claude code -- Adam]"""
+    first = bound[0][1]
+    report.ok("roles.ipv4_route resolves",
+              f"{len(bound)} switch(es): {route_binding.describe_chain(first)}")
+    if first.next_unfollowed:
+        names = sorted(n.rsplit(".", 1)[-1] for n in first.next_unfollowed)
+        one = len(names) == 1
+        report.note("roles.ipv4_route not followed",
+                    f"{first.next_table}'s {', '.join(names)} take{'s' if one else ''} no "
+                    f"parameter {first.next_port_param!r}: a route whose next id names a row "
+                    f"with {'that action' if one else 'one of those actions'} is left out of "
+                    f"/stats/flow and counted in unrendered_entries")
+
+
 def _check_roles(report, package_dir, package, model, pipeline_p4info, referenced):
     """`roles`: its shape, every foreign switch's binding, and the owned table's entries."""
     import json as _json
@@ -674,6 +690,8 @@ def _check_roles(report, package_dir, package, model, pipeline_p4info, reference
             report.bad("", extra)
         if len(problems) > 4:
             report.bad("", f"... and {len(problems) - 4} more")
+    elif bound[0][1].next_table is not None:
+        _chain_rows(report, route_binding, bound)
     else:
         first = bound[0][1]
         report.ok("roles.ipv4_route resolves",

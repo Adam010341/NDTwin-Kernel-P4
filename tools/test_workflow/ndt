@@ -14509,9 +14509,13 @@ usage: ndt <command>
                                      topology names that switch's own program
                                      (default: the Makefile's DEFAULT_PROG, else
                                      the one .p4 at the exercise's top)
-                  --role-ipv4-route [owner=,]table=,match_field=,action=,dst_mac=,port=
+                  --role-ipv4-route [owner=,]table=,match_field=,action=,(dst_mac=|next_id=,next_table=,next_match_field=),port=
                                      the forwarding table, written out; wins over
-                                     the auto-filled one
+                                     the auto-filled one. With next_id=,next_table=,
+                                     next_match_field= in place of dst_mac=, the route
+                                     action sets a next id and a next-hop table turns
+                                     it into the port (port= is that table's port
+                                     parameter); read-only, owner package
                   --table-owner ndtwin
                                      NDTwin owns the forwarding table and writes it;
                                      the exercise's match entries for that table are
