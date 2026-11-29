@@ -584,31 +584,31 @@ report "J15: the listed row carries the next row's counters and priority" "$m" \
 m=$(mutant j_priority "$STATS" \
     '        joined = dict(route, action=listed, priority=int(dst.get("prefix_len") or 0))' \
     '        joined = dict(route, action=listed)')
-report "R1: a listed route keeps P4 priority 0 instead of its prefix length" "$m" \
+report "J20: a listed route keeps P4 priority 0 instead of its prefix length" "$m" \
        "TheJoinRendersThePortTheNextRowSetsTest.test_a_host_route_is_listed_above_its_covering_prefix"
 
 m=$(mutant j_age_priority "$STATS" \
     '               install_times.age_seconds(dpid, route.get("table"), route.get("priority"),' \
     '               install_times.age_seconds(dpid, route.get("table"), 32,')
-report "R1b: the install age is looked up under the listed priority, not the row's own" "$m" \
+report "J21: the install age is looked up under the listed priority, not the row's own" "$m" \
        "TheJoinRendersThePortTheNextRowSetsTest.test_the_install_age_is_looked_up_under_the_route_rows_own_priority"
 
 m=$(mutant j_dst_guard "$STATS" \
     '        dst = (route.get("match") or {}).get(binding.match_field) or {}' \
     '        dst = route["match"][binding.match_field]')
-report "R3a: a route row without its match field stops the render" "$m" \
+report "J22: a route row without its match field stops the render" "$m" \
        "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_route_row_whose_match_cannot_be_said_is_counted"
 
 m=$(mutant j_drop_listed "$STATS" \
     '        if (action.get("name") or "").rsplit(".", 1)[-1] == "drop":' \
     '        if False:')
-report "R2b: a route row with a drop action is counted, not listed as a drop" "$m" \
+report "J23: a route row with a drop action is counted, not listed as a drop" "$m" \
        "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_route_row_with_a_drop_action_is_listed_as_a_drop"
 
 m=$(mutant j_noaction_as_drop "$STATS" \
     '        if (action.get("name") or "").rsplit(".", 1)[-1] == "drop":' \
     '        if (action.get("name") or "").rsplit(".", 1)[-1] in DROP_ACTION_NAMES:')
-report "R2b2: a route row with NoAction is listed as a drop" "$m" \
+report "J24: a route row with NoAction is listed as a drop" "$m" \
        "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_route_row_that_sets_no_next_id_is_not_read_as_a_drop"
 
 m=$(mutant j_any_table_next "$STATS" \
@@ -618,7 +618,7 @@ m=$(mutant j_any_table_next "$STATS" \
     '        if False:
             continue
         # A default row has no match, so it names no next id.')
-report "R2c: rows of another table on the same key fill the next-id map" "$m" \
+report "J25: rows of another table on the same key fill the next-id map" "$m" \
        "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_row_of_another_table_on_the_same_key_is_ignored_and_counted"
 
 m=$(mutant j_vocabulary "$STATS" \
@@ -626,13 +626,13 @@ m=$(mutant j_vocabulary "$STATS" \
         # [Co-developed with claude code -- Adam] A route through a next-hop table: its route' \
     '    if False:
         # [Co-developed with claude code -- Adam] A route through a next-hop table: its route')
-report "R2d: the one-step vocabulary takes a chain's route action" "$m" \
+report "J26: the one-step vocabulary takes a chain's route action" "$m" \
        "AOneStepBindingIsNotJoinedTest.test_a_chain_bindings_vocabulary_does_not_take_its_route_action"
 
 m=$(mutant j_hop_action_guard "$STATS" \
     '        hop_action = (hop or {}).get("action") or {}' \
     '        hop_action = (hop or {}).get("action")')
-report "R3b: a route with no next row stops the render" "$m" \
+report "J27: a route with no next row stops the render" "$m" \
        "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_a_route_whose_next_id_has_no_next_row_is_counted"
 
 m=$(mutant j_unsaid_match "$STATS" \
@@ -664,7 +664,7 @@ report "J19: the join writes the route field into the shared vocabulary" "$m" \
 m=$(mutant j_no_action "$STATS" \
     '        action = route.get("action") or {}' \
     '        action = route.get("action")')
-report "R3: a route row read back with no action stops the render" "$m" \
+report "J28: a route row read back with no action stops the render" "$m" \
        "WhatTheJoinCannotFollowIsLeftOutAndCountedTest.test_rows_the_join_cannot_read_are_counted_and_never_raise"
 
 m=$(mutant j_forwarding "$STATS" \
