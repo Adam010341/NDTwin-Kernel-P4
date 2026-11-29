@@ -62,21 +62,33 @@ PY
     echo "$d"
 }
 
-report() {   # $1 = label, $2 = shadow dir, $3 = the check that MUST go red
-    local out rc
+# [Co-developed with claude code -- Adam]
+# The suite's section 0 cannot run its strongest check (an exported NTG_DIR is replaced by the helper's own
+# value) on a machine where an accepted /etc/ndtwin-lab.conf is in force: it prints a note saying so and
+# asserts only that the value is not the exported one. CONF_IN_FORCE is read from the baseline's own output
+# below. A mutant that names a second check ($4) is judged on that one when it is set; with no note, or with
+# no second check named, the named check ($3) is the only one that counts, as before.
+CONF_IN_FORCE=0
+CONF_NOTE='is in force here'
+
+report() {   # $1 = label, $2 = shadow dir, $3 = the check that MUST go red, $4 = optional: the check that must go red instead while the machine's config is in force
+    local out rc want="$3" why=""
     if [[ "$2" == ANCHOR-FAILED ]]; then
         printf '  SURVIVED %-60s (anchor did not apply -- not a skip)\n' "$1"
         SURVIVORS=$((SURVIVORS+1)); return
+    fi
+    if [[ -n "${4:-}" && "$CONF_IN_FORCE" -eq 1 ]]; then
+        want="$4"; why="; the machine's config is in force, so its check stands in"
     fi
     out="$(run_suite "$2")"; rc=$?
     if [[ "$rc" -eq 0 ]]; then
         printf '  SURVIVED %-60s (suite stayed green)\n' "$1"
         SURVIVORS=$((SURVIVORS+1)); return
     fi
-    if grep -qF "FAILED   $3" <<<"$out"; then
-        printf '  caught   %-60s (%s went red)\n' "$1" "$3"; CAUGHT=$((CAUGHT+1))
+    if grep -qF "FAILED   $want" <<<"$out"; then
+        printf '  caught   %-60s (%s went red%s)\n' "$1" "$want" "$why"; CAUGHT=$((CAUGHT+1))
     else
-        printf '  SURVIVED %-60s (red, but NOT on the named check)\n' "$1"
+        printf '  SURVIVED %-60s (red, but NOT on the named check%s)\n' "$1" "$why"
         grep 'FAILED' <<<"$out" | head -3 | sed 's/^/             /'
         SURVIVORS=$((SURVIVORS+1))
     fi
@@ -84,8 +96,13 @@ report() {   # $1 = label, $2 = shadow dir, $3 = the check that MUST go red
 
 echo "baseline (the shadow copies, unmutated -- must be green before any mutation):"
 base="$(shadow_of base)"
-run_suite "$base" | tail -1 | sed 's/^/  /'
-run_suite "$base" >/dev/null 2>&1 || { echo "  refused: the shadow baseline is RED"; run_suite "$base" | grep FAILED | head -5; exit 2; }
+BASE_OUT="$(run_suite "$base")"; BASE_RC=$?
+tail -1 <<<"$BASE_OUT" | sed 's/^/  /'
+[[ "$BASE_RC" -eq 0 ]] || { echo "  refused: the shadow baseline is RED"; grep FAILED <<<"$BASE_OUT" | head -5; exit 2; }
+if grep -qF "$CONF_NOTE" <<<"$BASE_OUT"; then
+    CONF_IN_FORCE=1
+    echo "  the machine's /etc/ndtwin-lab.conf is in force here (the baseline says so): M3 is judged on its second check"
+fi
 echo
 
 echo "mutants -- the old behaviour must not come back:"
@@ -109,7 +126,8 @@ m=$(mutant m3 "$LAB" \
     'NTG_DIR=$LAB_DEFAULT_NTG_DIR' \
     'NTG_DIR="${NTG_DIR:-$LAB_DEFAULT_NTG_DIR}"')
 report "M3: the caller's environment chooses NTG_DIR" "$m" \
-       "🔴 an exported NTG_DIR is replaced by the helper's own value"
+       "🔴 an exported NTG_DIR is replaced by the helper's own value" \
+       "  and that value is not the exported one"
 
 # A refusal that does not fire: the pane starts and dies, and ndt up waits 180 s.
 m=$(mutant m4 "$LAB" \
