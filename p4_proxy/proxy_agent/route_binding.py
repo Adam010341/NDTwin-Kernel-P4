@@ -67,6 +67,13 @@ DEFAULT_OWNER = OWNER_PACKAGE
 #: with these same tuples; they are here because `resolve` is handed the same dict.
 ROLE_KEYS = ("owner", "table", "match_field", "action", "params")
 PARAM_KEYS = ("dst_mac", "port")
+#: The second shape: a route through one next-hop table. `params` is exactly NEXT_PARAM_KEYS and
+#: the role carries a `next` object of exactly NEXT_KEYS. app_package spells both tuples again,
+#: for the reason it spells the two above. [Co-developed with claude code -- Adam]
+NEXT_KEYS = ("table", "match_field", "port")
+NEXT_PARAM_KEYS = ("next_id",)
+#: How a next-hop table matches the next id the route action set.
+NEXT_MATCH_TYPE = "EXACT"
 
 #: What a destination route's match must be: one LPM field, 32 bits wide.
 ROUTE_MATCH_TYPE = "LPM"
@@ -103,10 +110,28 @@ class RouteBinding:
     owner: str
     source: str
     port_bitwidth: int = 9
+    #: [Co-developed with claude code -- Adam] A route through a next-hop table (`_resolve_via_next`)
+    #: also names that table and how to follow it; a one-step binding leaves all of these at their
+    #: defaults. `next_actions` are the next table's actions that take `next_port_param` (the
+    #: port a joined route row is listed with), `next_unfollowed` the ones that do not. Such a
+    #: binding has no `dst_mac_param` or `port_param` (None): NDTwin writes no route through it,
+    #: and `port_bitwidth` is the narrowest width the followed actions give their port.
+    next_table: Optional[str] = None
+    next_match_field: Optional[str] = None
+    next_id_param: Optional[str] = None
+    next_id_bitwidth: int = 0
+    next_port_param: Optional[str] = None
+    next_actions: frozenset = frozenset()
+    next_unfollowed: frozenset = frozenset()
 
     @property
     def port_bytes(self) -> int:
         return (int(self.port_bitwidth) + 7) // 8
+
+    @property
+    def next_port_bitwidth(self) -> int:
+        """The followed actions' port width, or 0 for a one-step binding."""
+        return int(self.port_bitwidth) if self.next_table is not None else 0
 
 
 #: 🔴 THE ONLY PLACE THESE FIVE NAMES ARE SPELLED FOR A ROUTE WRITE. They are ndtwin_switch.p4's
@@ -227,10 +252,15 @@ def resolve(role, p4info, max_port=None, where="roles.ipv4_route"):
     Names may be given as the p4info's full name or its alias -- tutorials' own helper accepts
     both -- and the binding always carries the FULL name, which is what read_table_entries
     reports back, so the renderer and the install-time record compare like with like.
+
+    A role that carries a `next` block is the second shape, a route through one next-hop table,
+    and is resolved by `_resolve_via_next`. [Co-developed with claude code -- Adam]
     """
     problems = []
     if not isinstance(role, dict):
         raise RouteBindingError(f"{where}: must be an object, got {type(role).__name__}")
+    if "next" in role:
+        return _resolve_via_next(role, p4info, max_port, where)
     # [Co-developed with claude code -- Adam] A role that names no owner is DEFAULT_OWNER's.
     role = dict(role, owner=role.get("owner", DEFAULT_OWNER))
     missing = [k for k in ROLE_KEYS if k not in role]
@@ -321,6 +351,202 @@ def resolve(role, p4info, max_port=None, where="roles.ipv4_route"):
                         action=action.preamble.name, dst_mac_param=dst_mac.name,
                         port_param=port.name, owner=owner, source=SOURCE_PACKAGE,
                         port_bitwidth=int(port.bitwidth))
+
+
+# --- the second shape: a route through one next-hop table ----------------------------------------
+# [Co-developed with claude code -- Adam]
+#
+# ONOS fabric.p4 routes in two steps: routing_v4 matches the destination and its action only sets a
+# next id; next.simple matches that id and its action sets the egress port. The role then names both:
+#
+#     "params": {"next_id": <the route action's parameter that carries the next id>},
+#     "next": {"table": <the next-hop table>, "match_field": <its key>, "port": <the port parameter>}
+#
+# and the renderer lists each route row with the port its next row sets (ryu_flow_stats
+# `_render_via_next`). It is read-only: owner `package` only, so every NDTwin route write is refused
+# before anything is built, and nothing here has to say how a next id would be written.
+#
+# Refused here rather than shown wrong: an action-profile or selector next table (its rows read
+# back with no action, so there is no port to follow), a next key that is not one EXACT field as
+# wide as the next id, a route action with any parameter besides the next id, and a next table none
+# of whose actions take the port parameter. A next action without the port parameter is allowed (`next_unfollowed`):
+# a route that reaches one of its rows is left out of /stats/flow and counted.
+
+
+def _is_default_only(ref):
+    """Whether a table's action ref is @defaultonly: never the action of a match row."""
+    from p4.config.v1 import p4info_pb2  # local: keep this module importable without protobuf
+
+    return int(ref.scope) == p4info_pb2.ActionRef.DEFAULT_ONLY
+
+
+def _resolve_via_next(chain, p4info, max_port, where):
+    """`resolve` for a role with a `next` block: a RouteBinding naming both tables, or
+    RouteBindingError listing every mismatch. See the block above. The route table is checked
+    with the one-step shape's sentences."""
+    chain = dict(chain, owner=chain.get("owner", DEFAULT_OWNER))
+    absent = [k for k in ROLE_KEYS + ("next",) if k not in chain]
+    if absent:
+        raise RouteBindingError(f"{where}: missing {absent}")
+    hop_params, hop = chain["params"], chain["next"]
+    if not isinstance(hop_params, dict) or sorted(hop_params) != sorted(NEXT_PARAM_KEYS):
+        raise RouteBindingError(f"{where}.params: a route through a next-hop table names exactly "
+                                f"{list(NEXT_PARAM_KEYS)}")
+    if not isinstance(hop, dict):
+        raise RouteBindingError(f"{where}.next: must be an object, got {type(hop).__name__}")
+    reserved = sorted(set(hop) - set(NEXT_KEYS))
+    if reserved:
+        raise RouteBindingError(
+            "; ".join(f"{where}.next.{k}: reserved" for k in reserved)
+            + f"; this format follows one next-hop table, named by {list(NEXT_KEYS)} alone")
+    if sorted(hop) != sorted(NEXT_KEYS):
+        raise RouteBindingError(f"{where}.next: must carry exactly {list(NEXT_KEYS)}")
+    if chain["owner"] not in OWNERS:
+        raise RouteBindingError(f"{where}.owner: must be one of {list(OWNERS)}, "
+                                f"got {chain['owner']!r}")
+    if chain["owner"] != OWNER_PACKAGE:
+        raise RouteBindingError(
+            f"{where}.owner: a route through a next-hop table is read-only in this format: NDTwin "
+            f"computes flow paths from it and writes none of it, so its owner is "
+            f"{OWNER_PACKAGE!r}, not {chain['owner']!r}")
+
+    faults = []
+    routes = _by_name(p4info.tables, chain["table"])
+    if routes is None:
+        raise RouteBindingError(
+            f"{where}.table: {chain['table']!r} is not a table of this pipeline "
+            f"(it has: {sorted(t.preamble.name for t in p4info.tables)[:8]})")
+    if int(routes.implementation_id) != 0:
+        faults.append(
+            f"{where}.table: {routes.preamble.name} is implemented with an action profile or "
+            f"selector; its rows read back with no action, so the next id they set cannot be read")
+    dst = next((f for f in routes.match_fields if f.name == chain["match_field"]), None)
+    if dst is None:
+        faults.append(
+            f"{where}.match_field: {routes.preamble.name} has no match field "
+            f"{chain['match_field']!r} (it matches on {[f.name for f in routes.match_fields]})")
+    else:
+        if _match_type_name(dst) != ROUTE_MATCH_TYPE:
+            faults.append(
+                f"{where}.match_field: {routes.preamble.name}.{dst.name} is a "
+                f"{_match_type_name(dst)} match; a destination route is an {ROUTE_MATCH_TYPE} "
+                f"match")
+        if int(dst.bitwidth) != ROUTE_MATCH_BITWIDTH:
+            faults.append(
+                f"{where}.match_field: {routes.preamble.name}.{dst.name} is {dst.bitwidth} bits; "
+                f"an IPv4 destination is {ROUTE_MATCH_BITWIDTH}")
+        if len(routes.match_fields) > 1:
+            faults.append(
+                f"{where}.table: {routes.preamble.name} matches on "
+                f"{[f.name for f in routes.match_fields]}; a route table matches on the "
+                f"destination alone")
+
+    setter = _by_name(p4info.actions, chain["action"])
+    nid = None
+    if setter is None:
+        faults.append(f"{where}.action: {chain['action']!r} is not an action of this pipeline")
+    else:
+        if setter.preamble.id not in {ref.id for ref in routes.action_refs}:
+            faults.append(
+                f"{where}.action: {setter.preamble.name} is not one of "
+                f"{routes.preamble.name}'s actions")
+        takes = {p.name: p for p in setter.params}
+        nid = takes.get(hop_params["next_id"])
+        if nid is None:
+            faults.append(
+                f"{where}.params.next_id: {setter.preamble.name} has no parameter "
+                f"{hop_params['next_id']!r} (it takes {sorted(takes)})")
+        elif int(nid.bitwidth) <= 0:
+            faults.append(
+                f"{where}.params.next_id: {setter.preamble.name}.{nid.name} has no width in "
+                f"this p4info, so its value cannot be compared")
+            nid = None
+        besides = sorted(set(takes) - {hop_params["next_id"]})
+        if besides:
+            faults.append(
+                f"{where}.action: {setter.preamble.name} also takes {besides}; a route through a "
+                f"next-hop table sets the next id alone, and the twin could not tell what the "
+                f"rest does")
+
+    hops = _by_name(p4info.tables, hop["table"])
+    key, followed, unfollowed, widths = None, set(), set(), []
+    if hops is None:
+        faults.append(f"{where}.next.table: {hop['table']!r} is not a table of this pipeline")
+    elif int(hops.implementation_id) != 0:
+        faults.append(
+            f"{where}.next.table: {hops.preamble.name} is implemented with an action profile or "
+            f"selector; this format follows a direct next-hop table (such a table's rows read "
+            f"back with no action, so there is no port to follow)")
+    else:
+        key = next((f for f in hops.match_fields if f.name == hop["match_field"]), None)
+        if key is None:
+            faults.append(
+                f"{where}.next.match_field: {hops.preamble.name} has no match field "
+                f"{hop['match_field']!r} (it matches on {[f.name for f in hops.match_fields]})")
+        else:
+            if _match_type_name(key) != NEXT_MATCH_TYPE:
+                faults.append(
+                    f"{where}.next.match_field: {hops.preamble.name}.{key.name} is a "
+                    f"{_match_type_name(key)} match; a next id is matched {NEXT_MATCH_TYPE}")
+            if nid is not None and int(key.bitwidth) != int(nid.bitwidth):
+                faults.append(
+                    f"{where}.next.match_field: {hops.preamble.name}.{key.name} is "
+                    f"{key.bitwidth} bits and {setter.preamble.name}.{nid.name} is "
+                    f"{nid.bitwidth}; a route's next id and the next table's key must be the "
+                    f"same width")
+            if len(hops.match_fields) > 1:
+                faults.append(
+                    f"{where}.next.table: {hops.preamble.name} matches on "
+                    f"{[f.name for f in hops.match_fields]}; a next-hop table matches on the "
+                    f"next id alone")
+        actions_by_id = {a.preamble.id: a for a in p4info.actions}
+        for ref in hops.action_refs:
+            candidate = actions_by_id.get(ref.id)
+            if candidate is None or _is_default_only(ref):
+                continue
+            out = {p.name: p for p in candidate.params}.get(hop["port"])
+            if out is None:
+                unfollowed.add(candidate.preamble.name)
+                continue
+            followed.add(candidate.preamble.name)
+            widths.append(int(out.bitwidth))
+            if int(out.bitwidth) <= 0:
+                faults.append(
+                    f"{where}.next.port: {candidate.preamble.name}.{out.name} has no width in "
+                    f"this p4info, so a port number cannot be read")
+            elif max_port is not None and int(out.bitwidth) < bits_for_port(max_port):
+                faults.append(
+                    f"{where}.next.port: {candidate.preamble.name}.{out.name} is "
+                    f"{out.bitwidth} bits and the topology gives this switch port {max_port}")
+        if not followed:
+            faults.append(
+                f"{where}.next.port: no action of {hops.preamble.name} takes a parameter "
+                f"{hop['port']!r} (its actions: {sorted(unfollowed)}), so no next row says where "
+                f"a packet leaves")
+
+    if faults:
+        raise RouteBindingError("; ".join(faults))
+    return RouteBinding(table=routes.preamble.name, match_field=dst.name,
+                        action=setter.preamble.name, dst_mac_param=None, port_param=None,
+                        owner=chain["owner"], source=SOURCE_PACKAGE, port_bitwidth=min(widths),
+                        next_table=hops.preamble.name, next_match_field=key.name,
+                        next_id_param=nid.name, next_id_bitwidth=int(nid.bitwidth),
+                        next_port_param=hop["port"], next_actions=frozenset(followed),
+                        next_unfollowed=frozenset(unfollowed))
+
+
+def _short(name):
+    return name.rsplit(".", 1)[-1]
+
+
+def describe_chain(binding):
+    """What pre-flight's `roles.ipv4_route resolves` row says about a route through a next-hop
+    table. [Co-developed with claude code -- Adam]"""
+    followed = ", ".join(sorted(_short(n) for n in binding.next_actions))
+    return (f"{binding.table} {binding.match_field} -> {binding.action}({binding.next_id_param} "
+            f"bit<{binding.next_id_bitwidth}>) -> {binding.next_table} {binding.next_match_field} "
+            f"-> {binding.next_port_param} bit<{binding.next_port_bitwidth}> "
+            f"(followed: {followed}), owner {binding.owner}")
 
 
 def capability_word(binding: Optional[RouteBinding]) -> str:

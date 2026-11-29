@@ -5,7 +5,8 @@
 
     tools/p4_exercise/one_step.py <exercise_dir> [--run-dir <repo>/.test_run]
         [--topology pod-topo/topology.json] [--p4 basic.p4]
-        [--role-ipv4-route [owner=,]table=,match_field=,action=,dst_mac=,port= | --no-roles]
+        [--role-ipv4-route [owner=,]table=,match_field=,action=,
+                           (dst_mac=|next_id=,next_table=,next_match_field=),port= | --no-roles]
         [--table-owner package|ndtwin] [--mode auto|ndtwin|external]
         [--in-use <package dir>] [--emit-path <file>]
 
@@ -387,7 +388,7 @@ def report_lines(result, no_roles=False):
     route = (package.get("roles") or {}).get("ipv4_route")
     if result["role_source"] == "flag":
         lines.append(f"  route role    : from --role-ipv4-route: "
-                     f"{convert._describe_candidate(route)}, owner {route['owner']}")
+                     f"{convert.describe_role(route)}, owner {route['owner']}")
     elif result["role_source"] == "auto":
         lines += convert.auto_role_lines(result["auto"])
         lines.append(f"                  owner {route['owner']}"
@@ -427,8 +428,11 @@ def main(argv=None):
                          "`program`, and the file itself is what pre-flight recompiles (default: "
                          "the Makefile's DEFAULT_PROG, else the one .p4 at its top)")
     ap.add_argument("--role-ipv4-route", default=None,
-                    metavar="[owner=,]table=,match_field=,action=,dst_mac=,port=",
-                    help="the forwarding table's role, written out; wins over the auto-filled one")
+                    metavar="[owner=,]table=,match_field=,action=,"
+                            "(dst_mac=|next_id=,next_table=,next_match_field=),port=",
+                    help="the forwarding table's role, written out; wins over the auto-filled one. "
+                         "next_id=,next_table=,next_match_field= in place of dst_mac= name a route "
+                         "through a next-hop table (read-only: owner package)")
     ap.add_argument("--table-owner", default=None, choices=convert.ROLE_OWNERS,
                     help="who owns the forwarding table (default package: NDTwin only reads it). "
                          "ndtwin: NDTwin writes it, and the exercise's match entries for it are "

@@ -425,6 +425,10 @@ def _vocabulary(binding):
         return FIELD_TO_RYU, FORWARDING_ACTIONS
     fields = dict(FIELD_TO_RYU)
     fields[binding.match_field] = "nw_dst"
+    if binding.next_table is not None:
+        # [Co-developed with claude code -- Adam] A route through a next-hop table: its route
+        # action names no port, so it is not a known action here (`_render_via_next` lists it).
+        return fields, dict(FORWARDING_ACTIONS)
     actions = dict(FORWARDING_ACTIONS)
     actions[binding.action] = binding.port_param
     return fields, actions
@@ -452,7 +456,10 @@ def render_flow_stats_counted(dpid: int, entries, install_times=None,
     or None (a foreign switch with no roles). On a foreign switch an unknown action and a row with
     no usable match are left out and counted too. On a package binding only the rows of
     `binding.table` are rendered; every non-default row of another table is left out and counted.
+    A binding through a next-hop table is rendered by `_render_via_next`.
     """
+    if binding is not None and binding.next_table is not None:
+        return _render_via_next(dpid, entries, install_times, binding)
     foreign = binding is None or binding.source != route_binding.SOURCE_BASELINE
     field_to_ryu, forwarding_actions = _vocabulary(binding)
     # [Co-developed with claude code -- Adam] On a package's pipeline only the route table the
@@ -487,6 +494,87 @@ def render_flow_stats_counted(dpid: int, entries, install_times=None,
         elif counts:
             # A known action on a match this module cannot translate: not listed, so counted.
             unrendered += 1
+    return {str(dpid): flows}, unrendered
+
+
+# --- a route through a next-hop table -----------------------------------------------------------
+# [Co-developed with claude code -- Adam]
+#
+# The binding names a route table whose action only sets a next id, and a next-hop table keyed on
+# that id whose actions set the port (route_binding `_resolve_via_next`). Each route row is listed
+# with the port its next row sets, which is the row a one-step route table would give -- the
+# kernel's Classifier cannot tell the two apart and needs nothing new. The listed row is the
+# ROUTE row's: its match, priority, counters and install age. The next row's counters are not
+# used (several routes may share one next row, and its packets would be counted once per route).
+#
+# The two are joined on the INTEGER value of the next id: read_table_entries hands back bytes, and
+# a padded `00 67` and a canonical `67` are the same id.
+#
+# A listed row's priority is the route's PREFIX LENGTH, not the P4 priority (0 on every LPM row):
+# the kernel's Classifier takes the highest priority, and at equal priorities which of a /24 and a
+# /32 under it applies to the host would be up to its table's internal order. The install age is
+# still looked up under the row's own P4 priority, which is what the record is keyed by.
+#
+# 🔴 WHAT THE JOIN CANNOT FOLLOW IS LEFT OUT AND COUNTED, never described:
+#   * a route whose next id has no next row (the switch falls to the next table's default);
+#   * a route whose next row's action is not one that takes the port parameter, or lacks its value;
+#   * a route row whose action is neither the declared route action nor a `drop` -- NoAction
+#     included: in a two-step pipeline it leaves the next id an earlier table set, and the next
+#     table still runs. A `drop` row is listed as a drop (`actions: []`), as everywhere;
+#   * a route row whose match cannot be said;
+#   * every non-default row of any other table, as on a one-step package binding (another table
+#     keyed on the same field included: only the bound next table is joined).
+# The next table's own rows are part of the role: never listed, never counted. Default rows are
+# not rules and are never counted. Nothing here raises on table data: a row it cannot read (no
+# action, no match, a parameter missing) is left out and counted like any other, so one odd row
+# never turns the switch's whole answer into an error.
+
+
+def _render_via_next(dpid, entries, install_times, binding):
+    """`render_flow_stats_counted` for a binding through a next-hop table. See the block above."""
+    field_to_ryu = dict(FIELD_TO_RYU)
+    field_to_ryu[binding.match_field] = "nw_dst"
+    forwarding_actions = {name: binding.next_port_param for name in binding.next_actions}
+    nexts = {}
+    for entry in entries or []:
+        if entry.get("table") != binding.next_table:
+            continue
+        # A default row has no match, so it names no next id.
+        spec = (entry.get("match") or {}).get(binding.next_match_field) or {}
+        if "value" in spec:
+            nexts[_int(spec["value"])] = entry
+    flows, unrendered = [], 0
+    for route in entries or []:
+        if route.get("is_default") or route.get("table") == binding.next_table:
+            continue
+        if route.get("table") != binding.table:
+            unrendered += 1
+            continue
+        action = route.get("action") or {}
+        next_id = (action.get("params") or {}).get(binding.next_id_param)
+        hop = None
+        if action.get("name") == binding.action and next_id is not None:
+            hop = nexts.get(_int(next_id))
+        hop_action = (hop or {}).get("action") or {}
+        port = (hop_action.get("params") or {}).get(binding.next_port_param)
+        if (action.get("name") or "").rsplit(".", 1)[-1] == "drop":
+            listed = {"name": action["name"], "params": {}}
+        elif hop is None or hop_action.get("name") not in binding.next_actions or port is None:
+            unrendered += 1
+            continue
+        else:
+            listed = {"name": hop_action["name"], "params": {binding.next_port_param: port}}
+        age = (None if install_times is None else
+               install_times.age_seconds(dpid, route.get("table"), route.get("priority"),
+                                         route.get("match")))
+        dst = (route.get("match") or {}).get(binding.match_field) or {}
+        joined = dict(route, action=listed, priority=int(dst.get("prefix_len") or 0))
+        converted = entry_to_ryu(joined, age_seconds=age, field_to_ryu=field_to_ryu,
+                                 forwarding_actions=forwarding_actions, ndtwin_pipeline=False)
+        if converted is None:
+            unrendered += 1
+            continue
+        flows.append(converted)
     return {str(dpid): flows}, unrendered
 
 

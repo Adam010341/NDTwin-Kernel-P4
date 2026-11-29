@@ -7,6 +7,8 @@
         [--p4 solution/basic.p4] --out <package_dir> \
         [--role-ipv4-route [owner=package,]table=MyIngress.ipv4_lpm,match_field=hdr.ipv4.dstAddr,\
                            action=MyIngress.ipv4_forward,dst_mac=dstAddr,port=port
+         | --role-ipv4-route table=<route table>,match_field=,action=,next_id=,\
+                           next_table=<next-hop table>,next_match_field=,port=
          | --auto-role] [--table-owner package|ndtwin]
 
 `ndt up p4 --app <exercise dir>` runs this for you (through one_step.py, with --auto-role) and
@@ -920,6 +922,9 @@ def _dedup_copies(copies):
 # report. The table's default action stays; it is not a route, and pre-flight discloses it.
 
 ROLE_FLAG_KEYS = ("owner", "table", "match_field", "action", "dst_mac", "port")
+#: [Co-developed with claude code -- Adam] A route through one next-hop table: these three in place
+#: of dst_mac=, with port= naming the next table's port parameter. Read-only (owner package).
+ROLE_FLAG_NEXT_KEYS = ("next_id", "next_table", "next_match_field")
 ROLE_OWNERS = ("ndtwin", "package")
 #: The owner of a role that does not name one. [Co-developed with claude code -- Adam]
 DEFAULT_ROLE_OWNER = "package"
@@ -937,13 +942,19 @@ def parse_role_flag(text, owner=None):
         raise ConversionError("--role-ipv4-route needs table=,match_field=,action=,"
                               "dst_mac=,port= (and optionally owner=)")
     values = {}
+    # [Co-developed with claude code -- Adam] A flag that already carries a next-hop key, or a
+    # mistyped key that starts with `next`, is also told the next-hop keys; every other flag gets
+    # the one-step text it always got, byte for byte.
+    spelled = {part.split("=", 1)[0].strip() for part in text.split(",")}
     for part in text.split(","):
         if "=" not in part:
             raise ConversionError(f"--role-ipv4-route: {part!r} is not key=value")
         key, value = (x.strip() for x in part.split("=", 1))
-        if key not in ROLE_FLAG_KEYS:
-            raise ConversionError(f"--role-ipv4-route: unknown key {key!r}; the keys are "
-                                  f"{list(ROLE_FLAG_KEYS)}")
+        if key not in ROLE_FLAG_KEYS + ROLE_FLAG_NEXT_KEYS:
+            keys = f"{list(ROLE_FLAG_KEYS)}"
+            if spelled & set(ROLE_FLAG_NEXT_KEYS) or key.startswith("next"):
+                keys += f", or {list(ROLE_FLAG_NEXT_KEYS)} in place of 'dst_mac'"
+            raise ConversionError(f"--role-ipv4-route: unknown key {key!r}; the keys are {keys}")
         if key in values:
             raise ConversionError(f"--role-ipv4-route: {key!r} is given twice")
         if not value:
@@ -954,6 +965,8 @@ def parse_role_flag(text, owner=None):
     if owner is not None and values.get("owner", owner) != owner:
         raise ConversionError(f"--role-ipv4-route says owner={values['owner']} and "
                               f"--table-owner says {owner}: drop one of them")
+    if any(k in values for k in ROLE_FLAG_NEXT_KEYS):
+        return _next_role_from_flag(values, owner)
     # The one key that may be left out is filled before the check below, so that check still
     # names every other missing key.
     values.setdefault("owner", owner or DEFAULT_ROLE_OWNER)
@@ -968,6 +981,37 @@ def parse_role_flag(text, owner=None):
     return {"owner": values["owner"], "table": values["table"],
             "match_field": values["match_field"], "action": values["action"],
             "params": {"dst_mac": values["dst_mac"], "port": values["port"]}}
+
+
+def _next_role_from_flag(values, owner):
+    """parse_role_flag for a route through a next-hop table: the `roles.ipv4_route` object with
+    `params.next_id` and a `next` block. Read-only, so its owner is package.
+    [Co-developed with claude code -- Adam]"""
+    if "dst_mac" in values:
+        raise ConversionError(
+            "--role-ipv4-route: dst_mac= and next_id=/next_table=/next_match_field= are two shapes "
+            "of the route role (dst_mac=: the route action sets the MAC and the port itself; the "
+            "next_* keys: the route action sets a next id that a next-hop table turns into the "
+            "port). Give one of them")
+    chosen = values.get("owner", owner or DEFAULT_ROLE_OWNER)
+    if chosen not in ROLE_OWNERS:
+        raise ConversionError(f"--role-ipv4-route: owner must be one of {list(ROLE_OWNERS)}, "
+                              f"got {chosen!r}")
+    if chosen != "package":
+        raise ConversionError(
+            "--role-ipv4-route: a route through a next-hop table is read-only in this format: "
+            "NDTwin computes flow paths from it and writes none of it; drop owner=ndtwin (and "
+            "--table-owner ndtwin)")
+    needed = ("table", "match_field", "action") + ROLE_FLAG_NEXT_KEYS + ("port",)
+    absent = [k for k in needed if k not in values]
+    if absent:
+        raise ConversionError(
+            f"--role-ipv4-route: missing {absent}. Every name is written out -- nothing is "
+            f"guessed from the p4info")
+    return {"owner": chosen, "table": values["table"], "match_field": values["match_field"],
+            "action": values["action"], "params": {"next_id": values["next_id"]},
+            "next": {"table": values["next_table"], "match_field": values["next_match_field"],
+                     "port": values["port"]}}
 
 
 def _table_names(p4info_path, table):
@@ -1003,6 +1047,16 @@ def role_flag_text(role):
 def _describe_candidate(role):
     return (f"{role['table']} {role['match_field']} -> {role['action']}"
             f"({role['params']['dst_mac']}, {role['params']['port']})")
+
+
+def describe_role(role):
+    """`role` in one line: `_describe_candidate`'s for a one-step role, and for a route through a
+    next-hop table both tables and the port parameter. [Co-developed with claude code -- Adam]"""
+    if "next" not in role:
+        return _describe_candidate(role)
+    return (f"{role['table']} {role['match_field']} -> {role['action']}"
+            f"({role['params']['next_id']}) -> {role['next']['table']} "
+            f"{role['next']['match_field']} -> {role['next']['port']}")
 
 
 def auto_route_role(exercise_dir, package, model, owner=DEFAULT_ROLE_OWNER):
@@ -1398,11 +1452,15 @@ def main(argv=None):
                          "exercise's programs (the package still carries its topology, hosts "
                          "and entries). Overrides --p4 and any per-switch `program`.")
     ap.add_argument("--role-ipv4-route", default=None, metavar="[owner=,]table=,match_field=,"
-                    "action=,dst_mac=,port=",
+                    "action=,(dst_mac=|next_id=,next_table=,next_match_field=),port=",
                     help="declare roles.ipv4_route: every name written "
                          "out, none guessed. owner defaults to package (NDTwin only reads the "
                          "table). owner=ndtwin also takes the exercise's match "
-                         "entries for that table out of every runtime file (counted below).")
+                         "entries for that table out of every runtime file (counted below). "
+                         "next_id=,next_table=,next_match_field= in place of dst_mac= declare a "
+                         "route through a next-hop table: the route action sets a next id, the "
+                         "next table matches it, and port= is that table's port parameter "
+                         "(read-only: owner package).")
     # [Co-developed with claude code -- Adam]
     ap.add_argument("--auto-role", action="store_true",
                     help="fill roles.ipv4_route from the p4info when it has exactly one "
@@ -1465,7 +1523,15 @@ def main(argv=None):
           f"({len(model['edges']) // 2} links, both directions stored)")
     for line in auto_role_lines(auto):
         print(line)
-    if "roles" in package:
+    chain = (package.get("roles") or {}).get("ipv4_route") or {}
+    if "next" in chain:
+        # [Co-developed with claude code -- Adam] A route through a next-hop table, spelled with
+        # the flag's own keys; owner package, so nothing is taken out of the runtime files.
+        print(f"  roles         : ipv4_route owner={chain['owner']} table={chain['table']} "
+              f"match_field={chain['match_field']} action={chain['action']} "
+              f"next_id={chain['params']['next_id']} next_table={chain['next']['table']} "
+              f"next_match_field={chain['next']['match_field']} port={chain['next']['port']}")
+    elif "roles" in package:
         route = package["roles"]["ipv4_route"]
         print(f"  roles         : ipv4_route owner={route['owner']} table={route['table']} "
               f"match_field={route['match_field']} action={route['action']} "

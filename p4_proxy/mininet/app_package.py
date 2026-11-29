@@ -152,6 +152,11 @@ PACKAGE_DEFAULT_ELECTION_ID: Tuple[int, int] = (0, 65535)
 ROLE_NAMES = ("ipv4_route",)
 ROLE_KEYS = ("owner", "table", "match_field", "action", "params")
 ROLE_PARAM_KEYS = ("dst_mac", "port")
+#: The second shape, a route through one next-hop table: `params` is exactly ROLE_NEXT_PARAM_KEYS
+#: and a `next` object carries exactly ROLE_NEXT_KEYS (route_binding's NEXT_PARAM_KEYS /
+#: NEXT_KEYS, held equal by tests/test_route_next_table.py). [Co-developed with claude code -- Adam]
+ROLE_NEXT_KEYS = ("table", "match_field", "port")
+ROLE_NEXT_PARAM_KEYS = ("next_id",)
 ROLE_OWNERS = ("ndtwin", "package")
 #: The owner of a roles.ipv4_route that names none: the author keeps the table and NDTwin only
 #: reads it. Spelled again in route_binding as DEFAULT_OWNER; the same test holds the two equal.
@@ -222,11 +227,23 @@ class RouteRole:
     table: str
     match_field: str
     action: str
-    dst_mac: str
-    port: str
+    dst_mac: Optional[str]
+    port: Optional[str]
+    #: [Co-developed with claude code -- Adam] A route through a next-hop table: the route
+    #: action's next-id parameter and the `next` block. None on a one-step role, whose
+    #: `dst_mac` and `port` are then set; a two-step role has those None instead.
+    next_id: Optional[str] = None
+    next_table: Optional[str] = None
+    next_match_field: Optional[str] = None
+    next_port: Optional[str] = None
 
     def as_manifest(self):
         """The package.json spelling, which is what `route_binding.resolve` takes."""
+        if self.next_table is not None:
+            return {"owner": self.owner, "table": self.table, "match_field": self.match_field,
+                    "action": self.action, "params": {"next_id": self.next_id},
+                    "next": {"table": self.next_table, "match_field": self.next_match_field,
+                             "port": self.next_port}}
         return {"owner": self.owner, "table": self.table, "match_field": self.match_field,
                 "action": self.action, "params": {"dst_mac": self.dst_mac, "port": self.port}}
 
@@ -935,6 +952,8 @@ def parse_roles(raw, where) -> Optional[Roles]:
     if not isinstance(route, dict):
         raise AppPackageError(f"{rw} must be an object, got {type(route).__name__}")
     route = dict(route, owner=route.get("owner", ROLE_DEFAULT_OWNER))
+    if "next" in route:
+        return Roles(ipv4_route=_route_via_next(route, rw))
     missing = [k for k in ROLE_KEYS if k not in route]
     extra = sorted(set(route) - set(ROLE_KEYS))
     if missing or extra:
@@ -960,6 +979,63 @@ def parse_roles(raw, where) -> Optional[Roles]:
         raise AppPackageError(
             f"{rw}.owner must be one of {list(ROLE_OWNERS)}, got {values['owner']!r}")
     return Roles(ipv4_route=RouteRole(**values))
+
+
+def _route_via_next(route, rw):
+    """`roles.ipv4_route` with a `next` block -> RouteRole. Shape only, as parse_roles.
+
+    [Co-developed with claude code -- Adam]
+    The second shape: a route table whose action sets a next id, followed through ONE next-hop
+    table to the port. `params` is exactly `next_id`, `next` exactly `table`, `match_field`,
+    `port`, and the owner is `package`: NDTwin reads both tables to compute flow paths and
+    writes neither. Any other key inside `next` (a `next` of its own, `params`, `pinned`, ...)
+    is refused by name as reserved.
+    """
+    keys = ROLE_KEYS + ("next",)
+    missing = [k for k in keys if k not in route]
+    extra = sorted(set(route) - set(keys))
+    if missing or extra:
+        raise AppPackageError(
+            f"{rw} must carry exactly {list(keys)}; missing {missing}, unknown {extra}. "
+            f"Every name is written out -- nothing here is guessed from the p4info")
+    params, nxt = route["params"], route["next"]
+    if not isinstance(params, dict):
+        raise AppPackageError(f"{rw}.params must be an object, got {type(params).__name__}")
+    missing = [k for k in ROLE_NEXT_PARAM_KEYS if k not in params]
+    extra = sorted(set(params) - set(ROLE_NEXT_PARAM_KEYS))
+    if missing or extra:
+        raise AppPackageError(
+            f"{rw}.params must carry exactly {list(ROLE_NEXT_PARAM_KEYS)} beside a `next` block; "
+            f"missing {missing}, unknown {extra}")
+    if not isinstance(nxt, dict):
+        raise AppPackageError(f"{rw}.next must be an object, got {type(nxt).__name__}")
+    reserved = sorted(set(nxt) - set(ROLE_NEXT_KEYS))
+    if reserved:
+        # A `next` inside `next`, `params`, `pinned` or anything else: kept for a later format.
+        raise AppPackageError(
+            "; ".join(f"{rw}.next.{k}: reserved" for k in reserved)
+            + f"; this format follows one next-hop table, named by {list(ROLE_NEXT_KEYS)} alone")
+    missing = [k for k in ROLE_NEXT_KEYS if k not in nxt]
+    if missing:
+        raise AppPackageError(
+            f"{rw}.next must carry exactly {list(ROLE_NEXT_KEYS)}; missing {missing}")
+    values = {k: route[k] for k in ("owner", "table", "match_field", "action")}
+    values["next_id"] = params["next_id"]
+    values.update({f"next_{k}": nxt[k] for k in ("table", "match_field", "port")})
+    for key, value in values.items():
+        if not isinstance(value, str) or not value:
+            spelled = (key if key in ROLE_KEYS else "params.next_id" if key == "next_id"
+                       else f"next.{key[len('next_'):]}")
+            raise AppPackageError(f"{rw}.{spelled} must be a non-empty string, got {value!r}")
+    owner = values["owner"]
+    if owner not in ROLE_OWNERS:
+        raise AppPackageError(f"{rw}.owner must be one of {list(ROLE_OWNERS)}, got {owner!r}")
+    if owner != ROLE_DEFAULT_OWNER:
+        raise AppPackageError(
+            f"{rw}.owner: a route through a next-hop table is read-only in this format: NDTwin "
+            f"computes flow paths from it and writes none of it, so its owner is "
+            f"{ROLE_DEFAULT_OWNER!r}, not {owner!r}")
+    return RouteRole(dst_mac=None, port=None, **values)
 
 
 def _count_entries(path, where):
