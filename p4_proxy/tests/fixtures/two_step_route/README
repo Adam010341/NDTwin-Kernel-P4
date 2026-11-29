@@ -1,0 +1,51 @@
+two_step_route -- a fixture for a route role that goes through one next-hop table.
+[Co-developed with claude code -- Adam]
+
+A tutorials-shaped exercise (pod-topo, four switches, four hosts) that routes in two steps, the
+way ONOS fabric.p4 does with routing_v4 -> next.simple:
+
+  HopIngress.route     hdr.ip4.dst (lpm, 32)    -> set_next(nid: bit<16>), drop, NoAction, ...
+  HopIngress.nexthop   meta.hop_ref (exact, 16) -> fwd(dmac: bit<48>, egress: bit<9>)
+                                                   send(egress: bit<9>)
+                                                   tag(vlan: bit<12>)       (sets no port)
+
+The route action's parameter (nid), the next table's key (meta.hop_ref) and the role's own key
+(next_id) are three different names, and fwd takes the port as its second parameter.
+
+The next ids are unrelated to the ports, and some are wider than one byte. A package that numbers
+each next id after the port it leads to (a natural choice) cannot tell code that renders a
+route's next id as its output port from code that follows the next table; here the first gives a
+wrong answer:
+
+  s1   10.0.1.1 -> 7 -> port 1, 10.0.2.2 -> 300 -> port 2, 10.0.3.3 -> 42 -> port 3,
+       10.0.4.4 -> 9001 -> port 4 (nexthop_alt also has a 9001 row, sending to port 2);
+       10.0.5.0/24 -> 1000 -> port 3 with 10.0.5.5/32 -> 2000 -> port 4 under it;
+       10.0.6.0/24 -> 1000 with 10.0.6.6/32 -> 2222, which has no next row;
+       10.0.7.7 -> drop; 10.0.8.8 -> 55 -> tag (no port); 10.0.9.9 -> 77 (no next row);
+       10.0.10.10 -> NoAction; one acl row
+  s2   10.0.3.3 -> 11 -> port 1, 10.0.4.4 -> 600 -> port 2, 10.0.1.1 -> 13 -> port 4,
+       10.0.2.2 -> 14 -> port 3
+  s3   10.0.1.1 and 10.0.2.2 share next 500 -> port 1; 10.0.3.3 and 10.0.4.4 share 21 -> port 2
+  s4   10.0.1.1 and 10.0.2.2 share next 31 -> port 2; 10.0.3.3 and 10.0.4.4 share 700 -> port 1
+
+The other tables are there for the binding to refuse or the join to ignore: route_prof (a route
+table behind an action profile), nexthop_alt (a second direct table on the same key),
+nexthop_sel (behind an action selector), nexthop_lpm (an LPM next key), nexthop_wide (a 32-bit
+next key), nexthop_pair (a second key), nexthop_tags (no action that sets a port); the route
+table also lists set_next_tagged (a second parameter) and set_next_wide (a 32-bit next id).
+
+  two_step_route.p4                       the program
+  build/two_step_route.json               p4c-bm2-ss 1.2.5.15 (SHA 5b948b037a), compiled from
+  build/two_step_route.p4.p4info.txtpb    inside this directory:
+                                            p4c-bm2-ss --p4v 16 \
+                                              --p4runtime-files build/two_step_route.p4.p4info.txtpb \
+                                              -o build/two_step_route.json two_step_route.p4
+  pod-topo/topology.json                  tutorials' basic pod-topo topology (hosts and links)
+  pod-topo/sN-runtime.json                the entries above
+
+The package the tests build from it:
+
+  tools/p4_exercise/convert.py p4_proxy/tests/fixtures/two_step_route \
+      --topology pod-topo/topology.json --p4 two_step_route.p4 --out <pkg> \
+      --role-ipv4-route table=HopIngress.route,match_field=hdr.ip4.dst,action=HopIngress.set_next,\
+next_id=nid,next_table=HopIngress.nexthop,next_match_field=meta.hop_ref,port=egress

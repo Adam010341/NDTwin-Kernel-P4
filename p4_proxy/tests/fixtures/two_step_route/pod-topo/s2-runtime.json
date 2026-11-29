@@ -1,0 +1,107 @@
+{
+  "target": "bmv2",
+  "p4info": "build/two_step_route.p4.p4info.txtpb",
+  "bmv2_json": "build/two_step_route.json",
+  "table_entries": [
+    {
+      "table": "HopIngress.route",
+      "default_action": true,
+      "action_name": "NoAction",
+      "action_params": {}
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.3.3",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 11
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.4.4",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 600
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.1.1",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 13
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.2.2",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 14
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 11
+      },
+      "action_name": "HopIngress.fwd",
+      "action_params": {
+        "dmac": "08:00:00:00:03:33",
+        "egress": 1
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 600
+      },
+      "action_name": "HopIngress.fwd",
+      "action_params": {
+        "dmac": "08:00:00:00:04:44",
+        "egress": 2
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 13
+      },
+      "action_name": "HopIngress.send",
+      "action_params": {
+        "egress": 4
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 14
+      },
+      "action_name": "HopIngress.send",
+      "action_params": {
+        "egress": 3
+      }
+    }
+  ]
+}

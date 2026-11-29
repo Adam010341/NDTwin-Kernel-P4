@@ -1,0 +1,260 @@
+{
+  "target": "bmv2",
+  "p4info": "build/two_step_route.p4.p4info.txtpb",
+  "bmv2_json": "build/two_step_route.json",
+  "table_entries": [
+    {
+      "table": "HopIngress.route",
+      "default_action": true,
+      "action_name": "NoAction",
+      "action_params": {}
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.1.1",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 7
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.2.2",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 300
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.3.3",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 42
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.4.4",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 9001
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.8.8",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 55
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.9.9",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 77
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.5.0",
+          24
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 1000
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.5.5",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 2000
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.6.0",
+          24
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 1000
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.6.6",
+          32
+        ]
+      },
+      "action_name": "HopIngress.set_next",
+      "action_params": {
+        "nid": 2222
+      }
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.7.7",
+          32
+        ]
+      },
+      "action_name": "HopIngress.drop",
+      "action_params": {}
+    },
+    {
+      "table": "HopIngress.route",
+      "match": {
+        "hdr.ip4.dst": [
+          "10.0.10.10",
+          32
+        ]
+      },
+      "action_name": "NoAction",
+      "action_params": {}
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 7
+      },
+      "action_name": "HopIngress.fwd",
+      "action_params": {
+        "dmac": "08:00:00:00:01:11",
+        "egress": 1
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 300
+      },
+      "action_name": "HopIngress.fwd",
+      "action_params": {
+        "dmac": "08:00:00:00:02:22",
+        "egress": 2
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 42
+      },
+      "action_name": "HopIngress.send",
+      "action_params": {
+        "egress": 3
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 9001
+      },
+      "action_name": "HopIngress.fwd",
+      "action_params": {
+        "dmac": "08:00:00:00:04:00",
+        "egress": 4
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 55
+      },
+      "action_name": "HopIngress.tag",
+      "action_params": {
+        "vlan": 8
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 1000
+      },
+      "action_name": "HopIngress.send",
+      "action_params": {
+        "egress": 3
+      }
+    },
+    {
+      "table": "HopIngress.nexthop",
+      "match": {
+        "meta.hop_ref": 2000
+      },
+      "action_name": "HopIngress.send",
+      "action_params": {
+        "egress": 4
+      }
+    },
+    {
+      "table": "HopIngress.nexthop_alt",
+      "match": {
+        "meta.hop_ref": 9001
+      },
+      "action_name": "HopIngress.send",
+      "action_params": {
+        "egress": 2
+      }
+    },
+    {
+      "table": "HopIngress.acl",
+      "priority": 10,
+      "match": {
+        "hdr.ip4.src": [
+          "10.0.2.2",
+          "255.255.255.255"
+        ]
+      },
+      "action_name": "NoAction",
+      "action_params": {}
+    }
+  ]
+}
