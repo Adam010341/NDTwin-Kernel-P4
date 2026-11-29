@@ -14531,8 +14531,8 @@ usage: ndt <command>
                   one (table, action) candidate shaped like a destination route; with
                   none or several the package has no role, and the twin will show no
                   flow paths for this fabric unless its forwarding table uses NDTwin's
-                  own names. Several are printed as the --role-ipv4-route line that
-                  picks each.
+                  own names or you name a route through a next-hop table as above.
+                  Several are printed as the --role-ipv4-route line that picks each.
                   🔴 THE KNOB IS PERSISTENT AND IS CLEARED AGAIN BY: an 'ndt up' of
                   any plane WITHOUT --app, 'ndt down', 'ndt clean', and a rolled-back
                   bring-up. Each of those prints 'app package cleared: <dir>'. Nothing

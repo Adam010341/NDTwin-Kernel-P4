@@ -970,6 +970,12 @@ m=$(mutant n_help_read_only "$NDT" \
 report "F8: ndt's help does not say the next-hop shape is read-only" "$m" \
        "TheNdtHelpNamesTheNextKeysTest.test_the_up_help_says_the_next_table_shape_is_read_only"
 
+m=$(mutant n_help_no_role "$NDT" \
+    '                  own names or you name a route through a next-hop table as above.' \
+    '                  own names.')
+report "F9: ndt's help does not say a next-hop route can be named when there is no role" "$m" \
+       "TheNdtHelpNamesTheNextKeysTest.test_the_no_role_sentence_points_at_the_next_table_flag"
+
 # --- negative controls: edits no suite specifies, which must stay GREEN -------------------------
 
 control() {  # $1 = label, $2 = mutant dir

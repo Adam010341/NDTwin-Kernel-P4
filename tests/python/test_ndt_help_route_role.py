@@ -29,6 +29,13 @@ class TheNdtHelpNamesTheNextKeysTest(unittest.TestCase):
         self.assertTrue("parameter); read-only, owner package" in text,
                         "ndt's help does not say the next-hop shape is read-only")
 
+    def test_the_no_role_sentence_points_at_the_next_table_flag(self):
+        with open(NDT, encoding="utf-8") as fh:
+            text = " ".join(fh.read().split())
+        needle = ("unless its forwarding table uses NDTwin's own names or you name a route "
+                  "through a next-hop table as above.")
+        self.assertTrue(needle in text, f"ndt's help does not say {needle!r}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
