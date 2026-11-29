@@ -622,9 +622,24 @@ class TheJoinRendersThePortTheNextRowSetsTest(unittest.TestCase):
         self.assertEqual((flows[0]["duration_sec"], flows[0]["duration_nsec"]), (0, 0))
 
     def test_the_join_leaves_the_shared_vocabulary_as_it_was(self):
-        before = dict(rf.FIELD_TO_RYU)
+        # Asserted against what the module declares, not against a copy taken first: an earlier
+        # test in the same process may already have rendered through a chain.
         render(rows_of(1))
-        self.assertEqual(rf.FIELD_TO_RYU, before)
+        self.assertNotIn("hdr.ip4.dst", rf.FIELD_TO_RYU)
+        self.assertEqual(
+            dict(rf.FIELD_TO_RYU),
+            {route_binding.BASELINE.match_field: "nw_dst", "hdr.ipv4.srcAddr": "nw_src",
+             "hdr.ipv4.protocol": "nw_proto", "meta.l4_src_port": "tp_src",
+             "meta.l4_dst_port": "tp_dst", "standard_metadata.ingress_port": "in_port"})
+
+    def test_the_join_leaves_the_shared_forwarding_actions_as_they_were(self):
+        render(rows_of(1))
+        for followed in a_chain_binding().next_actions | {"HopIngress.set_next"}:
+            self.assertNotIn(followed, rf.FORWARDING_ACTIONS)
+        self.assertEqual(
+            dict(rf.FORWARDING_ACTIONS),
+            {route_binding.BASELINE.action: route_binding.BASELINE.port_param,
+             "MyIngress.forward_l2": "port"})
 
     def test_the_joined_body_is_the_one_a_one_step_table_with_the_same_routes_gives(self):
         # What the kernel is handed cannot tell the two pipelines apart, which is why it needs

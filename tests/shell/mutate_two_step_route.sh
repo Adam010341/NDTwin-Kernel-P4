@@ -661,6 +661,15 @@ m=$(mutant j_shared_vocabulary "$STATS" \
 report "J19: the join writes the route field into the shared vocabulary" "$m" \
        "TheJoinRendersThePortTheNextRowSetsTest.test_the_join_leaves_the_shared_vocabulary_as_it_was"
 
+m=$(mutant j_shared_forwarding "$STATS" \
+    '    forwarding_actions = {name: binding.next_port_param for name in binding.next_actions}
+    nexts = {}' \
+    '    forwarding_actions = FORWARDING_ACTIONS
+    forwarding_actions.update({name: binding.next_port_param for name in binding.next_actions})
+    nexts = {}')
+report "J29: the join writes the followed actions into the shared forwarding actions" "$m" \
+       "TheJoinRendersThePortTheNextRowSetsTest.test_the_join_leaves_the_shared_forwarding_actions_as_they_were"
+
 m=$(mutant j_no_action "$STATS" \
     '        action = route.get("action") or {}' \
     '        action = route.get("action")')
