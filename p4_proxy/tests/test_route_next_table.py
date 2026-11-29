@@ -621,6 +621,11 @@ class TheJoinRendersThePortTheNextRowSetsTest(unittest.TestCase):
         flows, _ = render([route, nxt], install_times=times)
         self.assertEqual((flows[0]["duration_sec"], flows[0]["duration_nsec"]), (0, 0))
 
+    def test_the_join_leaves_the_shared_vocabulary_as_it_was(self):
+        before = dict(rf.FIELD_TO_RYU)
+        render(rows_of(1))
+        self.assertEqual(rf.FIELD_TO_RYU, before)
+
     def test_the_joined_body_is_the_one_a_one_step_table_with_the_same_routes_gives(self):
         # What the kernel is handed cannot tell the two pipelines apart, which is why it needs
         # no change: the same destinations and ports, rendered through a one-step binding.
