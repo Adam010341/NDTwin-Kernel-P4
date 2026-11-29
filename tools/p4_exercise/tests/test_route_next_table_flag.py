@@ -255,7 +255,8 @@ class PreflightOnAChainPackageTest(unittest.TestCase):
         self.edit_role(table="HopIngress.nexthop_sel")
         status, _label, detail = self.row("roles.ipv4_route resolves")
         self.assertEqual(status, preflight.FAIL)
-        self.assertIn("HopIngress.nexthop_sel is an action-selector table", detail)
+        self.assertIn("HopIngress.nexthop_sel is implemented with an action profile or selector",
+                      detail)
 
     def test_several_actions_it_does_not_follow_are_named_together(self):
         class Rows:

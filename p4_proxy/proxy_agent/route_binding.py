@@ -366,10 +366,10 @@ def resolve(role, p4info, max_port=None, where="roles.ipv4_route"):
 # `_render_via_next`). It is read-only: owner `package` only, so every NDTwin route write is refused
 # before anything is built, and nothing here has to say how a next id would be written.
 #
-# Refused here rather than shown wrong: an action-selector next table (its rows read back with no
-# action, so there is no port to follow), a next key that is not one EXACT field as wide as the next
-# id, a route action with any parameter besides the next id, and a next table none of whose actions
-# take the port parameter. A next action without the port parameter is allowed (`next_unfollowed`):
+# Refused here rather than shown wrong: an action-profile or selector next table (its rows read
+# back with no action, so there is no port to follow), a next key that is not one EXACT field as
+# wide as the next id, a route action with any parameter besides the next id, and a next table none
+# of whose actions take the port parameter. A next action without the port parameter is allowed (`next_unfollowed`):
 # a route that reaches one of its rows is left out of /stats/flow and counted.
 
 
@@ -474,9 +474,9 @@ def _resolve_via_next(chain, p4info, max_port, where):
         faults.append(f"{where}.next.table: {hop['table']!r} is not a table of this pipeline")
     elif int(hops.implementation_id) != 0:
         faults.append(
-            f"{where}.next.table: {hops.preamble.name} is an action-selector table; this format "
-            f"follows a direct next-hop table (a selector's rows read back with no action, so "
-            f"there is no port to follow)")
+            f"{where}.next.table: {hops.preamble.name} is implemented with an action profile or "
+            f"selector; this format follows a direct next-hop table (such a table's rows read "
+            f"back with no action, so there is no port to follow)")
     else:
         key = next((f for f in hops.match_fields if f.name == hop["match_field"]), None)
         if key is None:

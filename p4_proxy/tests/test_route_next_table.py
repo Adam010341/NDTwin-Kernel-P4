@@ -18,8 +18,8 @@ three different names, and fwd takes the port as its second parameter.
 
 What is asserted:
   * `resolve` binds the chain and refuses each shape it cannot follow, by its own test (owner
-    ndtwin, an action-selector next table, a next key that is not EXACT or not as wide as the
-    next id, no next action that sets the port, a port too narrow for the topology, ...);
+    ndtwin, an action-profile or selector next table, a next key that is not EXACT or not as wide
+    as the next id, no next action that sets the port, a port too narrow for the topology, ...);
   * the manifest shape is checked by app_package, and its key tuples agree with route_binding's;
   * the renderer joins route to next row by the integer value of the next id, lists the route
     row's own match, counters and install age at the priority of its prefix length (so a host
@@ -309,8 +309,8 @@ class AChainIsRefusedTest(unittest.TestCase):
 
     def test_an_action_selector_next_table_is_refused_with_why(self):
         message = self.refused(chain(next={"table": "HopIngress.nexthop_sel"}))
-        self.assertIn("s1: roles.ipv4_route.next.table: HopIngress.nexthop_sel is an "
-                      "action-selector table", message)
+        self.assertIn("s1: roles.ipv4_route.next.table: HopIngress.nexthop_sel is implemented "
+                      "with an action profile or selector", message)
 
     def test_a_next_key_that_is_not_exact(self):
         self.assertIn("HopIngress.nexthop_lpm.meta.hop_ref is a LPM match; a next id is "
@@ -409,7 +409,7 @@ class AChainIsRefusedTest(unittest.TestCase):
         message = self.refused(chain(action="HopIngress.set_next_tagged",
                                      next={"table": "HopIngress.nexthop_sel"}), max_port=600)
         self.assertIn("also takes ['tos']", message)
-        self.assertIn("action-selector table", message)
+        self.assertIn("is implemented with an action profile or selector", message)
 
 
 # --- the manifest shape -------------------------------------------------------------------------
