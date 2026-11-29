@@ -887,10 +887,8 @@ report "F4: convert's roles line is the one-step one for a chain" "$m" \
        "ConvertingWithTheNextTableFlagTest.test_the_roles_line_names_the_next_table_keys"
 
 m=$(mutant c_pin_unknown "$CONVERT" \
-    '            raise ConversionError(f"--role-ipv4-route: unknown key {key!r}; the keys are "
-                                  f"{list(ROLE_FLAG_KEYS)}")' \
-    '            raise ConversionError(f"--role-ipv4-route: unknown key {key!r}; the keys are "
-                                  f"{list(ROLE_FLAG_KEYS + ROLE_FLAG_NEXT_KEYS)}")')
+    '            keys = f"{list(ROLE_FLAG_KEYS)}"' \
+    '            keys = f"{list(ROLE_FLAG_KEYS + ROLE_FLAG_NEXT_KEYS)}"')
 report "C9: the one-step unknown-key text lists the next keys too" "$m" \
        "TheOneStepFlagSaysWhatItSaidTest.test_an_unknown_key_is_refused_with_the_one_step_keys"
 
