@@ -917,8 +917,8 @@ report "C12: a mistyped next-hop key is not told the next-hop keys" "$m" \
        "TheUnknownKeyTextTest.test_a_mistyped_next_key_alone_is_told_the_next_keys_too"
 
 m=$(mutant c_unknown_next_order "$CONVERT" \
-    '    spelled = {part.split("=", 1)[0].strip() for part in text.split(",")}' \
-    '    spelled = set(values)')
+    '            if spelled & set(ROLE_FLAG_NEXT_KEYS) or key.startswith("next"):' \
+    '            if set(values) & set(ROLE_FLAG_NEXT_KEYS) or key.startswith("next"):')
 report "C13: only the keys before the unknown one count as a next-hop key" "$m" \
        "TheUnknownKeyTextTest.test_a_next_key_after_the_unknown_one_counts_too"
 
