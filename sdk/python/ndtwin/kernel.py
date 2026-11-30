@@ -300,7 +300,8 @@ class Kernel:
         Refused (nothing written) for a link whose two switches have another link between them
         (the kernel keeps one link per direction between two switches, so it holds one direction
         of each of two different cables there and the link cannot be cut or restored; list a
-        single cable between them in the topology) and for a link already declared down
+        single cable between them, in both directions, in the topology file) and for a link
+        already declared down
         (`down_reason` "declared": an injection, or a failure the control plane reported; the
         recovery at the end of this block would withdraw it). It then sends
         `POST /ndt/inject_link_failure` once. The kernel's refusals are Refused or NotFound
@@ -407,8 +408,8 @@ class Kernel:
                           f"link between them ({', '.join(other)}): the kernel keeps one link per "
                           f"direction between two switches (the first its topology file lists), "
                           f"so it holds one direction of each of two different cables here, and "
-                          f"this link cannot be cut or restored; list a single cable between them "
-                          f"in the topology",
+                          f"this link cannot be cut or restored; list a single cable between "
+                          f"them, in both directions, in the topology file",
                           nothing_written=True)
         if refuse_declared and declared:
             raise Refused(f"{_link.name(ends)} is already declared down: by an injection (another "
