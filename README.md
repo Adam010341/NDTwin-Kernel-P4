@@ -60,6 +60,12 @@ with k.lock("routing_lock", ttl=60):                # one application changes ro
     k.power_off(4)                                  # then turn it off
 ```
 
+The routes here belong to your own program: on the default program NDTwin owns the forwarding
+tables and `move_routes_off` refuses to write them. Bring the fabric up with
+`ndt up p4 --app <dir>` ([the P4 application guide](doc/2026-10-31_p4-app-guide.md)), and install
+the P4 power helper (section 3.2 of [the user guide](doc/2026-11-05_user-guide.md)) before
+`power_off`.
+
 A complete example, an energy-saving application running on a P4 fabric, is in
 [`examples/p4_energy_saving/`](examples/p4_energy_saving/).
 
@@ -87,8 +93,10 @@ Each table and header is described in [`SPEC.md`](p4_proxy/p4_src/SPEC.md).
 ## Getting started
 
 Installing, building and running a lab are covered on the NDTwin website,
-<https://ndtwin.org>. The REST API reference and the notes that are specific to the P4 data
-plane are under [`doc/`](doc/).
+<https://ndtwin.org>. To run a lab on one machine, including the P4 plane, follow
+[the user guide](doc/2026-11-05_user-guide.md); to run your own P4 program, see
+[the P4 application guide](doc/2026-10-31_p4-app-guide.md). The REST API reference and the notes
+that are specific to the P4 data plane are under [`doc/`](doc/).
 
 ## License
 

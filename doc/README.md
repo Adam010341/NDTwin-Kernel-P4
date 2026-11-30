@@ -18,7 +18,7 @@ created, not the date it was last changed.
 | [debug-log/](debug-log/) | An empty place to paste log excerpts while debugging; its README says why it stays | developers |
 | [audit/](audit/) | Scripts, fixtures and data files that tests and lab tools still use, kept here until they move to `tools/` and `tests/`; see [audit/README.md](audit/README.md) | test and tool maintainers |
 
-Outside this directory: the [README](../README.md) (building the kernel), the
+Outside this directory: the [README](../README.md) (what this repository adds, and where to start), the
 [CHANGELOG](../CHANGELOG.md), the Python client in [sdk/python/](../sdk/python/README.md) and the
 examples in [examples/](../examples/).
 

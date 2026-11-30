@@ -19,29 +19,43 @@ applications against it and take it down again.
 | OpenFlow request examples | the two cookbooks in this directory; their first lines say they are unverified |
 
 The lab is driven by one command, `tools/test_workflow/ndt` (written `ndt` below). Run it from the
-root of the checkout, or put it on your `PATH`. Its claim, records and logs go under `.test_run/` in the
-checkout. It also writes three one-line files in `p4_proxy/mininet/` (`host_count_override`,
+root of the checkout as `tools/test_workflow/ndt`, or link it onto your `PATH` once (`~/.local/bin`
+must be on your `PATH`): `mkdir -p ~/.local/bin && ln -s "$PWD/tools/test_workflow/ndt" ~/.local/bin/ndt`.
+Its claim, records and logs go under `.test_run/` in the checkout. It also writes three one-line files in `p4_proxy/mininet/` (`host_count_override`,
 `app_package_override`, `telemetry_override`) and, for `ndt ntg`, the mode line of NTG's hosts file.
 
 ## 2. Install and build
 
 1. Build the kernel as the NDTwin website describes (the README's
    [Getting started](../README.md#getting-started) links to it). `ndt` refuses to bring a lab up
-   without `build/bin/ndtwin_kernel`.
+   without `build/bin/ndtwin_kernel`, so configure the build in `build/` at the root of the
+   checkout (`cmake -B build ...`).
 2. Install the software the fabric runs on. The installation and user manuals at
    <https://ndtwin.org/> list it; in short:
    - for both planes: `tmux`, Mininet (`mn`), `python3`;
    - for the OVS plane: Open vSwitch and Ryu in its own Python environment;
    - for the P4 plane: bmv2 (`simple_switch_grpc`), the P4 compiler `p4c-bm2-ss`, and the proxy's
-     Python environment (below);
+     Python environment (below). Edit the last line of `p4_proxy/mininet/bmv2_binary_override`, the
+     only one that is not a comment, to the absolute path of your `simple_switch_grpc`; the line in
+     the repository names
+     `/usr/local/bmv2-fast/bin/simple_switch_grpc`, and `ndt up p4` fails at `[1/3]` and rolls
+     back unless that path, or the one you write in its place, is an executable; the topology says
+     `bmv2 binary override names no executable` (see "Building bmv2 for realistic
+     throughput" below);
+   - for the P4 application guide and the example in `examples/p4_energy_saving/`: a checkout of
+     [p4lang/tutorials](https://github.com/p4lang/tutorials), whose exercises are built with
+     `make build`;
    - for the P4 plane (its topology does not start without it), `ndt ntg` and the NTG prompt: a
      checkout of Network-Traffic-Generator (NTG), for example in your home directory, where the
      example of 3.3 names it:
      `git clone https://github.com/ndtwin-lab/Network-Traffic-Generator.git ~/Network-Traffic-Generator`.
    Where each lives is declared once in `tools/test_workflow/components.env`; set the variable in
-   your environment before running `ndt` to override a default (for example `NTG_PY`, `RYU_PY`,
-   `CONDA_ROOT`). The sibling applications used by `ndt apps` are looked up next to the kernel
-   checkout.
+   your environment before running `ndt` to override a default (for example `RYU_MANAGER`, the
+   `ryu-manager` that `ndt up ovs` starts, or `CONDA_ROOT`, from which the Ryu and app defaults are
+   built). The interpreter that runs the topology is not one of them: it is `NTG_PY` in
+   `/etc/ndtwin-lab.conf` (3.3); `components.env` also declares an `NTG_PY`, which `ndt apps` uses
+   for the network state recorder, and exporting it does not change the topology's interpreter. The
+   sibling applications used by `ndt apps` are looked up next to the kernel checkout.
 3. The P4 plane also needs the proxy's Python environment and a compiled pipeline:
 
    ```bash
@@ -78,6 +92,11 @@ checkout. It also writes three one-line files in `p4_proxy/mininet/` (`host_coun
 
    Then name `/home/<user>/ntg-venv/bin/python` as `NTG_PY` in `/etc/ndtwin-lab.conf` (3.3). An
    interpreter without `nornir` stops the P4 bring-up with `this interpreter has no 'nornir'`.
+
+Then do 3.1 (install the helper), 3.2 (the two sudo grants) and 3.3 (the config file naming this
+checkout) before the first `ndt up`. Without 3.3 it refuses on both planes; without the helper or
+its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What the `ovs-vsctl` grant guards
+is in the table of 3.2.
 
 ### Building bmv2 for realistic throughput
 
@@ -116,7 +135,8 @@ topology refuses to start rather than pick a binary. When the directory `<binary
 as `LD_LIBRARY_PATH` for that binary (replacing any value you had). The file in the repository names
 `/usr/local/bmv2-fast/bin/simple_switch_grpc`, the prefix used above: if you have not built that copy,
 write the path of the binary you have (for example `/usr/local/bin/simple_switch_grpc`, the stock
-build) on that line, or `ndt up p4` will not start.
+build) on that line. Otherwise `ndt up p4` fails at `[1/3]` and rolls back, and the topology says
+`bmv2 binary override names no executable`.
 
 | Same fabric, same path | debug build | performance build |
 |---|---|---|
@@ -303,12 +323,14 @@ do not cover. For them the line is the bare one, `$USER ALL=(root) NOPASSWD: /us
 is root-equivalent: `mnexec -a <pid> <any command>` runs any command as root. Give it only on a lab
 machine, to a user who may be root there.
 
-### 3.3 The helper's config file `/etc/ndtwin-lab.conf` (optional)
+### 3.3 The helper's config file `/etc/ndtwin-lab.conf`
 
-The helper's built-in defaults point at paths under one developer's home directory. On any other
-machine, or whenever the lab should run from a checkout other than the default one, write the config
-file. The helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and
-`NTG_DIR` from it too, as your user, under the same trust rules, so keep it mode 644:
+Write this file before the first `ndt up`. The helper's built-in defaults point at paths under one
+developer's home directory, so on your machine `ndt up` refuses until the file names your checkout
+(`KERNEL_DIR`), and the topology does not start until it names NTG's interpreter (`NTG_PY`, both
+planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`). The helper reads it as root and uses it
+only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR` from it too, as your user, under the
+same trust rules, so keep it mode 644:
 
 ```bash
 sudo install -o root -g root -m 644 /dev/stdin /etc/ndtwin-lab.conf <<'EOF'
@@ -327,10 +349,12 @@ sudo ndtwin-lab config      # shows what took effect
 | `ENERGY_DIR` | where `energy-start` runs the Energy-Saving-App |
 | `SIM_DIR` | where `sim-start` runs the Simulation-Platform-Manager |
 
-All five keys may be omitted; an omitted key keeps its built-in default. The file is parsed, not
-executed: one `KEY=VALUE` per line, `#` comments, values must be absolute paths without `..`, and any
-other key is an error. Reinstall the helper (3.1) before you write `NTG_DIR=`: an older helper does
-not know the key and refuses the whole file.
+`ENERGY_DIR` and `SIM_DIR` may be omitted; an omitted key keeps its built-in default. `NTG_DIR` may
+be omitted too on a machine that only runs the OVS plane (and does not use `ndt ntg`):
+`ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE` per line, `#`
+comments, values must be absolute paths without `..`, and any other key is an error. Reinstall the
+helper (3.1) before you write `NTG_DIR=`: an older helper does not know the key and refuses the
+whole file.
 
 The helper refuses to use the file, and says why in red together with `sudo rm /etc/ndtwin-lab.conf`,
 when the directory or the file is not owned by root or can be written by group or others (use mode
@@ -359,7 +383,10 @@ paths and the `host_count_override` each carries. Run `ndt` from the helper's tr
 ```bash
 export NDT_OWNER=my-name    # every ndt command needs this, see 4.2
 ndt status                  # who has the lab, what is running, which settings apply
+ndt status --check          # the same, and a non-zero exit when a measurement would be untrustworthy
 ```
+
+Keep the output of `ndt status --check`: the end of a session (4.10) is judged against it.
 
 `ndt` with no verb, and `ndt help`, print the full usage and exit with 2. That is not a failure; in
 a script under `set -e` write `ndt help || true`.
@@ -377,9 +404,10 @@ NDT_OWNER=my-name ndt release
 - Set `NDT_OWNER` on **every** `ndt` command, not only `claim`. With it unset, every claim counts as
   somebody else's, including the one you just made. `ndt claim` itself answers
   `set NDT_OWNER first, so others can tell your claim from theirs` with rc 2.
-- The `claim` row of `ndt status` has four distinct forms: `yours -- 68m left (until 03:27:18)`,
-  `<other owner> -- 12m left (until ...)`, `EXPIRED ... -- treated as free`, and `none`. An expired
-  claim is never worded like a live one.
+- The `claim` row of `ndt status` has five forms: `yours -- 68m left (until 03:27:18)`,
+  `<other owner> -- 12m left (until ...)`, `EXPIRED ... -- treated as free`,
+  `malformed (no usable expires=) -- treated as free` (a file with no usable `expires=`), and `none`
+  (no claim file). An expired claim is never worded like a live one.
 - A second `ndt claim` on a held lab fails with rc 1. The claim is taken under a lock
   (`.test_run/lab.claim.lock`) and read back afterwards; the loser of a same-second race is told
   `beaten to it`.
@@ -425,7 +453,8 @@ ndt up              # Ryu + OVS, 128 hosts (OVS is the default plane)
 ndt up ovs          # the same
 ndt up 4            # Ryu + OVS on the P4 test bed's 4-host layout
 ndt up ovs4         # the same as ndt up 4
-ndt up p4           # bmv2 at the current host count (see 4.4)
+ndt up p4           # bmv2 at the current host count (see 4.4; the repository ships 128, so use
+                    # `ndt up p4 4` for a first try)
 ndt up p4 4         # bmv2 at 4 hosts (rewrites host_count_override)
 ndt up p4 128       # bmv2 at 128 hosts
 ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-10-31_p4-app-guide.md)
@@ -508,13 +537,18 @@ if it cannot reach the switches).
 Before it builds anything `ndt up` checks the claim, a running `ndt down`, that the helper acts in
 this checkout, that the kernel binary, proxy environment and compiled pipeline exist, and that the
 ports it needs are free. A port held by something that is not part of this checkout's stack is
-refused (`refusing to build: a port this bring-up needs is held by a process that is not part of
-this checkout's stack`). The last step, `verify`, sends a real ping between two hosts through the helper's `host-ping` verb (3.1),
+refused (it prints `refusing to build: a port this bring-up needs is held by a process that is`,
+and on the next line
+`not part of this checkout's stack (nothing in .test_run/pids/ accounts for it).`). The last step,
+`verify`, sends a real ping between two hosts through the helper's `host-ping` verb (3.1),
 because a topology view that is all green over a network that forwards nothing has happened. It ends
 with `ok  data plane: <host> -> <ip> forwards`, or with `data plane: ... cannot reach ... -- fabric is
 up but not forwarding` (a failure), or with `data plane: forwarding NOT tested -- <reason>` (neither
 a pass nor a failure; the usual reason is that sudo refused the helper, with the line that fixes it, or that
 the installed helper is older than this checkout and has no `host-ping` verb, which reinstalling it fixes, 3.1).
+With `--app` and the package's own program, a ping that does not get through is printed as a
+warning (`a READING, not a verdict`) and does not fail the bring-up: whether that program forwards
+plain IPv4 is the package's business, not NDTwin's.
 
 The kernel's API is on `:8000`, the P4 proxy on `:8081` and Ryu's REST on `:8080`.
 
@@ -747,7 +781,7 @@ end. Before the kernel is up NTG repeats `Failed to get hosts, retrying`; that i
 
 There are two ways into the topology's terminal:
 
-- As root: `sudo tmux -L ndtwinlab attach -t topo`. The session is root's, and none of the three
+- As root: `sudo tmux -L ndtwinlab attach -t topo`. The session is root's, and none of the
   grants of 3.2 covers `tmux`, so for an account that holds only those, sudo asks for a password
   (or, without a terminal, answers `a password is required`).
 - With the grants of 3.2 only, through the helper:
@@ -847,7 +881,7 @@ ndt clean         # the assertion only; it stops nothing
 `examples/` is, which it names and leaves running: 4.8), `[1/3] kernel + proxy/Ryu`
 (the processes registered in `.test_run/pids/`), `[2/3] topology session` (the helper's `topo-stop`,
 which closes Mininet), `[3/3] sweep` (the helper's `cleanup`: stray topology and bmv2 processes, `mn -c`,
-and the switch manifest), then `verify clean`.
+and the switch manifest), with `--deep` a `[4/4] deep sweep (--deep)` after it, then `verify clean`.
 Its steps can be repeated safely: if it was interrupted, run `ndt down` again and then `ndt clean`.
 When sudo refuses the helper (3.2), `[2/3]` and `[3/3]` say they did not run and print the sudoers
 line, and `ndt down` ends with rc 1. `ndt down` clears the `ndt up` record (`.test_run/up.target`)
@@ -1060,7 +1094,7 @@ Logs are in `.test_run/logs/` of the checkout: `kernel.log`, `p4_proxy.log`, `ry
 | `/etc/ndtwin-lab.conf was REFUSED and is NOT in use` | read the reason; fix ownership and mode or `sudo rm` it (3.3) |
 | `kernel binary missing: build/bin/ndtwin_kernel` | build the kernel (2) |
 | `proxy venv missing` or `P4 pipeline not compiled` | section 2, step 3 |
-| `refusing to build: a port this bring-up needs is held by a process that is not part of this checkout's stack` | something else owns the port. A stack started from another checkout counts as foreign here: take it down from that checkout with `ndt down`. For a stray nobody owns, `ndt down --deep` |
+| `refusing to build: a port this bring-up needs is held by a process that is` (the message continues on the next line: `not part of this checkout's stack (nothing in .test_run/pids/ accounts for it).`) | something else owns the port. A stack started from another checkout counts as foreign here: take it down from that checkout with `ndt down`. For a stray nobody owns, `ndt down --deep` |
 | `no P4 topology model in setting/ has <n> hosts` | 4.4 |
 | `host count must be a multiple of 4 and at least 4` | `ndt up p4 <n>` constraint |
 | `NDT_TOPO names a model of a different network` | unset `NDT_TOPO`, ask for the host count of a `setting/` model of the same network as `NDT_TOPO`'s, or (P4) make the file describe the network of the `setting/` model the refusal names (rc 5; 4.4) |
