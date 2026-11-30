@@ -3235,6 +3235,45 @@ check_rate_lines() {
     fi
 }
 
+# check_host_rate <rate-token> <plane> <pipeline-kind> <telemetry-per-switch> <stale: yes|no>
+#   -- the 1-in-N rate `ndt check`'s host-facing lines may divide a packet count by, or why
+#   there is none.
+#
+# [Co-developed with claude code -- Adam]
+# Prints a positive integer when every switch samples its host-facing ports at <rate-token>, the
+# same number check_rate_lines prints; otherwise one phrase saying why no rate is known, which
+# the line then quotes instead of judging a zero. No I/O: cmd_check gathers the inputs.
+# <pipeline-kind> is app_pipeline_kind's word and <telemetry-per-switch> is
+# telemetry_resolved_rows's output; both only matter on the P4 plane, where the rate token is
+# read from the build of NDTwin's own pipeline and says nothing about a switch running another
+# program, sampling through `tc` (link telemetry, which has its own rate), or started before
+# that build.
+check_host_rate() {
+    local rate="$1" plane="$2" pipe="$3" telem="$4" stale="$5"
+    case "$plane" in
+        ovs|p4) ;;
+        *) echo "no running fabric was identified"; return 0 ;;
+    esac
+    if [[ "$plane" == p4 ]]; then
+        case "$pipe" in
+            none|ndtwin) ;;
+            foreign:*) echo "the app package runs its own pipeline on some switches"; return 0 ;;
+            *)         echo "the app package could not be read"; return 0 ;;
+        esac
+        if [[ "$telem" != "ALL cooperative" ]]; then
+            echo "not every switch uses cooperative telemetry"; return 0
+        fi
+        if [[ "$stale" == yes ]]; then
+            echo "the running switches predate the built pipeline"; return 0
+        fi
+    fi
+    if [[ "$rate" =~ ^[1-9][0-9]*$ ]]; then
+        echo "$rate"
+    else
+        echo "the sampling rate is $(rate_label "$rate")"
+    fi
+}
+
 # status_pipeline_is_stale <plane> <pipeline-kind> -- rc 0 when `status` should report the
 # running fabric as predating the current build of ndtwin_switch.json.
 #
@@ -9874,8 +9913,20 @@ cmd_check() {
         info "  NDT_MEASURING='what it is' ndt claim <mins> '<note>'"
     fi
 
+    # The rate the ratio below is produced at, read from the plane that is running (on OVS
+    # this used to be the bmv2 build artefact's number). Read here, before the window, because
+    # the host-facing lines need it too; it is printed after the ratio.
+    # [Co-developed with claude code -- Adam]
+    local cplane crate hpipe hstale=no hrate
+    cplane="$(live_dataplane_kind)"
+    crate="$(sample_rate "$cplane")"
+    hpipe="$(app_pipeline_kind)"
+    status_pipeline_is_stale "$cplane" "$hpipe" && hstale=yes
+    hrate="$(check_host_rate "$crate" "$cplane" "$hpipe" \
+        "$(telemetry_resolved_rows "$(telemetry_source_word)" "$hpipe")" "$hstale")"
+
     info "sampling the twin and /proc/net/dev for ${NDT_CHECK_SECS:-8}s"
-    python3 - "${NDT_CHECK_SECS:-8}" <<'PY'
+    python3 - "${NDT_CHECK_SECS:-8}" "$hrate" <<'PY'
 import json, re, sys, time, urllib.request
 
 DUR = float(sys.argv[1])
@@ -10006,6 +10057,50 @@ def window_shape(subs):
     return {"hot": hot, "subs": len(rates), "truth_lo": min(rates), "truth_hi": max(rates)}
 # --- END verdict_lines ---
 
+# --- BEGIN host_link_lines (pure; tests/python/test_ndt_check_host_links.py) ---
+# [Co-developed with claude code -- Adam]
+# The twin's figure for an edge to a host is what one ~1 s drain of 1-in-N samples produced for
+# that second alone, replacing the one before: at a few hundred packets a second it is 0 in the
+# seconds that drew no sample and a whole number of samples in the others. So a zero is called a
+# gap only when the window carried enough packets that sampling should have drawn some. With 5
+# samples expected, the chance of drawing none is e^-5, about 0.7%.
+MIN_EXPECTED_SAMPLES = 5
+
+
+def rate_text(bps):
+    return "%.0f kbit/s" % (bps / 1e3) if 0 < bps < 1e6 else "%.1f Mbit/s" % (bps / 1e6)
+
+
+def host_link_lines(name, moved_bytes, tx_packets, window, twin_bps, rate, why_no_rate):
+    """The lines for one host-facing interface that moved more than 1 MB in the window.
+
+    twin_bps is the twin's figure for the edge leaving that interface, averaged over the window
+    the same way the inter-switch figure is, or None when the twin has no such edge. rate is the
+    1-in-N sampling rate in force, or None with why_no_rate saying why it is not known.
+    """
+    head = "      %-12s moved %.1f MB (%.1f Mbit/s, %d packets)" % (
+        name, moved_bytes / 1e6, moved_bytes * 8 / window / 1e6, tx_packets)
+    if twin_bps is None:
+        return [head + ", no twin edge for it"]
+    lines = [head + ", twin %s over the window" % rate_text(twin_bps)]
+    if twin_bps > 0:
+        return lines
+    pad = " " * 19
+    if rate is None:
+        return lines + [pad + "<- twin reads zero; not judged, the sample rate is not known: %s"
+                        % why_no_rate]
+    expected = tx_packets / rate
+    if expected >= MIN_EXPECTED_SAMPLES:
+        return lines + [pad + "<- twin models it but reports zero: %.1f samples expected at 1/%d"
+                        % (expected, rate)]
+    return lines + [pad + "<- too few packets for 1/%d sampling to show in this window "
+                    "(%.1f samples expected, %d needed)" % (rate, expected, MIN_EXPECTED_SAMPLES)]
+# --- END host_link_lines ---
+
+# The rate cmd_check read for the host-facing lines: a number, or the reason there is none.
+RATE_ARG = sys.argv[2] if len(sys.argv) > 2 else "it was not passed to this check"
+HOST_RATE = int(RATE_ARG) if RATE_ARG.isdigit() and int(RATE_ARG) > 0 else None
+
 # The twin publishes a *rate* (link_bandwidth_usage_bps), never a cumulative byte count, so
 # the comparison has to be rate against rate over the same window: integrate the twin's rate
 # time-weighted, and take ground truth from the tx_bytes delta on the same interfaces. Naive
@@ -10021,6 +10116,18 @@ def netdev():
             d[name] = int(rest.split()[8])       # tx_bytes
     return d
 
+def netdev_packets():
+    # tx_packets, the column after tx_bytes: what the host-facing lines divide by the rate.
+    d = {}
+    for line in open("/proc/net/dev"):
+        if ":" not in line:
+            continue
+        name, rest = line.split(":", 1)
+        name = name.strip()
+        if IFACE.match(name):
+            d[name] = int(rest.split()[9])
+    return d
+
 try:
     g0 = json.load(urllib.request.urlopen(URL, timeout=10))
 except Exception as e:
@@ -10034,6 +10141,7 @@ def twin_rates(g):
             for e in g["edges"] if e["src_dpid"] in SW and e["dst_dpid"] in SW}
 
 nd0 = netdev()
+ndp0 = netdev_packets()
 
 # Both sides of the ratio must be summed over the SAME interfaces. They were not: the twin
 # side summed every edge the twin reports, while ground truth summed only the intersection
@@ -10047,8 +10155,18 @@ KEYS = set(twin_rates(g0)) & set(nd0)
 # them (dst_dpid 0 is the host placeholder), the inter-switch filter above is what drops them.
 # Calling them "not monitored" would misattribute the exclusion to the twin.
 EXCLUDED = sorted(set(nd0) - set(twin_rates(g0)))
-FULL = {f"s{e['src_dpid']}-eth{e['src_interface']}": e.get("link_bandwidth_usage_bps")
-        for e in g0["edges"]}
+
+def edge_usage(g):
+    # Every edge, keyed by its sending interface; the host-facing lines read theirs from this.
+    return {f"s{e['src_dpid']}-eth{e['src_interface']}": e.get("link_bandwidth_usage_bps")
+            for e in g["edges"]}
+
+# The host-facing edges are integrated over the window exactly as the inter-switch sum is: one
+# read before the window is a single second of samples, and at a few hundred packets a second
+# that second often holds none. [Co-developed with claude code -- Adam]
+host_seen = {k for k in edge_usage(g0) if k in EXCLUDED}
+host_integral = {}            # bit-seconds per host-facing edge
+prev_h = {}
 
 t0 = time.time()
 integral = 0.0                # bit-seconds accumulated from the twin's reported rate
@@ -10064,7 +10182,9 @@ end = t0 + DUR
 while time.time() < end:
     t = time.time()
     try:
-        r = twin_rates(json.load(urllib.request.urlopen(URL, timeout=10)))
+        g = json.load(urllib.request.urlopen(URL, timeout=10))
+        r = twin_rates(g)
+        hv = {k: u or 0 for k, u in edge_usage(g).items() if k in EXCLUDED}
     except Exception:
         time.sleep(1.0 / HZ); continue
     v = sum(r[k] for k in KEYS if k in r)
@@ -10074,14 +10194,20 @@ while time.time() < end:
         subs.append((prev_v * (t - prev_t),
                      sum(nd.get(k, 0) - prev_nd.get(k, 0) for k in KEYS) * 8,
                      t - prev_t))
-    prev_t, prev_v, prev_nd = t, v, nd
+        for k, u in prev_h.items():
+            host_integral[k] = host_integral.get(k, 0.0) + u * (t - prev_t)
+    host_seen.update(hv)
+    prev_t, prev_v, prev_nd, prev_h = t, v, nd, hv
     slp = 1.0 / HZ - (time.time() - t)
     if slp > 0:
         time.sleep(slp)
 t1 = time.time()
 nd1 = netdev()
+ndp1 = netdev_packets()
 if prev_t is not None:
     integral += prev_v * (t1 - prev_t)
+    for k, u in prev_h.items():
+        host_integral[k] = host_integral.get(k, 0.0) + u * (t1 - prev_t)
     subs.append((prev_v * (t1 - prev_t),
                  sum(nd1.get(k, 0) - prev_nd.get(k, 0) for k in KEYS) * 8,
                  t1 - prev_t))
@@ -10091,10 +10217,12 @@ truth_bits = sum(nd1[k] - nd0[k] for k in keys) * 8
 window = t1 - t0
 twin_bps = integral / window
 truth_bps = truth_bits / window
+HOST_BPS = {k: host_integral.get(k, 0.0) / window for k in host_seen}
 
 print("  window               %.1fs over %d inter-switch links" % (window, len(keys)))
-# Say what was left out and why, then flag the case that is actually a fidelity gap: an
-# excluded link that moved bytes while the twin's own edge for it reports zero usage.
+# Say what was left out and why, then, for each host-facing link that carried traffic, what the
+# twin reported for it over the window -- and whether a zero there is a gap or too few packets
+# for sampling to show (host_link_lines).
 if EXCLUDED:
     print("  excluded             %d host-facing iface(s) (comparison is inter-switch only)"
           % len(EXCLUDED))
@@ -10103,10 +10231,9 @@ if EXCLUDED:
     carried = sorted(((nd1[k] - nd0[k], k) for k in EXCLUDED
                       if k in nd1 and nd1[k] - nd0[k] > 1e6), reverse=True)
     for delta, k in carried[:4]:
-        u = FULL.get(k)
-        note = ("twin reports usage=%s" % u) if u is not None else "no twin edge for it"
-        flag = "  <- twin models it but reports zero" if u == 0 else ""
-        print("      %-12s moved %.1f MB, %s%s" % (k, delta / 1e6, note, flag))
+        for line in host_link_lines(k, delta, ndp1.get(k, 0) - ndp0.get(k, 0), window,
+                                    HOST_BPS.get(k), HOST_RATE, RATE_ARG):
+            print(line)
 print("  twin  (integrated)   %.1f Mbit/s" % (twin_bps / 1e6))
 print("  /proc/net/dev        %.1f Mbit/s" % (truth_bps / 1e6))
 if truth_bps < 1e6:
@@ -10134,14 +10261,10 @@ PY
     # read the twin at all; both are kept and returned BELOW, after the rate lines and the CPU
     # note, because those are the context a reader needs for the number that just went red.
     local vrc=$?
-    # FIXED-ISSUES D-2: the rate the ratio above was produced at,
+    # The rate the ratio above was produced at (read before the window),
     # and what was measured for the ratio at that rate -- printed in the same breath, because
-    # `ok` spans 0.5-1.5 and 0.65 printed `ok` while the twin was a quarter low. Read from the
-    # plane that is running: on OVS this used to be the bmv2 build artefact's number.
+    # `ok` spans 0.5-1.5 and 0.65 printed `ok` while the twin was a quarter low.
     # [Co-developed with claude code -- Adam]
-    local cplane crate
-    cplane="$(live_dataplane_kind)"
-    crate="$(sample_rate "$cplane")"
     check_rate_lines "$crate" "$cplane"
 
     echo
