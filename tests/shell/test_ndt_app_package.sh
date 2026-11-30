@@ -1549,6 +1549,23 @@ tel_state() {   # absent | <the word it names>
     done < "$TELKNOB"
     echo empty
 }
+# [Co-developed with claude code -- Adam] tel_check is `check` for a cell that reads the knob after a
+# bring-up. When it fails it also prints what the cell saw: the word tel_state returned, the knob file
+# itself, and what the bring-up printed, so a failure in the log can be read without rerunning it.
+# The verdict and the counters are check's own; the extra lines are printed only on a failure.
+tel_check() {   # <name> <expected> <the bring-up's captured output>
+    local before=$FAIL got
+    got="$(tel_state)"
+    check "$1" "$2" "$got"
+    (( FAIL > before )) || return 0
+    printf '             tel_state returned: [%s]\n' "$got"
+    if [[ -e "$TELKNOB" ]]; then
+        printf '             knob file %s:\n' "$TELKNOB"; sed 's/^/               | /' "$TELKNOB"
+    else
+        printf '             knob file %s: absent\n' "$TELKNOB"
+    fi
+    printf '             bring-up output:\n'; sed 's/^/               | /' <<<"$3"
+}
 # A package that declares its own telemetry source, and one that declares a word nobody knows.
 mkpkg "$FIX/packages/tel-link" ndtwin 4 4
 python3 - "$FIX/packages/tel-link/package.json" link <<'PYT'
@@ -1597,16 +1614,16 @@ has   "  and what to type instead"                        "ndt up p4 --telemetry
 # --- what the bring-up writes -------------------------------------------------------------
 reset_fix; rm -f "$TELKNOB"
 OUT="$(drive "NDT_TELEMETRY=link; NDT_APP_DIR=$(q "$PKG_OK"); up_p4")"
-check "🔴 the flag is what lands in the knob"             "link" "$(tel_state)"
+tel_check "🔴 the flag is what lands in the knob"             "link" "$OUT"
 has   "  and the bring-up says so on its own banner"      "telemetry    link" "$OUT"
 
 reset_fix; rm -f "$TELKNOB"
 OUT="$(drive "NDT_APP_DIR=$(q "$PKG_TEL"); up_p4")"
-check "🔴 with no flag the PACKAGE decides"               "link" "$(tel_state)"
+tel_check "🔴 with no flag the PACKAGE decides"               "link" "$OUT"
 
 reset_fix; rm -f "$TELKNOB"
 OUT="$(drive "NDT_TELEMETRY=none; NDT_APP_DIR=$(q "$PKG_TEL"); up_p4")"
-check "🔴 and the flag outranks the package"              "none" "$(tel_state)"
+tel_check "🔴 and the flag outranks the package"              "none" "$OUT"
 
 # 🔴 `auto` IS THE ABSENT FILE, so applying it REMOVES one rather than writing the word into
 # it. telemetry_knob_word answers `absent` for a missing file and the resolver turns that into
@@ -1615,12 +1632,12 @@ check "🔴 and the flag outranks the package"              "none" "$(tel_state)
 # baseline bring-up instead of writing "none" into it.
 reset_fix; rm -f "$TELKNOB"
 OUT="$(drive "NDT_APP_DIR=$(q "$PKG_OK"); up_p4")"
-check "  a package that declares nothing leaves no knob"  "absent" "$(tel_state)"
+tel_check "  a package that declares nothing leaves no knob"  "absent" "$OUT"
 has   "  and the banner says which state that is"         "telemetry    auto" "$OUT"
 
 reset_fix; rm -f "$TELKNOB"
 OUT="$(drive 'up_p4 4')"
-check "  and so does the baseline fabric"                 "absent" "$(tel_state)"
+tel_check "  and so does the baseline fabric"                 "absent" "$OUT"
 
 # 🔴 THE WORD IS APPLIED EVERY TIME, AND FOR `auto` THAT IS A REMOVAL. The alternative -- leave
 # the file alone when nothing was asked for -- makes this bring-up inherit the last one's choice
@@ -1629,20 +1646,20 @@ check "  and so does the baseline fabric"                 "absent" "$(tel_state)
 reset_fix
 printf 'link\n' > "$TELKNOB"
 OUT="$(drive 'up_p4 4')"
-check "🔴 a stale knob does NOT survive a bring-up that asked for nothing" "absent" "$(tel_state)"
+tel_check "🔴 a stale knob does NOT survive a bring-up that asked for nothing" "absent" "$OUT"
 has   "  and the removal is said out loud"                "cleared p4_proxy/mininet/telemetry_override" "$OUT"
 
 reset_fix
 printf 'link\n' > "$TELKNOB"
 OUT="$(drive 'NDT_TELEMETRY=auto; up_p4 4')"
-check "  --telemetry auto clears it too"                  "absent" "$(tel_state)"
+tel_check "  --telemetry auto clears it too"                  "absent" "$OUT"
 
 # 🔴 A DECLARED WORD THAT IS NOT A SOURCE IS A REFUSAL, not a fall back to auto.
 reset_fix; rm -f "$TELKNOB"
 OUT="$(drive "NDT_APP_DIR=$(q "$PKG_TELJUNK"); up_p4")"
 check "🔴 a package declaring a word nobody knows refuses" "1" "$(rc_of "$OUT")"
 has   "  naming the word and the four it accepts"         "telemetry.source 'sideways', which is not one of" "$OUT"
-check "🔴 and nothing was written"                        "absent" "$(tel_state)"
+tel_check "🔴 and nothing was written"                        "absent" "$OUT"
 check "  and no fabric was started"                       "sudo=0 stack=0" "$(touched)"
 # [Co-developed with claude code -- Adam] "Nothing was written" has to hold for the other files
 # this bring-up had already moved when it refused: the app knob it pointed at the package, and
@@ -1683,7 +1700,7 @@ check "🔴 and the earlier up.target is back too"            "$UT_SEED" "$(sha2
 reset_fix; rm -f "$TELKNOB"
 touch "$PREFLIGHT_FAIL"
 OUT="$(drive "NDT_TELEMETRY=link; NDT_APP_DIR=$(q "$PKG_BAD"); up_p4")"
-check "🔴 a FAILED pre-flight leaves the telemetry knob alone" "absent" "$(tel_state)"
+tel_check "🔴 a FAILED pre-flight leaves the telemetry knob alone" "absent" "$OUT"
 rm -f "$PREFLIGHT_FAIL"
 
 # --- `ndt down` does NOT clear it ----------------------------------------------------------
@@ -1694,9 +1711,9 @@ rm -f "$PREFLIGHT_FAIL"
 reset_fix
 printf 'link\n' > "$TELKNOB"
 OUT="$(NDT_OWNER=t drive 'cmd_down')"
-check "🔴 'ndt down' leaves the telemetry knob where it is" "link" "$(tel_state)"
+tel_check "🔴 'ndt down' leaves the telemetry knob where it is" "link" "$OUT"
 OUT="$(NDT_OWNER=t drive 'cmd_clean')"
-check "  and so does 'ndt clean'"                         "link" "$(tel_state)"
+tel_check "  and so does 'ndt clean'"                         "link" "$OUT"
 rm -f "$TELKNOB"
 
 # --- stack.sh's start_bg fingerprint ----------------------------------------------------------
