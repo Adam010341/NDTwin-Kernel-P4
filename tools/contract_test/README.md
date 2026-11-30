@@ -413,7 +413,7 @@ limitation has been fixed and the line should be deleted.
 
 ### Field separator in the allowlists
 
-All three allowlist files separate fields with a pipe **with spaces around it** (`" | "`), not a
+Both allowlist files separate fields with a pipe **with spaces around it** (`" | "`), not a
 bare `|`. That keeps regex alternation usable: `(int|float)` (no spaces around the pipe) is not
 mistaken for a field separator.
 

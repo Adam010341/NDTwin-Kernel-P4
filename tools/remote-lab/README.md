@@ -74,6 +74,10 @@ ndtwin-vm.sh adopt [pid]      register a running VM this tool did not start
 ndtwin-vm.sh destroy          delete the disk (asks for a confirmation word)
 ```
 
+`create` gives the guest account (`VM_USER`, default `ndt`) passwordless root inside the guest
+(`sudo: ALL=(ALL) NOPASSWD:ALL`, written into the cloud-init seed), which `vm-install-stack.sh`
+needs for its `apt-get` steps. It writes nothing to the host's sudoers.
+
 It uses plain qemu (no libvirt, so no extra root daemon) with user-mode (SLIRP) networking: the
 guest gets outbound NAT and no layer-2 presence on the lab subnet, and no tap device is needed.
 `/dev/kvm` is `root:kvm`, so being in the `kvm` group is what lets a non-root account start a VM

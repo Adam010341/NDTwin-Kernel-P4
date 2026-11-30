@@ -3,7 +3,7 @@
 On 2026-09-02 a `-j6` build on this laptop (14 cores, 15 GB) was killed by `systemd-oomd`, and
 oomd took the user's own running application with it. This directory is the guard.
 
-**Nothing in the repo is edited to use it.** 23 call sites in 15 files hardcode `-j$(nproc)`
+**Nothing in the repo is edited to use it.** Several call sites hardcode `-j$(nproc)`
 (= `-j14` here) or `-j4`; several are mutation-gate anchors that `check_gate_anchors.py`
 parses, so editing them would move the anchors and quietly stop those gates from checking
 anything. A PATH shim needs no edit at any call site.
@@ -37,8 +37,8 @@ Guard 3 is the important one. A vendored script, a recursive make, or a link ste
 - **`ninja` with no `-j` is dangerous**, because its own default is `nproc + 2`. The ninja shim
   therefore adds `-j` even when the caller passed none. `make` with no `-j` is serial, so the
   make shim leaves it alone — capping it would make the build *faster* than its author asked.
-- **`make` is shimmed** because `tools/test_workflow/build_bmv2_fast.sh:170` is
-  `make -j$(nproc)`. A cmake-only guard would have let the single heaviest build in the tree
+- **`make` is shimmed** because `tools/test_workflow/build_bmv2_fast.sh` runs
+  `make -j"$(nproc)"`. A cmake-only guard would have let the single heaviest build in the tree
   straight through.
 - **`SHIM_JOBS=0` falls back to 2**, because `-j0` means *no limit* to make — the exact state
   this exists to prevent. Same for any non-integer.

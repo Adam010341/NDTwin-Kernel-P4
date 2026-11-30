@@ -33,6 +33,7 @@ historical records. This README is the correction.
 | `test_modify.py` | proxy on `:8081` | Posts one `flowentry/modify` and prints the reply. The shortest check that the modify path answers at all. |
 | `test_modify_error.py` | bmv2 on `localhost:30051` | Calls `modify_ipv4_route` against a switch directly, bypassing the proxy's HTTP layer, and prints whatever it raises. |
 | `test_10_routes.py` | proxy on `:8081` | Pushes ten routes through `flowentry/add` and reports which succeeded. |
+| `clone_stack_probe.py` | bmv2 on `localhost:30051` (`--addr`, `--device-id`) | ⚠️ **Destructive** in phases `a`, `c` and `d`: they push the pipeline with `VERIFY_AND_COMMIT`, which clears every table on that switch. Reproduces whether re-committing the pipeline leaves the clone session's multicast group behind, so that the next insert of the same session adds another replica to it. Run one phase per invocation (`--phase a` to `e`); `b` and `e` push nothing. Raw P4Runtime, no code shared with `p4_client.py`; its docstring describes the phases. |
 | `p4runtime_mastership_probe.py` | bmv2 on `localhost:3005x`, **3 scratch devices** | ⚠️ **Destructive** (pushes `VERIFY_AND_COMMIT`, which clears every table). Runs the three mastership scenarios that settled whether bmv2 accepts a pipeline push from a non-primary: it does not. A third-party client on purpose — no code shared with `p4_client.py`. Its header describes the three scenarios. |
 
 `test_10_routes.py` pointed at port **8080** from the day it was written, while the agent has

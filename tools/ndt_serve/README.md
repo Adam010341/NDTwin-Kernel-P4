@@ -245,10 +245,10 @@ still holds the slot), `lost` (it ended and nobody recorded its rc).
 ## Tests
 
 ```bash
-python3 tests/python/test_ndt_serve.py        # 75 cases against a stub ndt (RcProvenance reads the real ndt), no lab
-python3 tests/python/test_ndt_serve_cells.py  # 35 cases against a stub grid, no lab
-python3 tests/python/test_ndt_serve_gui.py    # 39 cases: the page's server side
-python3 tests/python/test_ndt_serve_web.py    # 18 cases: BUILD.json, a lint of the built files and of web/src
+python3 tests/python/test_ndt_serve.py        # against a stub ndt (RcProvenance reads the real ndt), no lab
+python3 tests/python/test_ndt_serve_cells.py  # against a stub grid, no lab
+python3 tests/python/test_ndt_serve_gui.py    # the page's server side
+python3 tests/python/test_ndt_serve_web.py    # BUILD.json, a lint of the built files and of web/src
 bash tests/shell/mutate_ndt_serve.sh          # 198 named mutations, each must redden its case (the G series covers the page)
 # ndt's side of the probe: `ndt status --measuring` against plain status, and no sudo or curl
 bash tests/shell/test_ndt_status_measuring.sh
