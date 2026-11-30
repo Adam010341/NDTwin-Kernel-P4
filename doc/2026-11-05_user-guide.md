@@ -2,15 +2,15 @@
 
 NDTwin is a digital twin of a network: a kernel that watches a live (or emulated) network through a
 controller or a P4 proxy, keeps a model of its topology, links and flows, and serves it over a
-REST API for applications. This guide is for someone who has built the kernel and now wants to
-run an emulated lab on one machine: install what the lab needs, bring a fabric up, check it, run
+REST API for applications. This guide is for someone who wants to run an emulated lab on one
+machine: build the kernel, install what the lab needs, bring a fabric up, check it, run
 applications against it and take it down again.
 
 ## 1. Where things are documented
 
 | You want | Read |
 |---|---|
-| Build the kernel | [README, Getting started](../README.md#getting-started) |
+| Build the kernel | section 2 of this guide; the NDTwin website, <https://ndtwin.org/>, has a fuller tutorial |
 | Install and run a lab (this guide) | this file |
 | The REST API the kernel serves on port 8000 | [2026-01-02_ndt_api.md](2026-01-02_ndt_api.md) |
 | Run your own P4 program in the lab | [2026-10-31_p4-app-guide.md](2026-10-31_p4-app-guide.md) |
@@ -26,10 +26,39 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
 
 ## 2. Install and build
 
-1. Build the kernel as the NDTwin website describes (the README's
-   [Getting started](../README.md#getting-started) links to it). `ndt` refuses to bring a lab up
-   without `build/bin/ndtwin_kernel`, so configure the build in `build/` at the root of the
-   checkout (`cmake -B build ...`).
+1. Get the kernel, build it and run its unit tests. It needs a C++23 compiler, CMake 3.16 or
+   newer, Boost 1.83 or newer (`system` and `url`), OpenSSL and libssh; `nlohmann/json` and
+   `spdlog` come with the repository, under `libs/`. On Ubuntu 24.04, the system CI builds on,
+   the first line below installs them:
+
+   ```bash
+   sudo apt-get install g++ cmake ninja-build libboost-system-dev libboost-url-dev libssl-dev libssh-dev
+   git clone https://github.com/ndtwin-lab/NDTwin-Kernel-P4
+   cd NDTwin-Kernel-P4
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+   cmake --build build
+   ctest --test-dir build --output-on-failure
+   ```
+
+   Every later command of this guide runs at the root of this checkout. `ndt` refuses to bring a
+   lab up without `build/bin/ndtwin_kernel`, so keep the build in `build/` as above. Add `-j <n>`
+   to `cmake --build` to compile `n` files at once (CI uses `-j"$(nproc)"`).
+
+   The configure step downloads googletest, which the unit tests use (`FetchContent` in
+   `CMakeLists.txt`, pinned to one commit). On a machine without network access, run
+   `tools/ci/fetch_googletest.sh <dir>` on one that has it (the script downloads with `curl`): it
+   unpacks that commit under `<dir>` and prints the directory. Copy that directory to the machine
+   without network access and add
+   `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<that directory> -DFETCHCONTENT_FULLY_DISCONNECTED=ON`
+   to the configure line.
+
+   The first configure copies `setting/AppConfig.hpp.example` to `setting/AppConfig.hpp`. A lab
+   run with `ndt` needs no edit there: `ndt` gives the kernel its topology file on the command
+   line, and the default controller and proxy addresses are this machine's (`localhost`). Edit
+   it, and build again, only to run the kernel by hand against another topology file, or against
+   a controller or P4 proxy on another machine.
+
+   The NDTwin website, <https://ndtwin.org/>, has a fuller tutorial.
 2. Install the software the fabric runs on. The installation and user manuals at
    <https://ndtwin.org/> list it; in short:
    - for both planes: `tmux`, Mininet (`mn`), `python3`;
@@ -44,7 +73,12 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
      throughput" below);
    - for the P4 application guide and the example in `examples/p4_energy_saving/`: a checkout of
      [p4lang/tutorials](https://github.com/p4lang/tutorials), whose exercises are built with
-     `make build`;
+     `make build`. The examples use it at `~/tutorials`:
+     `git clone https://github.com/p4lang/tutorials ~/tutorials`.
+     `ndt` has no setting for where it is: you name an exercise directory on the command line
+     (`ndt up p4 --app ~/tutorials/exercises/basic`). The `basic` examples in these documents were
+     run with its commit `c80d83e9`; `git -C ~/tutorials checkout c80d83e9` gives you the same
+     one;
    - for the P4 plane (its topology does not start without it), `ndt ntg` and the NTG prompt: a
      checkout of Network-Traffic-Generator (NTG), for example in your home directory, where the
      example of 3.3 names it:
@@ -563,7 +597,9 @@ its content: a binary rebuilt in place at the same path is not noticed, and the 
 The comparison is made above every write, so a refusal that follows leaves the files as they were.
 
 When something differs `ndt up p4` does not refuse. It takes the running fabric down and builds the one you asked
-for, after one line that says what differed:
+for, after one line that says what differed (this is about a package directory, or NDTwin's own pipeline; an
+exercise directory given to `--app` that now converts to a different package while a fabric built from its old
+package is up is refused instead, see section 4 of the P4 application guide):
 
 ```text
   the running fabric was built from different inputs (entries/s1, links); rebuilding it

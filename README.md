@@ -92,8 +92,9 @@ Each table and header is described in [`SPEC.md`](p4_proxy/p4_src/SPEC.md).
 
 ## Getting started
 
-Installing, building and running a lab are covered on the NDTwin website,
-<https://ndtwin.org>. To run a lab on one machine, including the P4 plane, follow
+The commands to clone, build and test the kernel are in section 2 of
+[the user guide](doc/2026-11-05_user-guide.md#2-install-and-build); the NDTwin website,
+<https://ndtwin.org>, has a fuller tutorial. To run a lab on one machine, including the P4 plane, follow
 [the user guide](doc/2026-11-05_user-guide.md); to run your own P4 program, see
 [the P4 application guide](doc/2026-10-31_p4-app-guide.md). The REST API reference and the notes
 that are specific to the P4 data plane are under [`doc/`](doc/).
