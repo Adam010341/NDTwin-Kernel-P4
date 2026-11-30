@@ -39,20 +39,18 @@ static_topology_file_path = Path(os.environ.get(
 
 # (2) Deployment mode
 # [Co-developed with claude code -- Adam]
-# ⚠️ EDITING THIS LINE DOES NOTHING. `is_mininet` is unconditionally reassigned to True further
-# down in this same module-level block (search for the second `is_mininet = True`), so whatever
-# you set here is overwritten before anything reads it. It reads as configuration and behaves as a
-# constant.
+# ⚠️ EDITING THIS LINE DOES NOTHING. `is_mininet` is no longer read anywhere. It is also
+# reassigned to True further down in this same module-level block (search for the second
+# `is_mininet = True`), so whatever you set here is overwritten. It reads as configuration and
+# behaves as a constant.
 #
-# What it would control if it worked: exactly one thing, `if is_mininet: hub.sleep(60)` at the end
-# of `load_static_topology` -- a settle delay before the all-destination route walk. A
-# physical-testbed operator who flips this line still waits the 60 s.
+# It used to gate a fixed `hub.sleep(60)` at the end of `load_static_topology`, the settle delay
+# before the all-destination route walk. That guard is gone: the settle wait is now
+# `NDTWIN_RYU_SETTLE_S` (default 40 s), whatever this flag says. A physical-testbed operator who
+# needs a different wait sets that variable.
 #
-# Both assignments date to the original import (6f32bca) and neither carries a reason, so the
-# override was left in place rather than deleted: making the knob live would change startup timing
-# for a testbed deployment, and nothing here records whether the second assignment was a deliberate
-# "always settle" or an editing accident. To actually change the behaviour today, edit the second
-# assignment or the `if is_mininet:` guard, and decide the question this comment cannot.
+# Both assignments date to the original import (6f32bca) and neither carries a reason, so they
+# were left in place rather than deleted. Nothing depends on the value today.
 is_mininet = True   # True: Mininet, False: physical testbed -- SEE ABOVE, this value is discarded
 
 RYU_SERVER_INSTANCE_NAME = "ndt_ryu_app"
