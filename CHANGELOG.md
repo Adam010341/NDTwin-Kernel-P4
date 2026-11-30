@@ -449,7 +449,7 @@ repository.
   `NOT RESTORED` and `ndt status --check` fails. While an `--app` record is in force, the row still
   compares only the file's bytes until `ndt down`. While the knob is still the file `ndt up p4`
   wrote, the `knob baseline` row names the `ndt up` command that wrote it, not
-  `ndt up p4 <current value>`. (#NNN)
+  `ndt up p4 <current value>`. (#158)
 
 #### P4 proxy
 

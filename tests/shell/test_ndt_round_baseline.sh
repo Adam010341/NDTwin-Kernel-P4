@@ -661,6 +661,7 @@ check "  --check stays green"                            "0" "$(rc_of "$OUT")"
 rm -f "$BASE_FILE"; knob 128
 OUT="$(drive 'record_round_baseline')"
 OUT="$(drive 'NDT_UP_WORDS="p4 4"; set_host_count 4')"
+sleep 0.02    # past one clock tick, so the hand writes get a later stamp than ndt's on any kernel
 knob 128
 knob 4
 OUT="$(drive 'knob_snapshot; NDT_UP_WORDS="p4 8"; set_host_count 8; up_wrote_mark; knob_restore "the bring-up was refused"')"
@@ -668,6 +669,7 @@ check "  the refused bring-up put the hand-written 4 back" "4" "$(cat "$KNOB")"
 OUT="$(run_check)"
 has   "🔴 a hand-written 4 put back by a rollback is still NOT RESTORED" "4 -- this round started at 128" "$OUT"
 check "🔴 rc 1 after the rollback"                     "1" "$(rc_of "$OUT")"
+has   "  the note came back with its old stamp, not dropped" "'ndt up p4 4' wrote 4 at" "$OUT"
 
 # `ndt down` puts back the count an --app bring-up wrote, and forgets the note of that write.
 rm -f "$BASE_FILE"; rm -f "$FIX/.test_run/host_count_override.app"*; knob 128
