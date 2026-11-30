@@ -49,8 +49,12 @@ repository.
   `/ndt/inject_link_failure`; it answers `200` with `declaration_retained` (#88).
 - **Requests the P4 proxy now refuses** with `400`: a JSON boolean or float where a match number,
   an `OUTPUT` port, a `priority` or a `dpid` belongs, and a protocol, port or `OUTPUT` port its
-  field cannot hold. A write the kernel passes on is still answered `200 queued`; the proxy's
-  refusal shows in `GET /ndt/get_flow_dispatch_status`. (#90, #108, #112)
+  field cannot hold; and `actions` given as `""` or `{}`, or with an action that is not an
+  object (the strings of a flow row read back from the kernel, `"OUTPUT:2"`, among them), which
+  was a `500` or, for `""` and `{}`, read as an empty action list: on `flow_5tuple` an install
+  with such a value used to write a drop rule. A write the kernel passes on is still answered
+  `200 queued`; the proxy's refusal shows in `GET /ndt/get_flow_dispatch_status`.
+  (#90, #108, #112, #152)
 
 ### Added
 
@@ -445,6 +449,10 @@ repository.
 - An `OUTPUT` port that is a boolean, a float, negative, 512 or more, or not a number is a `400`
   `malformed action`, and every `OUTPUT` action of a request is checked. A boolean or float
   `priority` or `dpid` sent straight to the proxy is a `400` naming the field. (#112)
+- An action that is not an object, such as the `"OUTPUT:2"` a flow row read back from the kernel
+  carries, and an `actions` that is not a list are a `400` `malformed action` on install and
+  modify instead of a `500`, and nothing is written; an empty string or object is no longer read
+  as an empty action list. (#152)
 
 #### `ndt up p4 --app` pre-flight
 

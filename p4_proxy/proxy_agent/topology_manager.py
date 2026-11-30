@@ -218,8 +218,9 @@ class FlowRequestUnusable(Exception):
 
       * 404 -- the dpid is not a switch connected to this proxy (POST /p4/table_entry's 404);
       * 400 -- the match names no destination and nothing a 5-tuple rule could key on; or an
-        OUTPUT action's port is not a switch port number from 0 to 511 (`malformed action`,
-        see checked_output_port) [Co-developed with claude code -- Adam];
+        OUTPUT action's port is not a switch port number from 0 to 511, an action is not an
+        object, or the actions are not a list (`malformed action`, see checked_output_port)
+        [Co-developed with claude code -- Adam];
       * 501 -- the actions are neither a forward nor, on flow_5tuple, a drop: this data plane
         has no translation for them (outcome `unsupported_on_p4`, as the other 501s);
       * 409 -- `switch not primary`: startup did not push to the switch (see `withhold_routes`),
@@ -435,6 +436,25 @@ def _check_l4_value(field, value, action):
 #: bit<9> too (the `port` parameter of ipv4_forward). [Co-developed with claude code -- Adam]
 OUTPUT_PORT_KEY = "standard_metadata.ingress_port"
 
+#: What a refusal of an action that is not an object shows the caller instead.
+#: [Co-developed with claude code -- Adam]
+ACTION_OBJECT_EXAMPLE = '{"type": "OUTPUT", "port": 2}'
+
+
+def _describe_action_value(value):
+    """An action, or the whole `actions`, as a refusal names it.
+
+    [Co-developed with claude code -- Adam]
+    A string between quotes and bounded, an integer below 10^12 as itself, null as null and
+    anything else (a larger integer too) by its type: a float is never shown, so a NaN cannot
+    reach the response's JSON rendering.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) < 10 ** 12:
+        return str(value)
+    return _describe_match_value(value)
+
 
 def checked_output_port(actions_dict, action):
     """
@@ -461,10 +481,30 @@ def checked_output_port(actions_dict, action):
     and any other value by its type (a float is "a float", never its value). Nothing has been
     written when it is raised: the callers run this before they touch a switch. `action` is the
     past participle of what the caller asked for ("written", "modified").
+
+    [Co-developed with claude code -- Adam]
+    The same 400 for an `actions` that is not a list and for an action that is not an object.
+    A flow row read back from the kernel carries its actions as strings ("OUTPUT:2"), and
+    posted back to install or modify it reached `act.get` below and answered 500; so did a
+    number, a boolean, a list or null in the list, and an `actions` that was a string, an
+    object, a number, a boolean or null. An empty string or an empty object was iterated as an empty list. The string form
+    is not read as an action: the refusal says what an action looks like.
     """
     from proxy_agent.p4_client import P4RuntimeClient
+    if not isinstance(actions_dict, list):
+        raise FlowRequestUnusable(
+            400, "malformed action",
+            f"actions is {_describe_action_value(actions_dict)}, which is not a list of "
+            f"actions; send actions as a JSON array in which every action is an object such "
+            f"as {ACTION_OBJECT_EXAMPLE}. Nothing was {action}")
     chosen = None
-    for act in actions_dict:
+    for index, act in enumerate(actions_dict):
+        if not isinstance(act, dict):
+            raise FlowRequestUnusable(
+                400, "malformed action",
+                f"actions[{index}] is {_describe_action_value(act)}, which is not an action "
+                f"object; an action is an object such as {ACTION_OBJECT_EXAMPLE}. "
+                f"Nothing was {action}")
         if act.get("type") != "OUTPUT":
             continue
         port = act.get("port")

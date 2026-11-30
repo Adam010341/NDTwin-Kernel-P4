@@ -18,11 +18,17 @@ The proxy now answers 400, nothing written, for a JSON boolean or float in any o
 is a JSON integer from 0 to 511, or a string of digits that int() reads as one, is still written,
 as the int. An integer dpid the proxy does not know is still 404.
 
+An action that is not a JSON object -- the string "OUTPUT:2" that a flow row read back from the
+kernel carries, a number, a list, null -- reached `act.get(...)` and answered 500, and so did an
+`actions` that is not a list at all. Both are now the same 400 `malformed action`, nothing written
+and nothing journaled (AnActionThatIsNotAnObjectTest). A delete still ignores the actions.
+
 These tests drive the real handlers, the real TopologyManager and the real P4RuntimeClient over a
 recording stub (the client of tests/test_p4_client_writes.py), so a refusal issued after the write
-would show as a request on the stub. The last class sends raw requests through the real router
-with a hand-made ASGI call (TestClient needs httpx, which this venv does not have) so that the
-response is rendered by FastAPI itself, where a NaN in a body would turn into a 500.
+would show as a request on the stub. ARefusalIsRenderedByTheRealAppAsAnHonestFourHundredTest
+sends raw requests through the real router with a hand-made ASGI call (TestClient needs httpx,
+which this venv does not have) so that the response is rendered by FastAPI itself, where a NaN in
+a body would turn into a 500.
 
 unittest rather than pytest: tools/test_workflow/l1_unit_tests.sh executes each file directly.
 """
@@ -32,7 +38,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -41,6 +49,7 @@ try:
     from fastapi import FastAPI, HTTPException
 
     from proxy_agent import api_routes
+    from proxy_agent.rule_journal import RuleJournal
     from proxy_agent.topology_manager import TopologyManager
     from tests.test_p4_client_writes import RecordingStub, a_client
 
@@ -357,6 +366,164 @@ class ARefusalIsRenderedByTheRealAppAsAnHonestFourHundredTest(_Base):
                 got = self.post(path, raw_body(FIVE, output("3"), "100"))
                 self.assertEqual(got.status, 200, got.body[:200])
         self.assertEqual(len(self.stub.requests), 2)
+
+
+#: One action as a client writes it, and how a refusal names it: a string between quotes, an
+#: integer below 10^12 as itself, anything else (a larger integer too) by its type. [Co-developed with claude code -- Adam]
+NOT_AN_OBJECT = (('"OUTPUT:2"', '"OUTPUT:2"'), ('"OUTPUT"', '"OUTPUT"'), ('""', '""'),
+                 ("2", "2"), ("1000000000000", "a int"), ("2.5", "a float"), ("NaN", "a float"),
+                 ("true", "a bool"), ("null", "null"), ('["OUTPUT", 2]', "a list"), ("[]", "a list"))
+
+#: An `actions` that is not a list, and how a refusal names it. `""` and `{}` were read as an
+#: empty list (no OUTPUT action) and the rest answered 500.
+NOT_A_LIST = (('"OUTPUT:2"', '"OUTPUT:2"'), ('""', '""'), ('{"type": "OUTPUT", "port": 2}', "a dict"),
+              ("{}", "a dict"), ("2", "2"), ("0", "0"), ("1000000000000", "a int"), ("2.5", "a float"),
+              ("true", "a bool"), ("false", "a bool"), ("null", "null"))
+
+AN_OBJECT = '{"type": "OUTPUT", "port": 2}'
+EXAMPLE = 'an action is an object such as {"type": "OUTPUT", "port": 2}'
+
+
+@unittest.skipUnless(HAVE_P4RUNTIME, "P4Runtime protobufs not available in this interpreter")
+class AnActionThatIsNotAnObjectTest(_Base):
+    """
+    add and modify, on both tables, called as the kernel calls them and through the real app.
+
+    [Co-developed with claude code -- Adam]
+    A flow row read back from the kernel carries its actions as strings (["OUTPUT:2"]); posted
+    back to install or modify, it reached `act.get("type")` and the proxy answered 500. Every
+    refusal here is checked on the wire (no P4Runtime request), in the journal (no line) and in
+    the proxy's record of written routes (unchanged).
+    """
+
+    WRITERS = tuple(h for h in HANDLERS if h[0] != "delete")
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp(prefix="ndt-action-type-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.journal = RuleJournal(os.path.join(self.dir, "rule_journal.jsonl"))
+        self.topo._journal = self.journal
+
+    def assert_nothing_happened(self, routes_before):
+        self.assertEqual(self.stub.requests, [], "a refused action reached the wire")
+        self.assertEqual(self.journal.entries(), [], "a refused action was journaled")
+        self.assertEqual(self.topo.installed_routes(), routes_before)
+
+    def assert_refused(self, verb, past, status, detail, sentence):
+        self.assertEqual(status, 400, detail)
+        self.assertEqual(detail["error"], "malformed action")
+        self.assertEqual(detail["dpid"], 1)
+        self.assertNotIn("outcome", detail)
+        if verb == "add":
+            # The install's failure body keeps its two old keys, as every add refusal does.
+            self.assertEqual(detail["status"], "error")
+            self.assertEqual(detail["message"], "Failed to add route")
+        message = self.message_of(detail)
+        self.assertIn(sentence, message)
+        self.assertIn('such as {"type": "OUTPUT", "port": 2}', message)
+        self.assertTrue(message.endswith(
+            "Nothing was " + ("written" if verb == "add" else past)), message)
+        json.dumps(detail, allow_nan=False)  # renderable: no NaN carried back
+
+    def test_an_action_that_is_not_an_object_is_refused_with_400(self):
+        routes_before = self.topo.installed_routes()
+        for table, match, priority in TABLES:
+            for verb, handler, past in self.WRITERS:
+                for text, shown in NOT_AN_OBJECT:
+                    # Alone, after a valid action and before one: every action is checked, not
+                    # only the first or the last.
+                    for index, actions in ((0, "[%s]" % text), (1, "[%s, %s]" % (AN_OBJECT, text)),
+                                           (0, "[%s, %s]" % (text, AN_OBJECT))):
+                        with self.subTest(table=table, verb=verb, actions=actions):
+                            status, detail = answer(handler, raw_body(match, actions, priority))
+                            self.assert_refused(
+                                verb, past, status, detail,
+                                f"actions[{index}] is {shown}, which is not an action object; "
+                                + EXAMPLE)
+        self.assert_nothing_happened(routes_before)
+
+    def test_actions_that_are_not_a_list_are_refused_with_400(self):
+        routes_before = self.topo.installed_routes()
+        for table, match, priority in TABLES:
+            for verb, handler, past in self.WRITERS:
+                for text, shown in NOT_A_LIST:
+                    with self.subTest(table=table, verb=verb, actions=text):
+                        status, detail = answer(handler, raw_body(match, text, priority))
+                        self.assert_refused(
+                            verb, past, status, detail,
+                            f"actions is {shown}, which is not a list of actions; send actions "
+                            f"as a JSON array in which every action is an object such as")
+        self.assert_nothing_happened(routes_before)
+
+    def test_the_row_read_back_from_the_kernel_is_refused_as_the_kernel_forwards_it(self):
+        # The body the kernel sends the proxy for that row: dpid, match, actions, priority.
+        routes_before = self.topo.installed_routes()
+        body = ('{"dpid": 1, "match": {"dl_type": 2048, "nw_dst": "10.0.0.3"}, '
+                '"actions": ["OUTPUT:2"], "priority": 0}')
+        for verb, handler, past in self.WRITERS:
+            with self.subTest(verb=verb):
+                status, detail = answer(handler, body)
+                self.assert_refused(verb, past, status, detail,
+                                    'actions[0] is "OUTPUT:2", which is not an action object')
+        self.assert_nothing_happened(routes_before)
+
+    def test_a_long_string_is_named_bounded(self):
+        status, detail = answer("add_flow_entry", raw_body(LPM, '["%s"]' % ("x" * 5000), None))
+        self.assertEqual(status, 400)
+        self.assertNotIn("x" * 5000, self.message_of(detail))
+        self.assertIn("(5000 characters)", self.message_of(detail))
+
+    def test_through_the_app_the_refusal_is_a_400_and_never_a_500(self):
+        app = FastAPI()
+        app.include_router(api_routes.router)
+        routes_before = self.topo.installed_routes()
+        for path in ("/stats/flowentry/add", "/stats/flowentry/modify"):
+            for table, match, priority in TABLES:
+                for actions in ('["OUTPUT:2"]', "[NaN]", '"OUTPUT:2"', "null"):
+                    with self.subTest(path=path, table=table, actions=actions):
+                        got = asgi_post(app, path, raw_body(match, actions, priority).encode())
+                        self.assertEqual(got.status, 400, got.body[:200])
+                        body = strict_json(got.body)
+                        detail = body.get("detail", body)
+                        self.assertEqual(detail["error"], "malformed action")
+        self.assert_nothing_happened(routes_before)
+
+    def test_a_delete_still_ignores_the_actions(self):
+        # Unchanged: a delete names the entry by its match, and the read-back row posted to
+        # delete whole worked on the live fabric.
+        for table, match, priority in TABLES:
+            for actions in ('["OUTPUT:2"]', '"OUTPUT:2"', "null"):
+                with self.subTest(table=table, actions=actions):
+                    status, _ = answer("delete_flow_entry", raw_body(match, actions, priority))
+                    self.assertEqual(status, 200)
+
+    def test_a_valid_action_object_is_still_written_and_journaled(self):
+        # The control: the same switch, journal and requests with the action as an object.
+        for table, match, priority in TABLES:
+            for verb, handler, _ in self.WRITERS:
+                with self.subTest(table=table, verb=verb):
+                    requests, lines = len(self.stub.requests), len(self.journal.entries())
+                    status, _ = answer(handler, raw_body(match, "[%s]" % AN_OBJECT, priority))
+                    self.assertEqual(status, 200)
+                    self.assertEqual(len(self.stub.requests), requests + 1)
+                    entry = self.stub.requests[-1].updates[0].entity.table_entry
+                    self.assertEqual(entry.action.action.params[-1].value, b"\x00\x02")
+                    self.assertEqual(len(self.journal.entries()), lines + 1)
+        self.assertEqual(self.topo.installed_routes().get((1, "10.0.0.4")), 2)
+
+    def test_an_object_that_is_not_an_output_action_is_answered_as_before(self):
+        # Unchanged: an object whose type is not OUTPUT, or whose type is not a string, is the
+        # list with no OUTPUT action (501), not a malformed action.
+        for table, match, priority in TABLES:
+            for verb, handler, _ in self.WRITERS:
+                for actions in ('[{"type": "DROP"}]', '[{"type": 2, "port": 2}]',
+                                '[{"type": ["OUTPUT"], "port": 2}]', "[{}]"):
+                    with self.subTest(table=table, verb=verb, actions=actions):
+                        status, detail = answer(handler, raw_body(match, actions, priority))
+                        self.assertEqual(status, 501)
+                        self.assertEqual(detail["error"], "actions not supported")
+        self.assertEqual(self.stub.requests, [])
 
 
 if __name__ == "__main__":
