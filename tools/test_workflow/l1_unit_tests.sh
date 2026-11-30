@@ -153,6 +153,31 @@ l1_lane_verdict() {
     fi
 }
 
+# l1_failure_detail <log> <kind> -- the lines the lane prints under a FAIL-RC suite.
+# [Co-developed with claude code -- Adam]
+#
+# Every suite's first eight lines that look like a failure, as before. For a SHELL suite each of them
+# is followed by the lines directly after it that begin with 13 spaces: that is how `check`, `has`,
+# `hasnt` and the knob cells of test_ndt_app_package.sh indent what a failed check saw (expected,
+# actual, the value read, the output of the command under test). Without them a failure that is only
+# in a CI log names the cell and nothing about why. The block is capped at 120 lines per suite, and
+# a cut prints one line saying how many lines were left out. A Python suite (unittest's output) keeps
+# exactly the lines it printed before. The caller indents every line it prints.
+l1_failure_detail() {
+    local log="$1" kind="$2"
+    if [[ "$kind" != sh ]]; then
+        grep -E "^(FAIL|ERROR):|AssertionError|FAILED " "$log" | head -8
+        return 0
+    fi
+    awk -v cap=120 -v maxhits=8 -v indent='             ' '
+        function emit(l) { if (shown < cap) { print l; shown++ } else left++ }
+        substr($0, 1, 13) == indent && cont { emit($0); next }
+        /^(FAIL|ERROR):|AssertionError|FAILED / && hits < maxhits { hits++; cont = 1; emit($0); next }
+        { cont = 0 }
+        END { if (left > 0) printf "... %d more line(s) of failure detail left out (cap %d)\n", left, cap }
+    ' "$log"
+}
+
 # l1_exercise_verdict <unittest -v log> <rc> -- echo "<VERDICT> <ran> <skipped> <tool_skipped>" for one
 # tools/p4_exercise/tests file.
 # [Co-developed with claude code -- Adam]
@@ -788,7 +813,7 @@ else
         case "$(l1_lane_verdict "$rc" "${ran:-0}" "${failed:-0}" "${skipped:-0}" "$excuse" "$L1_HOSTED")" in
         FAIL-RC)
             echo "${R}FAIL${N} (exit $rc, ran=$ran)"
-            grep -E "^(FAIL|ERROR):|AssertionError|FAILED " "$log" | head -8 | sed 's/^/      /'
+            l1_failure_detail "$log" "$kind" | sed 's/^/      /'
             FAILURES=$((FAILURES + 1))
             ;;
         DECLARED-SKIP)

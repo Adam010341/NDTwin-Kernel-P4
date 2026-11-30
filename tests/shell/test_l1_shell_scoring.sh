@@ -757,6 +757,77 @@ rcheck "17 * the reason named is the LAST failure path in line order: a call at 
        "$FP its last summary (line 6) is printed by a function every call of which has an exit <non-zero> after the call on the same line"
 
 echo
+echo "=== group F: a FAIL-RC shell suite shows the detail lines under each failed check ==="
+
+# [Co-developed with claude code -- Adam] `check`, `has`, `hasnt` and the knob cells of
+# test_ndt_app_package.sh print what a failure saw on lines indented 13 spaces under the FAILED
+# line. The lane used to print only the FAILED line itself, so a failure seen only in the CI log
+# said which cell was red and nothing about why. l1_failure_detail adds those lines, for shell
+# suites only; the unittest side keeps exactly the lines it printed before.
+declare -F l1_failure_detail >/dev/null && have_f=yes || have_f=no
+check "F0 the driver exposes l1_failure_detail" "yes" "$have_f"
+check "F0b and the FAIL-RC arm calls it with the suite's log and kind" "yes" \
+      "$(awk '/^ *FAIL-RC\)/ { on = 1; next } on && /^ *;;/ { exit } on { print }' "$DRIVER" \
+         | grep -qF 'l1_failure_detail "$log" "$kind"' && echo yes || echo no)"
+
+# fdetail <kind> <fixture-text> -- what the lane would print for a log holding exactly that text.
+fdetail() { printf '%s\n' "$2" > "$T/fd.log"; l1_failure_detail "$T/fd.log" "$1" 2>&1; }
+
+D13="             "   # the 13 spaces check/has/hasnt/tel_check indent a detail line by
+out="$(fdetail sh "  ok       first
+  FAILED   the cell
+${D13}expected: [none]
+${D13}actual:   [link]
+${D13}  | a bring-up line, indented deeper
+  ok       the next one
+${D13}an indented line after an ok line is not a detail of anything")"
+check "F1 a FAILED line is printed with the indented lines that follow it, up to the next ok" \
+      "  FAILED   the cell
+${D13}expected: [none]
+${D13}actual:   [link]
+${D13}  | a bring-up line, indented deeper" "$out"
+check "F1b the ok lines are not printed (and the FAILED line is: not an empty answer)" "0 1" \
+      "$(grep -c '^  ok ' <<<"$out") $(grep -c 'FAILED   the cell' <<<"$out")"
+
+many=""
+for i in 1 2 3 4 5 6 7 8 9 10; do many+="  FAILED   cell $i
+${D13}actual: [$i]
+"; done
+out="$(fdetail sh "${many%$'\n'}")"
+check "F2 ten FAILED lines: only the first eight are printed, with their details" "16 yes yes" \
+      "$(wc -l <<<"$out" | tr -d ' ') $(grep -q 'FAILED   cell 8' <<<"$out" && echo yes || echo no) $(grep -q 'actual: \[8\]' <<<"$out" && echo yes || echo no)"
+check "F2b and neither the ninth nor its detail (eight cells printed, none of 9 or 10)" "8 0" \
+      "$(grep -c 'FAILED   cell' <<<"$out") $(grep -c 'cell 9\|cell 10\|\[9\]\|\[10\]' <<<"$out")"
+
+big="  FAILED   a very long failure"
+for i in $(seq 1 130); do big+="
+${D13}line $i"; done
+out="$(fdetail sh "$big")"
+check "F3 detail beyond 120 lines is cut: 120 lines then one line saying how many were left out" \
+      "121 ${D13}line 119" "$(wc -l <<<"$out" | tr -d ' ') $(tail -2 <<<"$out" | head -1)"
+check "F3b and that last line counts the 11 lines that were cut" "yes" \
+      "$(tail -1 <<<"$out" | grep -qE '(^|[^0-9])11 more line' && echo yes || echo no)"
+out="$(fdetail sh "  FAILED   exactly at the cap
+$(for i in $(seq 1 119); do echo "${D13}line $i"; done)")"
+check "F3c exactly 120 lines is not cut and gets no count line" "120 0" \
+      "$(wc -l <<<"$out" | tr -d ' ') $(grep -c 'more line' <<<"$out")"
+
+pylog='test_a (m.T.test_a) ... FAIL
+======================================================================
+FAIL: test_a (m.T.test_a)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "m.py", line 3, in test_a
+    self.assertEqual(1, 2)
+AssertionError: 1 != 2
+             this is indented 13 spaces and is not a shell detail line
+FAILED (failures=1)'
+printf '%s\n' "$pylog" > "$T/py.log"
+check "F4 a Python log prints exactly what the lane printed before (grep | head -8)" \
+      "$(grep -E "^(FAIL|ERROR):|AssertionError|FAILED " "$T/py.log" | head -8)" \
+      "$(l1_failure_detail "$T/py.log" py 2>&1)"
+
+echo
 echo "=== group C: the corpus ==="
 for suite in "$SHELL_TESTS_DIR"/test_*.sh; do
     check "C  $(basename "$suite") prints a summary this scorer reads on its green path" "nonzero" \
