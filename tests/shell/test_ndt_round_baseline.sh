@@ -503,7 +503,7 @@ check "🔴 --check is green (rc 1 for the whole round before E-9b)" "0" "$(rc_o
 knob 8
 OUT="$(run_check)"
 has   "🔴 a hand edit is still NOT RESTORED"            "NOT RESTORED" "$OUT"
-has   "  naming the value ndt did write"                "'ndt up p4' wrote 4 this round" "$OUT"
+has   "  naming the value ndt did write, and the command that wrote it" "'ndt up p4 4' wrote 4 this round" "$OUT"
 has   "🔴 and still a problem"                          "$KNOB_PROBLEM" "$OUT"
 check "🔴 rc 1 (a hand edit after 'ndt up')"            "1" "$(rc_of "$OUT")"
 
@@ -601,7 +601,7 @@ has   "🔴 the same number by hand after that is NOT RESTORED" "4 -- this round
 has   "🔴 and a --check problem"                        "$KNOB_PROBLEM" "$OUT"
 check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
 has   "  saying the file changed since ndt wrote it"    "'ndt up p4 4 --telemetry link' wrote 4 at" "$OUT"
-has   "  and that the same number is not excused"       "a value written by hand is not excused, even the same number" "$OUT"
+has   "  and that only the file ndt wrote is excused"   "only the file ndt wrote is excused, even when the number is the same" "$OUT"
 hasnt "🔴 and not excused as ndt's write"               "4, written by" "$OUT"
 # `cp -p` of a copy taken right after ndt's write: same bytes, same inode, ndt's own mtime --
 # but it is a write by hand, and only the change time says so.
@@ -614,12 +614,14 @@ check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
 rm -f "$FIX/knob.as-ndt-wrote-it"
 
 # A hand write in the same second as ndt's own: a timestamp in seconds cannot tell them apart,
-# the file's stamp can. Retried when the two writes straddle a second boundary.
+# the file's stamp can. The hand write comes 20 ms after ndt's, beyond one clock tick, so a
+# kernel without fine-grained ctime still gives it a later stamp. Retried when the two writes
+# straddle a second boundary.
 same=""
 for try in 1 2 3; do
     rm -f "$BASE_FILE"; knob 128
     OUT="$(drive 'record_round_baseline')"
-    OUT="$(drive 'set_host_count 4; printf "4\n" > "$(knob_path)"')"
+    OUT="$(drive 'set_host_count 4; sleep 0.02; printf "4\n" > "$(knob_path)"')"
     if [[ "$(stat -c %Z "$KNOB")" == "$(sed -n 's/^up_wrote_at=//p' "$BASE_FILE")" ]]; then same=1; break; fi
 done
 check "  (the hand write landed in the same second as ndt's)" "1" "$same"
@@ -654,6 +656,18 @@ check "  the refused bring-up put the 4 back"           "4" "$(cat "$KNOB")"
 OUT="$(run_check)"
 has   "🔴 ndt's earlier write is excused again"          "4, written by 'ndt up p4 4' at" "$OUT"
 check "  --check stays green"                            "0" "$(rc_of "$OUT")"
+# The same refused bring-up over a knob that was written back by hand and then set to ndt's number
+# by hand: the note did not hold before the run, so putting those bytes back must not excuse them.
+rm -f "$BASE_FILE"; knob 128
+OUT="$(drive 'record_round_baseline')"
+OUT="$(drive 'NDT_UP_WORDS="p4 4"; set_host_count 4')"
+knob 128
+knob 4
+OUT="$(drive 'knob_snapshot; NDT_UP_WORDS="p4 8"; set_host_count 8; up_wrote_mark; knob_restore "the bring-up was refused"')"
+check "  the refused bring-up put the hand-written 4 back" "4" "$(cat "$KNOB")"
+OUT="$(run_check)"
+has   "🔴 a hand-written 4 put back by a rollback is still NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1 after the rollback"                     "1" "$(rc_of "$OUT")"
 
 # `ndt down` puts back the count an --app bring-up wrote, and forgets the note of that write.
 rm -f "$BASE_FILE"; rm -f "$FIX/.test_run/host_count_override.app"*; knob 128

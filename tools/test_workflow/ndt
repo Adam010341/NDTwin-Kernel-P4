@@ -547,9 +547,10 @@ up_wrote_forget() {
 # write-a-copy-and-rename, a new file under the old name, differs even on a filesystem whose
 # clock is coarse. Nanoseconds, in UTC and the C locale so the same file always prints the same
 # string: compared for EQUALITY with what was recorded right after ndt's own write, so the file
-# ndt wrote and nobody touched since always matches, and a hand write a millisecond later does
-# not: recent kernels give a change to a file whose ctime was just read a distinct, later stamp,
-# and older ones share a stamp only within one clock tick, a few milliseconds.
+# ndt wrote and nobody touched since always matches. The rule relies on the filesystem keeping
+# nanosecond ctime and stable inode numbers: two writes within one clock tick on a kernel or
+# filesystem without fine-grained ctime, or within a coarse filesystem's granularity, can share
+# a stamp.
 knob_stamp() {
     local f; f="$(knob_path)"
     [[ -e "$f" ]] || return 0
@@ -8628,9 +8629,9 @@ knob_row() {
         # Naming the value ndt DID write is what separates the two reds: with up_wrote recorded
         # and the knob on something else, somebody edited the file by hand after `ndt up`.
         if [[ -n "$upw" && "$now" == "$upw" ]]; then
-            printf '  %-14s %s\n' "" "'$upby' wrote $upw at ${upat:-?} this round, but the file has changed since: a value written by hand is not excused, even the same number"
+            printf '  %-14s %s\n' "" "'$upby' wrote $upw at ${upat:-?} this round, but the file has changed since; only the file ndt wrote is excused, even when the number is the same"
         elif [[ -n "$upw" ]]; then
-            printf '  %-14s %s\n' "" "'ndt up p4' wrote $upw this round; $now is neither that nor the value the round started with"
+            printf '  %-14s %s\n' "" "'$upby' wrote $upw this round; $now is neither that nor the value the round started with"
         fi
         printf '  %-14s %s\n' "" "$gitstate"
         printf '  %-14s %s\n' "" "it decides the next 'ndt up p4'. restore by WRITING the value:"

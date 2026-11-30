@@ -18,7 +18,7 @@
 # to its last. The correction records what ndt wrote (up_wrote=) and demotes that one value to a warning,
 # and moves the deadline to `ndt release`, which refuses while the knob is not back.
 #
-# N26-N34 cover the note's stamp and command: the note excuses ndt's own write only while the knob
+# N26-N36 cover the note's stamp and command: the note excuses ndt's own write only while the knob
 # file is still the one that write left, and the row names the command that wrote it.
 #
 # 🔴 TWO DIRECTIONS. The mutations marked (widening) stay GREEN where the suite requires RED:
@@ -409,6 +409,21 @@ m=$(mutant n34 "$NDT" \
     '    true')
 report "N34 (widening): an old note excuses a later hand write" "$m" \
        "🔴 an old note over a file written later is NOT RESTORED"
+
+# (widening) A rollback stamps afresh a note that did not hold before the run: a hand-written copy of
+# ndt's number, put back by the refused bring-up, is excused as ndt's write.
+m=$(mutant n35 "$NDT" \
+    '    [[ -n "$UPW_N" && "$(host_count)" == "$UPW_N" ]] && up_wrote_holds && UPW_HELD=1' \
+    '    [[ -n "$UPW_N" && "$(host_count)" == "$UPW_N" ]] && UPW_HELD=1')
+report "N35 (widening): a rollback excuses a note that did not hold" "$m" \
+       "🔴 a hand-written 4 put back by a rollback is still NOT RESTORED"
+
+# (widening) The same, from the other end: the put-back stamps any note it puts back.
+m=$(mutant n36 "$NDT" \
+    '    [[ -n "$UPW_HELD" ]] && UPW_STAMP="$(knob_stamp)"' \
+    '    [[ -n "$UPW_N" ]] && UPW_STAMP="$(knob_stamp)"')
+report "N36 (widening): the put-back stamps every note afresh" "$m" \
+       "🔴 a hand-written 4 put back by a rollback is still NOT RESTORED"
 
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
