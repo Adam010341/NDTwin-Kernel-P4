@@ -662,9 +662,13 @@ built from (4.3).
 Only `ndt up p4 <n>` and `ndt up p4 --app <dir>` write `host_count_override` (the second sets it to
 the package's host count, and `ndt down` puts the previous value back). It is persistent state: the next bring-up inherits it,
 so `ndt` prints `host_count_override: <old> -> <n> (persistent; affects every later run)`, and if you changed it with `ndt up p4 <n>` you are expected to write the old value back
-(`echo <old> > p4_proxy/mininet/host_count_override`; `git checkout --` is not a restore). `ndt status` compares it with the value at `ndt claim` time in its
-`knob baseline` row. That row excuses a value only while the file is still the one an `ndt up p4` command wrote this round: a value you write by hand is a
-hand edit even when it is the same number `ndt up p4` wrote earlier, and so is a value you write after `ndt down` has put an `--app` count back.
+(`echo <old> > p4_proxy/mininet/host_count_override`; `git checkout --` is not a restore). When the file already reads `<n>`, `ndt up p4 <n>` writes nothing,
+prints no `host_count_override:` line and records nothing, so a value other than the round's starting value that you put there by hand stays `NOT RESTORED` after it.
+`ndt status` compares the file with the value at `ndt claim` time in its `knob baseline` row; writing the round's starting value back by hand is the restore and reads
+`== the value this round started with`. A value `ndt up p4 <n>` wrote is excused only while the file is still the one it wrote this round: a number you write by hand
+is not excused even when it equals what `ndt up p4 <n>` wrote, unless it is the value the round started with, and neither is a number you write after `ndt down` has put
+an `--app` count back. While the file still holds, byte for byte, the count an `ndt up p4 --app` wrote over the round's starting value, the row reads
+`<n>, written by 'ndt up p4 --app'; the round started at <start> -- 'ndt down' puts it back`; that row compares the file's bytes, not when it was written.
 
 Model files shipped in `setting/`:
 
@@ -1053,7 +1057,7 @@ lab
 | `measuring` | whether an `iperf3 -c` or similar is running. Anything but `nothing`: do not tear down |
 | `declared` | what the claim's `measuring=` says is running |
 | `code` | commit and uncommitted files of this checkout; record the commit with every number |
-| `knob baseline` | `host_count_override` now versus at `ndt claim`. `<n> == the value this round started with` (the round starts at `ndt claim`) is fine; `<n>, written by '<command>' at <time> this round` is a warning, not a problem: the file is still the one that `ndt up p4` command wrote, and the row names the command as it was typed; `NOT RESTORED` means a hand edit, even of the same number, and makes `--check` fail |
+| `knob baseline` | `host_count_override` now versus at `ndt claim`. `<n> == the value this round started with` (the round starts at `ndt claim`) is fine; `<n>, written by '<command>' at <time> this round` is a warning, not a problem: the file is still the one that `ndt up p4` command left, and the row names the `ndt up` command that wrote it (a note from an older `ndt` names only `ndt up p4`); `<n>, written by 'ndt up p4 --app'; the round started at <start> -- 'ndt down' puts it back` is the same warning for a package's count that `ndt down` will put back; `NOT RESTORED` means the file is neither the value the round started with nor the file `ndt up p4` left (for example a hand edit, even of the same number that command wrote, or the value `ndt down` put back after `ndt up p4 --app` when that was not the round's starting value), and makes `--check` fail |
 | `tree vs round` | which uncommitted files appeared or disappeared since the claim; informational |
 | `prev claim`, `override` | the claim that was replaced or released, and the last `ndt up --force` |
 

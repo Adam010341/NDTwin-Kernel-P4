@@ -443,10 +443,11 @@ repository.
 #### `ndt`
 
 - `ndt status` no longer excuses a host-count knob written by hand because the same number was
-  written by an earlier `ndt up p4` in the round. After the knob has been written back by hand,
-  or put back by `ndt down` after `ndt up p4 --app`, a value written by hand reads `NOT RESTORED`
-  and `ndt status --check` fails. While the knob is still the file `ndt up p4` wrote, the
-  `knob baseline` row names the command as it was typed, not `ndt up p4 <current value>`. (#NNN)
+  written by an earlier `ndt up p4` in the round. After the knob has been written back to the
+  round's starting value by hand, or put back by `ndt down` after `ndt up p4 --app`, a value
+  written by hand reads `NOT RESTORED` and `ndt status --check` fails. While the knob is still the
+  file `ndt up p4` wrote, the `knob baseline` row names the `ndt up` command that wrote it, not
+  `ndt up p4 <current value>`. (#NNN)
 
 #### P4 proxy
 

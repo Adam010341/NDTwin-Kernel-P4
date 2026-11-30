@@ -673,14 +673,20 @@ rm -f "$FIX/.test_run/host_count_override.app"*
 # The user guide says the same, in both places it describes the row.
 GUIDE="$HERE/../../doc/2026-11-05_user-guide.md"
 GUIDE_TEXT="$(tr '\n' ' ' < "$GUIDE")"
-has   "🔴 the guide: a hand-written value is a hand edit even when it is the same number" \
-      "a value you write by hand is a hand edit even when it is the same number \`ndt up p4\` wrote earlier" "$GUIDE_TEXT"
+has   "🔴 the guide: a hand-written value is not excused even when it equals what ndt wrote" \
+      "a number you write by hand is not excused even when it equals what \`ndt up p4 <n>\` wrote, unless it is the value the round started with" "$GUIDE_TEXT"
 has   "  and after 'ndt down' has put an --app count back" \
-      "and so is a value you write after \`ndt down\` has put an \`--app\` count back" "$GUIDE_TEXT"
-has   "🔴 the guide's row table: the row names the command as it was typed" \
-      "the row names the command as it was typed" "$GUIDE_TEXT"
+      "and neither is a number you write after \`ndt down\` has put an \`--app\` count back" "$GUIDE_TEXT"
+has   "  and 'ndt up p4 <n>' over a file that already reads <n> records nothing" \
+      "\`ndt up p4 <n>\` writes nothing, prints no \`host_count_override:\` line and records nothing" "$GUIDE_TEXT"
+has   "🔴 the guide's row table: the row names the ndt up command that wrote it" \
+      "the row names the \`ndt up\` command that wrote it" "$GUIDE_TEXT"
+has   "  and NOT RESTORED is not only a hand edit" \
+      "\`NOT RESTORED\` means the file is neither the value the round started with nor the file \`ndt up p4\` left" "$GUIDE_TEXT"
 hasnt "  and no longer shows the row as 'ndt up p4 <n>'" \
       "written by 'ndt up p4 <n>'" "$GUIDE_TEXT"
+hasnt "  nor says the row names the command as it was typed" \
+      "names the command as it was typed" "$GUIDE_TEXT"
 
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
