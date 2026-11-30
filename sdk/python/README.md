@@ -590,7 +590,9 @@ declared link and no netem. A link left declared down by an app killed with `kil
 by the next run of the app's `k.link_down` (`Refused`, naming `k.restore_link`), and the loop under
 "What a killed app or a restarted kernel leaves behind" below then withdrew it with
 `k.restore_link` and removed both netems. None of this has been run on an OVS fabric; see "P4 and
-OVS fabrics" below for what is not measured on bmv2.
+OVS fabrics" below for what is not measured on bmv2. The refusal for a link whose two switches
+have another link between them has not been run against a kernel that holds such a topology: what
+the kernel keeps of two cables was read from its code.
 
 Entering sends `POST /ndt/inject_link_failure` (§2b) once. The kernel declares both directions of
 the link down in the twin and, on a Mininet deployment, attaches `netem loss 100%` to the
