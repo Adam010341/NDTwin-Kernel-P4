@@ -2896,6 +2896,30 @@ check "🔴 a hand-written 4 after that: 'ndt status --check' exits 1" "1" "$(rc
 has   "🔴 and calls the knob NOT RESTORED"                 "4 -- this round started at 8" "$OUT"
 hasnt "🔴 not excused as a write by 'ndt up p4'"           "4, written by" "$OUT"
 rm -rf "$LCLAIM" "$LCLAIM.prev" "$FIX/.test_run/round.baseline"* "$APP_REC"*
+# [Co-developed with claude code -- Adam] Claim at 8, a 4-host --app, then the user writes 8 back
+# and 4 again by hand, with no `ndt down` between: the file holds the package's bytes but is not
+# the file the package wrote, so the --app row no longer excuses it. A second --app of the same
+# package writes nothing and does not excuse it either; `ndt down` still puts the 8 back.
+reset_fix; rm -rf "$LCLAIM" "$LCLAIM.prev" "$FIX/.test_run/round.baseline"* "$APP_REC"*; knob_set 8
+OUT="$(drive 'export NDT_OWNER=t; cmd_claim 60 "at 8" >/dev/null 2>&1
+NDT_APP_DIR='"$(q "$PKG_OK")"'; up_p4 >/dev/null 2>&1; echo "KNOB_UP=$(host_count)"')"
+has   "  (claim at 8, then a 4-host --app: the knob is 4)" "KNOB_UP=4" "$OUT"
+OUT="$(run_status --check "$STATUS_KNOB")"
+has   "🔴 the package's own write is the --app warning"   "4, written by 'ndt up p4 --app'; the round started at 8" "$OUT"
+sleep 0.02; knob_set 8; knob_set 4
+OUT="$(run_status --check "$STATUS_KNOB")"
+check "🔴 8 and then 4 by hand: 'ndt status --check' exits 1" "1" "$(rc_of "$OUT")"
+has   "🔴 and calls the knob NOT RESTORED"                 "4 -- this round started at 8" "$OUT"
+hasnt "🔴 not the --app warning"                           "'ndt down' puts it back" "$OUT"
+has   "🔴 and says the --app bring-up wrote 4 and the file changed since" \
+      "'ndt up p4 --app $PKG_OK' wrote 4 at" "$OUT"
+OUT="$(drive 'NDT_APP_DIR='"$(q "$PKG_OK")"'; up_p4 >/dev/null 2>&1; echo "UP_RC=$?"')"
+has   "  (a second --app of the same package comes up)"   "UP_RC=0" "$OUT"
+OUT="$(run_status --check "$STATUS_KNOB")"
+check "🔴 does not excuse the hand-written 4: --check exits 1" "1" "$(rc_of "$OUT")"
+OUT="$(drive 'cmd_down >/dev/null 2>&1; echo "KNOB_DOWN=$(host_count)"')"
+has   "🔴 'ndt down' still puts the 8 back over the byte-identical copy" "KNOB_DOWN=8" "$OUT"
+rm -rf "$LCLAIM" "$LCLAIM.prev" "$FIX/.test_run/round.baseline"* "$APP_REC"*
 # The put-back itself fails: down exits 1 and the claim note names it. The switch manifest and
 # the stand-in switch count go after the bring-up (section 21's move), so no residue makes the rc 1.
 reset_fix

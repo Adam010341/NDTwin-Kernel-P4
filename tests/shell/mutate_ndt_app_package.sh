@@ -2134,6 +2134,40 @@ check_fires "M144: app_preflight does not pass --telemetry" m144 \
             "🔴 and that row names the flag the user gave" \
             "🔴 host count, app knob, telemetry knob, up.target, claim file and claim note are as they were"
 
+# [Co-developed with claude code -- Adam]
+# M145: the --app row goes by the knob's bytes again, so a copy of the package's count written by
+# hand, with no 'ndt down' between, is excused as the package's write.
+cat > "$A/m145.old" <<'EOF'
+            if app_knob_count_stamp_holds; then
+EOF
+cat > "$A/m145.new" <<'EOF'
+            if true; then
+EOF
+check_fires "M145: the --app row excuses a hand-written copy of the package's bytes" m145 \
+            "🔴 8 and then 4 by hand: 'ndt status --check' exits 1" \
+            "🔴 does not excuse the hand-written 4: --check exits 1"
+
+# M146: the --app record's stamp never matches, so the package's own untouched write loses the
+# --app warning.
+cat > "$A/m146.old" <<'EOF'
+            if app_knob_count_stamp_holds; then
+EOF
+cat > "$A/m146.new" <<'EOF'
+            if false; then
+EOF
+check_fires "M146: the package's own write loses the --app warning" m146 \
+            "🔴 the package's own write is the --app warning"
+
+# M147: 'ndt down' asks for the stamp too, and leaves a byte-identical copy of the package's count.
+cat > "$A/m147.old" <<'EOF'
+    if ! app_knob_count_holds; then
+EOF
+cat > "$A/m147.new" <<'EOF'
+    if ! { app_knob_count_holds && app_knob_count_stamp_holds; }; then
+EOF
+check_fires "M147: 'ndt down' leaves a byte-identical copy of the package's count" m147 \
+            "🔴 'ndt down' still puts the 8 back over the byte-identical copy"
+
 echo
 NOW_SUM="$(sha256sum "$NDT" | cut -d' ' -f1)"
 if [[ "$NOW_SUM" != "$BASE_SUM" ]]; then
