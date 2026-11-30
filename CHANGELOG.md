@@ -448,7 +448,7 @@ repository.
 - Under Mininet, `/ndt/get_power_report` no longer reads 0 mW for a switch that is up. It read 0
   for every switch for up to 10 s after the kernel started, and showed a switch's old figure for
   up to 10 s after a power change; each entry now follows the switch's current state. Not
-  verified on a live fabric. (#NNN)
+  verified on a live fabric. (#157)
 
 #### P4 proxy
 
