@@ -222,6 +222,12 @@ repository.
   refused because of it. (#101)
 - The `ndt up` ready footer and the guides name `sudo ndtwin-lab topo-out` and `topo-cmd` for an
   account without root to reach the topology pane. (#102)
+- `ndt check`'s lines for host-facing interfaces print the twin's figure averaged over the whole
+  window, not one read taken before it, beside the packets the interface sent. `twin models it but
+  reports zero` is printed only when at least 5 samples were expected at the sampling rate in force;
+  with fewer the line says there were too few packets for sampling to show, and where the rate is
+  not known it says so and does not judge. Not yet verified on a live fabric. The ratio and the exit
+  code are unchanged. (#155)
 
 #### Examples
 
