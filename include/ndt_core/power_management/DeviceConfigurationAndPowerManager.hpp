@@ -227,9 +227,14 @@ class DeviceConfigurationAndPowerManager
     bool setSwitchPowerState(const std::string& ip, const std::string& action);
 
     /**
-     * @brief Get the latest cached power report for all devices.
+     * @brief The power report: one entry per switch, `dpid`, `power_consumed` in mW, `power_path`.
      *
-     * @return JSON snapshot of the most recent power report.
+     * @details
+     * [Co-developed with claude code -- Adam]
+     * MININET mode: built at the call, by fetchPowerReportInternal(), so each entry follows the
+     * switch's state at that moment (0 when it is not up, its synthetic figure when it is).
+     * Every other mode: the status worker's last stored round, as it was stored (TESTBED reads
+     * each figure from the device; a round starts about 10 s after the previous one ends).
      */
     json getPowerReport();
     /**
@@ -1092,6 +1097,18 @@ class DeviceConfigurationAndPowerManager
     // drives "one status round" over a hand-built graph has to be able to call all four -- and
     // this was the only one it could not reach.
     json fetchPowerReportInternal();
+
+    /**
+     * @brief The status worker's last stored power round, copied under m_statusMutex.
+     *
+     * @details
+     * [Co-developed with claude code -- Adam]
+     * What getPowerReport() serves outside MININET mode. Virtual for the same reason as the read
+     * seams below: a TESTBED round reads the devices over SSH and SNMP, so a test cannot let the
+     * worker store one, and stands in a round of its own here instead. Production has exactly
+     * this one implementation.
+     */
+    virtual json storedPowerRound() const;
 
   private:
     std::shared_ptr<TopologyAndFlowMonitor> m_topologyAndFlowMonitor;

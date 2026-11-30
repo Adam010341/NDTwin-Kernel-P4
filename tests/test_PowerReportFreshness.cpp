@@ -22,6 +22,12 @@
  *   5. a host vertex gets no entry
  *   6. a switch the stored round does not have still gets its entry
  *
+ * and one about the mode the change leaves alone:
+ *
+ *   7. in TESTBED mode, where each figure is read from the device, getPowerReport() serves the
+ *      status worker's stored round exactly as it was stored -- a stored 0 for a switch that is
+ *      up now, and a stored figure for a switch that is down now, included
+ *
  * Tests 2, 3 and 6 start the manager's real workers, so that the round is the one the status
  * worker stores, and stop them again. The status worker stores its first round within
  * milliseconds of start(); the liveness worker's first tick is a second after start(), and every
@@ -63,6 +69,22 @@ class PowerReportProbe : public DeviceConfigurationAndPowerManager
   public:
     using DeviceConfigurationAndPowerManager::DeviceConfigurationAndPowerManager;
     using DeviceConfigurationAndPowerManager::syntheticPowerMilliwattsFor;
+};
+
+/// For test 7: stands in the stored round (a TESTBED round reads the devices over SSH and SNMP,
+/// which no test can let the worker do), and answers every device read with nothing, so a change
+/// that answered TESTBED at the request would dial no one from a unit test.
+class TestbedRoundProbe : public DeviceConfigurationAndPowerManager
+{
+  public:
+    using DeviceConfigurationAndPowerManager::DeviceConfigurationAndPowerManager;
+    nlohmann::json round = nlohmann::json::array();
+
+  protected:
+    nlohmann::json storedPowerRound() const override { return round; }
+    std::string readFromDevice(const std::string&) override { return ""; }
+    std::string readFromDeviceArgv(const std::vector<std::string>&) override { return ""; }
+    std::string readPowerOverSsh(const std::string&, const std::string&) override { return ""; }
 };
 
 /// The four switches of the P4 `basic` pod topology. Their synthetic figures are 92465, 98110,
@@ -350,4 +372,33 @@ TEST_F(PowerReportFreshnessTest, ASwitchMissingFromTheStoredRoundStillGetsItsEnt
         ASSERT_TRUE(down.has_value()) << "no entry for dpid " << dpid << " in " << report.dump();
         EXPECT_EQ(*down, 0) << "dpid " << dpid << " is down";
     }
+}
+
+// 7. TESTBED is left as it was: the figures are the last round's device reads, served as stored.
+//    A switch that is up now with a stored 0 keeps the 0 (a read whose reply did not parse), and
+//    one that is down now keeps the figure it was read at.
+TEST_F(PowerReportFreshnessTest, TestbedServesTheStoredRoundAsItIs)
+{
+    addSwitches(/*up=*/true);
+    const auto mode = utils::DeploymentMode::TESTBED;
+    auto monitor = std::make_shared<TopologyAndFlowMonitor>(m_graph, m_mutex, m_bus, mode);
+    monitor->setVertexDown(m_switches[2]); // dpid 3
+    TestbedRoundProbe manager(
+        monitor, mode, "localhost", std::make_shared<ndtClassifier::Classifier>());
+
+    // dpid 1 read while up; dpid 2 up, its read produced 0; dpid 3 read while up, down now;
+    // dpid 4 a switch nobody manages.
+    manager.round.push_back(nlohmann::json{
+        {"dpid", uint64_t{1}}, {"power_consumed", std::int64_t{61234}}, {"power_path", "ssh"}});
+    manager.round.push_back(nlohmann::json{
+        {"dpid", uint64_t{2}}, {"power_consumed", std::int64_t{0}}, {"power_path", "ssh"}});
+    manager.round.push_back(nlohmann::json{
+        {"dpid", uint64_t{3}}, {"power_consumed", std::int64_t{57000}}, {"power_path", "ssh"}});
+    manager.round.push_back(nlohmann::json{
+        {"dpid", uint64_t{4}}, {"power_consumed", std::int64_t{-1}}, {"power_path", "none"}});
+
+    const nlohmann::json report = manager.getPowerReport();
+
+    EXPECT_EQ(report, manager.round) << "served:  " << report.dump() << "\n"
+                                     << "stored:  " << manager.round.dump();
 }

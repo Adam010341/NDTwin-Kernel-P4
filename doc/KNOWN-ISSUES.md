@@ -385,7 +385,8 @@ off. `GET /ndt/get_power_report` for that switch never shows a measured saving. 
 off it reads the synthetic per-switch figure in MININET mode (every `ndt up` lab) and -1 ("unavailable")
 in TESTBED mode; after the off it reads 0 in both modes, because a switch that is marked down reads 0
 (`DeviceConfigurationAndPowerManager::fetchPowerReportInternal`: its `!props.isUp` branch, and its
-`exemptFromBrandPathsForReport` branch for the -1).
+`exemptFromBrandPathsForReport` branch for the -1; in MININET mode
+`DeviceConfigurationAndPowerManager::getPowerReport` calls it at each request).
 
 **When.** A switch that the topology file admits through an explicit `switch_kind` (`ovs`,
 `bmv2`/`p4` or `hardware`) although its `brand_name` is one this build has no power or telemetry path
