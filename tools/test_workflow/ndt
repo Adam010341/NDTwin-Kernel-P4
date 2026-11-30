@@ -14322,8 +14322,10 @@ case "${1:-}" in
         set -- ${NDT_UP_ARGV[@]+"${NDT_UP_ARGV[@]}"}
         if ! plan="$(resolve_up_target "${1:-}" "${2:-}")"; then
             err "usage: ndt up [p4 [hosts] | p4 --app <dir> | ovs [128|4] | ovs4 | 128 | 4] [--force]"
+            err "              [--telemetry auto|none|cooperative|link]   (p4 only)"
             err "   the default plane is OVS: bare 'ndt up' is 'ndt up ovs' (128 hosts)."
-            err "   OVS builds only 128 or 4. For any other size, name the plane: ndt up p4 ${1:-N}"
+            err "   OVS builds only 128 or 4. For any other size, name the plane: ndt up p4 N,"
+            err "   where N is a multiple of 4, at least 4, and setting/ holds a P4 model of N hosts."
             exit 2
         fi
         # 🔴 --app IS A P4 FLAG, refused on every other plane rather than ignored there. An app
@@ -14401,11 +14403,20 @@ usage: ndt <command>
                   ndt up p4 128     p4 at 128 hosts
                   ndt up p4 --app <dir>   p4 on an APP PACKAGE, or on a built
                                     p4lang-tutorials exercise (converted first)
+                  ndt up p4 ... --telemetry auto|none|cooperative|link
+                                    where each bmv2 switch's sFlow samples come
+                                    from (default: what the package declares,
+                                    else auto). A P4 flag, like --app: on the
+                                    OVS plane it is a usage error (2)
                   ndt up <any of the above> --force
                                     the same, past somebody else's claim or a
                                     measurement in flight -- and written down
                 OVS builds only 128 or 4 -- each is a different ndtwin-lab verb, not a
-                parameter. For any other size, name the plane: 'ndt up p4 N'.
+                parameter. For any other size, name the plane: 'ndt up p4 N', where N
+                is a multiple of 4 and at least 4 (the hosts split over s1-s4) and
+                setting/ holds a P4 model of N hosts (4 and 128 ship; when setting/
+                has an OVS model of that size, the refusal prints the command that
+                derives the P4 one). Any other N is refused before anything is built.
                 A bring-up that fails after it changed the machine rolls back what it
                 started and puts back what it wrote (the knobs, up.target, the claim
                 note). A fabric, heartbeat or stack component that was already running
@@ -14611,7 +14622,10 @@ usage: ndt <command>
                   Both are still printed. 'down' and 'clean' answer with the same three
                   words. 3, "there was nothing to measure", cannot arise here: a
                   bring-up has asked for something whatever it found. (2026-09-12)
-  down [--deep] take it all down and prove the machine is clean
+  down [--deep] [--force]
+                take it all down and prove the machine is clean
+                  --force goes past somebody else's claim, a declared measurement
+                  and a measurement in flight (see 5, below).
                   --deep also kills whatever still holds ANY port in ports.sh's table
                   -- $NDT_DEEP_SIZE --, including processes this stack did
                   not start. Off by default: without it, a stray is reported and left
@@ -14625,6 +14639,13 @@ usage: ndt <command>
                   stack did not start. The size and the list above are computed from
                   the table, so they cannot go stale again; this paragraph was
                   corrected the same day. (2026-09-12)
+                  A program started by hand from examples/ has no pidfile, so 'ndt
+                  down' does not stop it and its exit code does not count it. It is
+                  named ('hand-run: still running, not started by ndt, NOT stopped',
+                  with its pid) and acts on the next fabric; stop it with 'kill <pid>'.
+                  'ndt up' warns about one before it builds ('hand-run: pid <pid> ...',
+                  and does not stop it either), and 'ndt status' shows it in a
+                  'hand-run' row.
                   exit 0 the teardown finished and the machine verified clean; 1 any
                   of: stack.sh's half exited non-zero, the sweep did not finish, or
                   the assertion found something still running -- or, since 09-25, a
@@ -14799,7 +14820,11 @@ usage: ndt <command>
                   removed and does not refuse. (2026-09-12)
                   It refuses the same way, rc 5, while an 'ndt up' or another 'ndt clean'
                   from this checkout is running, and keeps its own marker meanwhile.
-  check         telemetry double-count tripwire
+  check [--force]
+                telemetry double-count tripwire
+                  --force runs it over a measurement the claim declares
+                  (measuring=), which it otherwise refuses (1).
+                  NDT_CHECK_SECS=<s> changes how long it samples (default 8 s).
                   exit 0 the ratio is inside the +/-50% band, or there was too
                   little traffic to compute one at all; 1 the kernel is not up, a
                   DECLARED measurement was refused, or the twin could not be read;
@@ -14808,9 +14833,10 @@ usage: ndt <command>
                   One netem link failure read 1.60 with no replicas anywhere on
                   the fabric, and the verdict used to name them
                   (2026-09-11). rc 4 is new on 09-11; 'under-counting' (ratio
-                  under 0.5) is still 0, because 1/1024 sampling under-reports by
-                  24.8% on a healthy fabric and a red on that side would fire on
-                  the EXPECTED reading.
+                  under 0.5) is still 0, because sampling under-reports on a
+                  healthy fabric (the lines under the ratio name the rate in force
+                  and, where it was measured, the shortfall to expect at it) and a
+                  red on that side would fire on the EXPECTED reading.
                   🔴 rc 0 ALSO MEANS "nothing was compared". With
                   under 1 Mbit/s of ground truth crossing the fabric this command
                   prints no ratio and no verdict at all -- it says so -- and exits
@@ -14824,6 +14850,10 @@ usage: ndt <command>
                   with the sign flipped. (G-33, measured 2026-09-11)
   apps [names]  start readers/apps; no args on a terminal = interactive picker
                   energy sim nsr viz te      ('ndt apps stop [names|all]')
+                  ndt apps status  -- what is running; starts nothing, exit 0
+                    (a bare 'ndt apps' that is not on a terminal is the same)
+                  ndt apps stop: exit 0 at least one was running and is now
+                    stopped; 1 one could not be stopped; 2 none of them was running
                   starting is refused at once (rc 1, no waiting) while an 'ndt up' or
                     'ndt down' of this checkout is running
                   ndt apps orphans  -- is anything of an app's still running,
@@ -14891,7 +14921,17 @@ usage: ndt <command>
                 nothing runs. For an editor or debugger that needs the SDK too,
                 install it as sdk/python/README.md says.
   claim [min] [note]   reserve the lab (default 30m); needs NDT_OWNER set
-  release              give it back
+                       NDT_MEASURING='<what>' ndt claim ... declares a measurement:
+                       'ndt check' and 'ndt down' refuse while it is declared
+                       (--force goes past), 'ndt status' shows it, and a teardown
+                       by the claim's owner that goes through clears it.
+                       NDT_EXCLUSIVE_CPU=1 ndt claim ... declares that no heavy
+                       local job may overlap the claim; nothing enforces it: 'ndt
+                       status' shows it beside load1, and 'ndt status --check'
+                       counts a load1 over 1.5 per core as a problem.
+  release [--force]    give it back
+                       --force: release it even when the claim is somebody else's,
+                       or the P4 host knob is not where this round started
   serve [--owner N] [--port P]   a local HTTP API over up/down/status/claim/release
                 and apps, on 127.0.0.1 only, for one user. Every request but /health
                 carries the token the server writes to ~/.config/ndt-serve/token (0600);
@@ -14904,6 +14944,7 @@ usage: ndt <command>
   .test_run/pids/ is shared, so 'down' kills whoever is registered there.
   Declare yourself before a long run -- any script can just write .test_run/lab.claim:
       owner=<name>   expires=<unix seconds>   note=<optional>
+      exclusive_cpu=<optional: yes|no>   measuring=<optional>
   'ndt up' refuses over somebody else's claim on both planes (rc 5); 'ndt up ... --force'
   goes past it, and every use is appended to .test_run/lab.claim.overrides.
 

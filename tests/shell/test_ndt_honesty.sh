@@ -1545,6 +1545,108 @@ check "  (text check) the kernel source still names the key the help quotes, lab
 check "  (text check) and still names the header the help quotes, X-NDTwin-Lab-Claim" "yes" \
       "$( (( $(grep -cF '"X-NDTwin-Lab-Claim"' "$SRC" 2>/dev/null) >= 1 )) && echo yes || echo no )"
 
+section "9C. the help names what the parsers accept, and says it as they do"
+# [Co-developed with claude code -- Adam] The help told users any size works with 'ndt up p4 N',
+# quoted a sampling rate and shortfall the code no longer runs at, and left out flags and variables
+# the parsers read. Each sentence below is read from the help flattened to one line (it wraps).
+HELP_FLAT="$(tr -s ' \n' '  ' <<<"$HELP")"
+# 'ndt up p4 N': host_count_buildable takes a multiple of 4, at least 4. Driven, not grepped.
+hcb() { bash -c "source '$NDT' >/dev/null 2>&1; host_count_buildable $1 >/dev/null 2>&1; echo \$?"; }
+check "  the parser takes 8 hosts"                       "0" "$(hcb 8)"
+check "  and refuses 6, 2 and 0"                         "1 1 1" "$(hcb 6) $(hcb 2) $(hcb 0)"
+hasnt "🔴 the help no longer says any other size works"  "For any other size, name the plane: 'ndt up p4 N'." "$HELP_FLAT"
+has   "🔴 it says N is a multiple of 4, at least 4"      "'ndt up p4 N', where N is a multiple of 4 and at least 4" "$HELP_FLAT"
+# [Co-developed with claude code -- Adam] The second condition: after the size rule, up_p4 refuses a size
+# setting/ holds no P4 model of ("no P4 topology model in setting/ has <n> hosts."). Driven: 8 passes the
+# size rule and finds no model; the sizes that ship are read from setting/ by the code's own lister.
+# ndt takes REPO from its own location, and the mutation gate runs this suite against a copy of ndt
+# outside the checkout; so REPO is pointed at this checkout's tree after the source, the way the
+# fixture cells point it at $FIX.
+TREE="$(cd "$HERE/../.." && pwd)"
+tfh() { env -u NDT_TOPO bash -c "source '$NDT' >/dev/null 2>&1; REPO='$TREE'; t=\$(topo_for_hosts $1 p4 2>/dev/null); echo \${t##*/}"; }
+check "  setting/ holds a P4 model of 4 hosts"           "StaticNetworkTopologyP4_10Switches_4Hosts.json" "$(tfh 4)"
+check "  🔴 and none of 8, which the size rule takes"    "" "$(tfh 8)"
+check "  the P4 models that ship are 4 and 128"          "4, 128" \
+      "$(bash -c "source '$NDT' >/dev/null 2>&1; REPO='$TREE'; model_sizes p4")"
+check "  (text check) the refusal that follows it is still there" "1" \
+      "$(grep -cF 'err "no P4 topology model in setting/ has $hosts hosts."' "$NDT")"
+# Its advice, driven: 8 has an OVS model in setting/ (the exact file name the advice derives from), 12
+# has none, so only 8 gets the derive command.
+nma() { bash -c "source '$NDT' >/dev/null 2>&1; REPO='$TREE'; no_p4_model_advice $1" 2>&1; }
+NMA8="$(nma 8)"; NMA12="$(nma 12)"
+has   "  the advice for 8 prints the derive command"     "python3 tools/test_workflow/derive_p4_topology_json.py" "$NMA8"
+has   "  from the OVS model of that size"                "setting/StaticNetworkTopologyOVS_10Switches_8Hosts.json" "$NMA8"
+hasnt "  🔴 the advice for 12 has no derive command"     "derive_p4_topology_json.py" "$NMA12"
+has   "  and says there is nothing to derive from"       "so there is nothing to derive one from" "$NMA12"
+hasnt "🔴 the help no longer gives the size rule as the whole condition" \
+      "(the hosts split over s1-s4); any other N is refused before anything is built." "$HELP_FLAT"
+has   "🔴 it names the model condition, and what ships"  "(the hosts split over s1-s4) and setting/ holds a P4 model of N hosts (4 and 128 ship; when setting/ has an OVS model of that size, the refusal prints the command that derives the P4 one)." "$HELP_FLAT"
+has   "  and that any other N is refused"                "derives the P4 one). Any other N is refused before anything is built." "$HELP_FLAT"
+# The usage error of 'ndt up', through the dispatch. The path from `up` to that `exit 2` is
+# up_take_app_flag and resolve_up_target, both pure: no claim, no run marker, no sudo, no write. It runs
+# from a copy of ndt and its tables inside $FIX, so ndt's REPO is $FIX and not a checkout.
+mkdir -p "$FIX/tools/test_workflow"
+for f in "$(dirname "$NDT")"/{ports.sh,sudo_surface.sh,components.env}; do
+    [[ -e "$f" ]] && cp "$f" "$FIX/tools/test_workflow/"
+done
+cp "$NDT" "$FIX/tools/test_workflow/ndt"
+UP6="$(cd "$FIX" && NDT_OWNER=fixture-owner bash "$FIX/tools/test_workflow/ndt" up 6 2>&1; echo "RC=$?")"
+check "  'ndt up 6' is a usage error"                    "RC=2" "$(tail -1 <<<"$UP6")"
+has   "🔴 it tells the user to name the plane with N"    "For any other size, name the plane: ndt up p4 N," "$UP6"
+has   "  and what N may be, both conditions"             "where N is a multiple of 4, at least 4, and setting/ holds a P4 model of N hosts." "$UP6"
+hasnt "🔴 and no longer echoes the size it was given"    "p4 6" "$UP6"
+hasnt "  nor gives the size rule alone"                  "where N is a multiple of 4 and at least 4." "$UP6"
+has   "  it names --telemetry, P4 only"                  "[--telemetry auto|none|cooperative|link]   (p4 only)" "$UP6"
+check "  🔴 and it wrote nothing under its REPO's .test_run" "" \
+      "$(cd "$FIX/.test_run" && find . -newer "$FIX/tools/test_workflow/ndt" -print 2>/dev/null | grep -v '^\.$')"
+# --telemetry: the words come from the code's own list.
+TWORDS="$(bash -c "source '$NDT' >/dev/null 2>&1; echo \"\$TELEMETRY_WORDS\"" | tr ' ' '|')"
+check "  the code's telemetry words"                     "auto|none|cooperative|link" "$TWORDS"
+has   "🔴 the up entry names --telemetry and its words"  "ndt up p4 ... --telemetry $TWORDS" "$HELP"
+has   "  and says what it chooses"                       "where each bmv2 switch's sFlow samples come from" "$HELP_FLAT"
+has   "  and its default"                                "(default: what the package declares, else auto)" "$HELP_FLAT"
+has   "  and that the OVS plane refuses it"              "else auto). A P4 flag, like --app: on the OVS plane it is a usage error (2)" "$HELP_FLAT"
+# 'ndt check': both planes sample 1 in 256; the help quoted 1/1024 and the shortfall measured there.
+hasnt "🔴 the check entry no longer quotes 1/1024"       "1/1024" "$HELP"
+hasnt "🔴 nor the shortfall measured at it"              "24.8%" "$HELP"
+has   "  it still says why under-counting stays 0"       "sampling under-reports on a healthy fabric" "$HELP_FLAT"
+has   "  and where the rate in force is printed"         "the lines under the ratio name the rate in force and, where it was measured, the shortfall to expect at it" "$HELP_FLAT"
+# Driven: a measured rate gets its shortfall, a rate that was not measured gets none.
+crl() { bash -c "source '$NDT' >/dev/null 2>&1; check_rate_lines $1 ovs" 2>&1; }
+has   "  at 1/256 the rate lines give the shortfall"     "at 1/256 the twin under-reports by" "$(crl 256)"
+has   "  at a rate nobody measured they give none"       "no reference measurement for this rate" "$(crl 100)"
+has   "  check [--force] and NDT_CHECK_SECS"             "check [--force]" "$HELP"
+has   "  --force runs it over a declared measurement"    "--force runs it over a measurement the claim declares (measuring=), which it otherwise refuses (1)." "$HELP_FLAT"
+has   "  NDT_CHECK_SECS changes the window"              "NDT_CHECK_SECS=<s> changes how long it samples (default 8 s)" "$HELP_FLAT"
+check "  (text check) cmd_check reads NDT_CHECK_SECS with a default of 8" "yes" \
+      "$( (( $(grep -cF '${NDT_CHECK_SECS:-8}' "$NDT") >= 1 )) && echo yes || echo no )"
+# down / release --force
+has   "🔴 the down entry names --force"                  "down [--deep] [--force]" "$HELP"
+has   "  and what it goes past"                          "--force goes past somebody else's claim, a declared measurement and a measurement in flight (see 5, below)." "$HELP_FLAT"
+has   "🔴 the release entry names --force"               "release [--force]" "$HELP"
+has   "  and what it releases past"                      "--force: release it even when the claim is somebody else's, or the P4 host knob is not where this round started" "$HELP_FLAT"
+check "  (text check) cmd_down's parser takes --force"   "1" \
+      "$(grep -cF -- '--force) force=--force ;;' "$NDT")"
+# apps status, and the rc of 'apps stop'
+has   "🔴 the apps entry names 'ndt apps status'"        "ndt apps status -- what is running; starts nothing, exit 0 (a bare 'ndt apps' that is not on a terminal is the same)" "$HELP_FLAT"
+has   "🔴 and the rc of 'apps stop'"                     "ndt apps stop: exit 0 at least one was running and is now stopped; 1 one could not be stopped; 2 none of them was running" "$HELP_FLAT"
+# The claim's two declarations, and the claim file's fields
+has   "🔴 the claim entry names NDT_MEASURING"           "NDT_MEASURING='<what>' ndt claim ... declares a measurement" "$HELP_FLAT"
+has   "  and who reads it"                               "'ndt check' and 'ndt down' refuse while it is declared (--force goes past), 'ndt status' shows it, and a teardown by the claim's owner that goes through clears it." "$HELP_FLAT"
+hasnt "🔴 not every teardown clears it"                  "and a teardown that goes through clears it" "$HELP_FLAT"
+has   "🔴 and NDT_EXCLUSIVE_CPU"                         "NDT_EXCLUSIVE_CPU=1 ndt claim ... declares that no heavy local job may overlap the claim" "$HELP_FLAT"
+has   "  and that nothing enforces it"                   "nothing enforces it: 'ndt status' shows it beside load1, and 'ndt status --check' counts a load1 over 1.5 per core as a problem." "$HELP_FLAT"
+has   "🔴 the claim-file line carries exclusive_cpu= and measuring=" "exclusive_cpu=<optional: yes|no>   measuring=<optional>" "$HELP"
+# A program started by hand from examples/
+has   "🔴 the down entry says a hand-run program is not stopped" "A program started by hand from examples/ has no pidfile, so 'ndt down' does not stop it and its exit code does not count it" "$HELP_FLAT"
+has   "  and quotes how it is named"                     "'hand-run: still running, not started by ndt, NOT stopped', with its pid) and acts on the next fabric; stop it with 'kill <pid>'." "$HELP_FLAT"
+check "  (text check) the sentence it quotes is the one hand_run_warn prints" "1" \
+      "$(grep -cF 'warn "hand-run: still running, not started by ndt, NOT stopped' "$NDT")"
+hasnt "🔴 the help no longer says 'ndt up' names it the same way" "names one the same way" "$HELP_FLAT"
+has   "  'ndt up' warns about it in its own words"       "'ndt up' warns about one before it builds ('hand-run: pid <pid> ...', and does not stop it either), and 'ndt status' shows it in a 'hand-run' row." "$HELP_FLAT"
+check "  (text check) the words it quotes are the ones 'ndt up' prints" "1" \
+      "$(grep -cF 'warn "hand-run: pid $pid  ${e#* }"' "$NDT")"
+
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"
 # --- done ---------------------------------------------------------------------------------
