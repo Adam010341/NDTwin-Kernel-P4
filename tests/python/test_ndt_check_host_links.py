@@ -327,8 +327,8 @@ live_dataplane_kind() { echo "${FX_PLANE}"; }
 sample_rate() { echo 256; }
 app_pipeline_kind() { echo "${FX_PIPE}"; }
 telemetry_source_word() { echo auto; }
-telemetry_resolved_rows() { echo "ALL cooperative"; }
-stale_pipeline() { return 1; }
+telemetry_resolved_rows() { echo "${FX_TELEM:-ALL cooperative}"; }
+stale_pipeline() { [[ "${FX_STALE:-no}" == yes ]]; }
 python3() { cat >/dev/null; printf 'PROGRAM-ARGS[%s]\n' "$*"; return 0; }
 cmd_check
 """
@@ -336,8 +336,9 @@ cmd_check
 
 class CmdCheckHandsTheRateToTheProgram(unittest.TestCase):
 
-    def run_cmd_check(self, plane, pipe):
-        return bash("FX_PLANE=%s FX_PIPE=%s\n%s" % (plane, pipe, CHECK_STUBS))
+    def run_cmd_check(self, plane, pipe, telem="ALL cooperative", stale="no"):
+        return bash("FX_PLANE=%s FX_PIPE=%s FX_TELEM=%s FX_STALE=%s\n%s"
+                    % (plane, pipe, shlex_quote(telem), stale, CHECK_STUBS))
 
     def test_the_rate_in_force_is_the_programs_second_argument(self):
         out = self.run_cmd_check("p4", "none")
@@ -347,6 +348,14 @@ class CmdCheckHandsTheRateToTheProgram(unittest.TestCase):
         out = self.run_cmd_check("p4", "foreign:3")
         self.assertIn("PROGRAM-ARGS[- 8 the app package runs its own pipeline on some switches]",
                       out)
+
+    def test_link_telemetry_reaches_the_program_as_a_reason(self):
+        out = self.run_cmd_check("p4", "none", telem="ALL link")
+        self.assertIn("PROGRAM-ARGS[- 8 not every switch uses cooperative telemetry]", out)
+
+    def test_a_fabric_older_than_the_build_reaches_the_program_as_a_reason(self):
+        out = self.run_cmd_check("p4", "none", stale="yes")
+        self.assertIn("PROGRAM-ARGS[- 8 the running switches predate the built pipeline]", out)
 
     def test_the_rate_line_under_the_ratio_is_unchanged(self):
         out = self.run_cmd_check("p4", "none")
