@@ -4,8 +4,8 @@
 #
 # [Co-developed with claude code -- Adam]
 #
-#   ndt up            bmv2 fabric + P4 proxy + kernel, converged, verified
-#   ndt up ovs        Ryu + OVS fabric + kernel, converged, verified
+#   ndt up / ndt up ovs   Ryu + OVS fabric + kernel, converged, verified
+#   ndt up p4         bmv2 fabric + P4 proxy + kernel, converged, verified
 #   ndt down          stack -> topo session -> mn -c, then prove the machine is clean
 #   ndt status        what is actually running, plus the state that decides every number
 #   ndt check         post-hoc health: telemetry double-count and the fake-CPU reminder
