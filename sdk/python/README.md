@@ -528,8 +528,7 @@ the entry and then not do what it says:
 | a delete without a `match`, or with an empty one, unless `all_rules=True` | without a `priority` it removes every rule in the switch's table 0, the kernel's own included: the LLDP rule to the controller, the table-miss rule and NDTwin's routes; with a `priority`, the match-all rule at that priority (at 0, the table-miss rule) |
 
 `in_port` and an OUTPUT action's `port` are not checked by the SDK. On a bmv2 switch the P4 proxy
-refuses a boolean, a float or a port outside 0..511 (`Refused`, nothing written); on an OVS switch
-the value goes to Ryu as sent.
+refuses a boolean, a float or a port outside 0..511 (`Refused`, nothing written).
 
 What the controller does with what is sent:
 
