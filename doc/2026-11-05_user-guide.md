@@ -775,10 +775,12 @@ not be read; rc 4 when double counting was printed.
 Under the `excluded` line, `ndt check` prints one line for each host-facing interface that sent more
 than 1 MB during the window (at most four): what it sent according to `/proc/net/dev` (MB, Mbit/s
 and packets), and the twin's figure for the edge leaving it, averaged over the same window as the
-ratio. The twin's figure for one edge covers about one second and comes in whole samples (API
-reference, `GET /ndt/get_graph_data`), so a link carrying a few hundred packets a second reads 0 in
-many seconds; that is why the figure is averaged. When the average is 0, a second line says which
-of three cases it is:
+ratio. The lines are ordered by bytes sent, largest first. If the twin's graph has no edge leaving
+the interface, the line ends with `no twin edge for it` instead: the interface carried traffic on a
+link the twin does not model. The twin's figure for one edge covers about one second and comes in
+whole samples (API reference, `GET /ndt/get_graph_data`), so a link carrying a few hundred packets a
+second reads 0 in many seconds; that is why the figure is averaged. When the average is 0, a second
+line says which of three cases it is:
 
 - `twin models it but reports zero: N samples expected at 1/R`: at least 5 samples were expected
   (the interface's packet count divided by the sampling rate R in force), and with 5 expected,
@@ -790,10 +792,14 @@ of three cases it is:
   the rate the switches sample at, so it does not judge. This is the case under an app package that
   runs its own pipeline or one it cannot read, when not every switch uses `cooperative` telemetry,
   on a fabric older than the built pipeline, when no running fabric was identified, or when the
-  rate itself could not be read.
+  rate read is not one number (the reason then quotes the words of the `sample rate` line:
+  `SAMPLING DISABLED`, `NO sFlow record on any bridge`, `sFlow records DISAGREE`, `UNREADABLE` or
+  `unknown`).
 
-R is the rate printed on the `sample rate` line under the ratio. These host-facing lines have not
-yet been verified on a live fabric.
+R is the rate printed on the `sample rate` line under the ratio. When the rate is not known, the
+`sample rate` line can still show a number (read from the built pipeline); these lines did not use
+it. N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
+reads 5.0 there. These host-facing lines have not yet been verified on a live fabric.
 
 ### 4.6 Sampling rate and the other knobs
 

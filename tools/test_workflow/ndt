@@ -10093,8 +10093,12 @@ def host_link_lines(name, moved_bytes, tx_packets, window, twin_bps, rate, why_n
     if expected >= MIN_EXPECTED_SAMPLES:
         return lines + [pad + "<- twin models it but reports zero: %.1f samples expected at 1/%d"
                         % (expected, rate)]
+    # Cut to one decimal, not rounded, in whole numbers: 4.96 rounds to "5.0", which would
+    # contradict the line it is printed in.
+    tenths = tx_packets * 10 // rate
     return lines + [pad + "<- too few packets for 1/%d sampling to show in this window "
-                    "(%.1f samples expected, %d needed)" % (rate, expected, MIN_EXPECTED_SAMPLES)]
+                    "(%d.%d samples expected, %d needed)"
+                    % (rate, tenths // 10, tenths % 10, MIN_EXPECTED_SAMPLES)]
 # --- END host_link_lines ---
 
 # The rate cmd_check read for the host-facing lines: a number, or the reason there is none.

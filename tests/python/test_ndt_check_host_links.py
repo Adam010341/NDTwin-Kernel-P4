@@ -75,9 +75,10 @@ class Fabric:
         (0, 0, 1, 3), (0, 0, 2, 3), (0, 0, 1, 4),
     ]
 
-    def __init__(self, traffic, twin):
+    def __init__(self, traffic, twin, drop=()):
         self.traffic = traffic
         self.twin = twin
+        self.drop = set(drop)         # sending interfaces whose edge the graph does not have
         self.clock = T_START
 
     def graph(self):
@@ -85,6 +86,8 @@ class Fabric:
         edges = []
         for sd, si, dd, di in self.LINKS:
             name = "s%d-eth%d" % (sd, si)
+            if name in self.drop:
+                continue
             edges.append({"src_dpid": sd, "src_interface": si, "dst_dpid": dd,
                           "dst_interface": di,
                           "link_bandwidth_usage_bps": self.twin.get(name, lambda t: 0)(rel)})
@@ -224,6 +227,28 @@ class HostLinesSayWhatTheWindowShowed(unittest.TestCase):
         block = iface_lines(out, "s2-eth3")
         self.assertIsNotNone(block, out)
         self.assertIn("reports zero: 5.0 samples expected at 1/256", block, out)
+
+    def test_just_under_five_expected_never_prints_five(self):
+        traffic = dict(INTER)
+        traffic["s2-eth3"] = (158.75 * FRAME, 158.75)  # 1270 packets: 4.96 samples at 1/256
+        out, _rc = run_check(Fabric(traffic, dict(INTER_TWIN)), "256")
+        block = iface_lines(out, "s2-eth3")
+        self.assertIsNotNone(block, out)
+        self.assertIn("<- too few packets for 1/256 sampling to show in this window "
+                      "(4.9 samples expected, 5 needed)", block, out)
+        self.assertNotIn("5.0 samples", block, out)
+
+    def test_an_interface_with_no_twin_edge_says_so(self):
+        traffic = dict(INTER)
+        traffic["s1-eth4"] = (160 * FRAME, 160)      # 1.6 MB, and no edge leaves s1-eth4
+        out, _rc = run_check(Fabric(traffic, dict(INTER_TWIN), drop=["s1-eth4"]), "256")
+        block = iface_lines(out, "s1-eth4")
+        self.assertEqual(block, "      s1-eth4      moved 1.6 MB (1.6 Mbit/s, 1280 packets), "
+                                "no twin edge for it", out)
+
+    def test_lines_are_ordered_by_bytes_sent_largest_first(self):
+        out, _rc = run_check(fabric_256(), "256")
+        self.assertLess(out.index("      s2-eth3 "), out.index("      s1-eth3 "), out)
 
     def test_with_no_known_rate_a_zero_is_not_judged(self):
         why = "the app package runs its own pipeline on some switches"
@@ -467,6 +492,39 @@ class TheDocumentsSayWhatTheCodeDoes(unittest.TestCase):
                         "<- too few packets for 1/%d sampling to show in this window ",
                         "<- twin reads zero; not judged, the sample rate is not known: %s"]:
             self.assertIn(literal, program)
+
+    def test_the_user_guide_says_what_a_line_with_no_twin_edge_means(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("If the twin's graph has no edge leaving the interface, the line ends with "
+                      "`no twin edge for it` instead: the interface carried traffic on a link the "
+                      "twin does not model.", text)
+        program = check_program()
+        self.assertIn('return [head + ", no twin edge for it"]', program)
+        self.assertIn("host_seen = {k for k in edge_usage(g0) if k in EXCLUDED}", program)
+
+    def test_the_user_guide_says_the_order_and_the_decimal(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("The lines are ordered by bytes sent, largest first.", text)
+        self.assertIn("N is printed with one decimal; in the `too few packets` line it is cut, "
+                      "not rounded, so it never reads 5.0 there.", text)
+        self.assertIn("reverse=True)", squeeze(check_program()))
+
+    def test_the_user_guide_names_a_rate_that_is_not_one_number(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("or when the rate read is not one number (the reason then quotes the words of "
+                      "the `sample rate` line: `SAMPLING DISABLED`, `NO sFlow record on any "
+                      "bridge`, `sFlow records DISAGREE`, `UNREADABLE` or `unknown`)", text)
+        src = ndt_text()
+        for word in ['echo "SAMPLING DISABLED', 'echo "NO sFlow record on any bridge',
+                     'echo "sFlow records DISAGREE', 'echo "UNREADABLE (',
+                     'echo "unknown (could not be read)"',
+                     'echo "the sampling rate is $(rate_label "$rate")"']:
+            self.assertIn(word, src)
+
+    def test_the_user_guide_says_the_rate_line_may_show_an_unused_number(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("When the rate is not known, the `sample rate` line can still show a number "
+                      "(read from the built pipeline); these lines did not use it.", text)
 
     def test_the_user_guide_says_it_has_not_been_run_live(self):
         text = section(read(USER_GUIDE), "Checking the lab")

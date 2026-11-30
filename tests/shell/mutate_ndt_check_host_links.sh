@@ -117,6 +117,18 @@ m=$(mutant h6 "$NDT" \
 report "H6: one expected sample is called enough" "$m" \
        "test_zero_with_two_samples_expected_says_too_few_packets"
 
+m=$(mutant h19 "$NDT" \
+    '    tenths = tx_packets * 10 // rate' \
+    '    tenths = round(tx_packets * 10 / rate)')
+report "H19: the expected count is rounded, so 4.96 reads 5.0" "$m" \
+       "test_just_under_five_expected_never_prints_five"
+
+m=$(mutant h20 "$NDT" \
+    'host_seen = {k for k in edge_usage(g0) if k in EXCLUDED}' \
+    'host_seen = set(EXCLUDED)')
+report "H20: an interface with no twin edge is read as an edge at 0" "$m" \
+       "test_an_interface_with_no_twin_edge_says_so"
+
 m=$(mutant h7 "$NDT" \
     '            d[name] = int(rest.split()[9])' \
     '            d[name] = int(rest.split()[1])')
