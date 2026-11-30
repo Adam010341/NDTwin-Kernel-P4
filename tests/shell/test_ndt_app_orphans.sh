@@ -969,6 +969,13 @@ check "  and --check still has the same rc and problem lines"     "$(st_rc "$ST2
 : > "$TMPROOT/st_snapshot"
 
 check "no hand-run fixture survives this section"                  0 "$(reap_hr)"
+
+# [Co-developed with claude code -- Adam] The energy example's README, which tells users to start
+# its app by hand, names the row C1 asserts above. Read flattened, because the README wraps.
+EX_README="$HERE/../../examples/p4_energy_saving/README.md"
+EX_README_FLAT="$(tr -s ' \n' '  ' < "$EX_README" 2>/dev/null)"
+check "the energy example's README says 'ndt status' lists it in a hand-run row" yes \
+      "$(has '`ndt status` lists it in a `hand-run` row' "$EX_README_FLAT")"
 SNAPSHOT_LINES=""
 rm -f "${PIDDIR:?}"/*.pid
 
