@@ -6,7 +6,7 @@ Refer to the git log for more details if you wish.
 
 ---
 
-## Unreleased — P4/bmv2 support (branch `fix/flow-rate-divide-by-zero`)
+## Unreleased
 
 Adds the ability to drive a P4/bmv2 data plane under Mininet alongside the existing
 Open vSwitch/Ryu support. NDTwin applications and the Intent Translator are unchanged:
@@ -18,7 +18,227 @@ Setting up and running the P4 plane, and the common setup traps: `doc/2026-11-05
 The per-phase plan and the test notes of that time are maintainer notes, kept outside this
 repository.
 
-### Fixed (crashes and silent failures)
+### Upgrading
+
+- **Reinstall the root helper** after you update the checkout:
+  `sudo install -o root -g root -m 755 tools/test_workflow/ndtwin-lab /usr/local/sbin/ndtwin-lab`.
+  The forwarding check at the end of `ndt up` and the new `ndt ping` use its `host-ping` verb; an
+  older helper makes them print `forwarding NOT tested` or `NOT MEASURED`. `ndt` warns when the
+  installed copy differs from the one in the checkout. (#71, #115, #127)
+- **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
+  helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
+  for commands you type inside a Mininet host yourself. (#127)
+- **The first `ndt up p4` after the update rebuilds a P4 fabric that is already running**, once:
+  that fabric has no build record yet (`the running fabric's build record is missing ...;
+  rebuilding it`). A rebuild loses table entries written to the switches through the API and a
+  Mininet prompt attached in the topology pane. (#121)
+- **`NDT_TOPO` on the P4 plane** must describe the network the fabric is built from. Otherwise
+  `ndt up p4` refuses with rc 5 before it builds anything and names what differs. With `--app` it
+  must be unset or name the package's own model. (#128)
+- **One lab-changing verb at a time per checkout.** `ndt up`, `ndt down` or a standalone
+  `ndt clean` started while another of them runs from the same checkout refuses with rc 5;
+  `NDT_RUN_WAIT=<seconds>` makes it wait instead. (#122)
+- **`ndt up p4 --app` refuses more packages at pre-flight** (rc 5, nothing started; see Fixed
+  below). Run `make build` after every change to your `.p4`: where `p4c-bm2-ss` is installed, a
+  `build/` that does not match the program is refused. (#62, #65, #113, #120)
+- **Requests the kernel now refuses:** a flow entry carrying a key the kernel does not send
+  (`400 malformed flow entry`, #133) and a link injection or recovery whose ports are not the
+  link's (`404`, #135). `/ndt/link_recovery_detected` no longer ends a failure made with
+  `/ndt/inject_link_failure`; it answers `200` with `declaration_retained` (#88).
+- **Requests the P4 proxy now refuses** with `400`: a JSON boolean or float where a match number,
+  an `OUTPUT` port, a `priority` or a `dpid` belongs, and a protocol, port or `OUTPUT` port its
+  field cannot hold. A write the kernel passes on is still answered `200 queued`; the proxy's
+  refusal shows in `GET /ndt/get_flow_dispatch_status`. (#90, #108, #112)
+
+### Added
+
+#### Kernel and its API
+
+6. **Typed `SwitchKind` dispatch** (`OVS`/`BMV2`/`HARDWARE`) replacing a case-sensitive
+   substring match on the topology *filename*. O(1) lookup, no per-operation deep copy of
+   the graph. Unknown DPIDs log a warning and return an error instead of silently falling
+   back to Ryu. Topology homogeneity is validated at load time.
+
+10. **Identity ifIndex→port mapping for all-bmv2 topologies**, skipping `ovs-vsctl`, which
+    knows nothing about bmv2 interfaces. Decided lazily so it does not race the topology load.
+
+11. **Headless startup**: `--mode`, `--topology`, `--ai`/`--no-ai` replacing interactive
+    `std::cin` prompts.
+
+12. **P4 declares its limits**: group/meter operations return `501 unsupported` rather than
+    silently redirecting to Ryu.
+
+- On a bmv2 fabric each switch node of `/ndt/get_graph_data` carries the proxy's `flow_stats`, and
+  a flow row of `/ndt/get_detected_flow_data` or `/ndt/get_detected_top_k_flow_data` whose path
+  crosses a switch with table rows the twin cannot read carries `path_unconfirmed_at`, naming those
+  switches in path order. (#110)
+- `GET /ndt/get_flow_dispatch_status?request_id=<id>` carries that request's own `failures`, each
+  with `refused_by` (`switch`, `proxy` or `controller`) and the proxy's `outcome`, `reason` and
+  `remedy`, so a write refused after `200 queued` can be traced to its request. (#110)
+
+#### P4 proxy and pipeline
+
+7. **Extended P4 pipeline** (`ndtwin_switch.p4`): a ternary `flow_5tuple` table with real
+   priority ahead of `ipv4_lpm`, ARP/TCP/UDP/ICMP parsing, an L2 table so non-IPv4 frames
+   are no longer silently dropped, a TTL guard, direct and per-port counters, and 1-in-256
+   clone-to-CPU sampling for telemetry.
+
+8. **sFlow synthesis in the proxy** (`sflow_emitter.py`), byte-layout compatible with what
+   OVS emits — proven by a cross-language round trip that feeds the Python emitter's real
+   output into the C++ parser the kernel actually uses.
+
+9. **Telemetry sample path**: PRE clone session 250 programmed over P4Runtime, and samples
+   separated from genuine packet-ins by a `reason` field inside `packet_in` (a third
+   controller header compiles but is silently ignored by P4Runtime, which matches
+   `packet_in`/`packet_out` by name).
+
+12a. **`POST /p4/table_entry` refuses the tables NDTwin owns** with `409`
+    (`error: "owned by NDTwin"`, `outcome: "owned_by_ndtwin"`). On a switch running NDTwin's own
+    pipeline that is every table (`ipv4_lpm`, `l2_forward`, `flow_5tuple`); on a package
+    pipeline it is the `roles.ipv4_route` table when its owner is `ndtwin`. A package's own
+    runtime entries may still set that table's default action at startup.
+
+- **Routes through a next-hop table**, where the route table's action only sets a next id and a
+  second table turns the id into a port (as in fabric.p4). Name both tables with
+  `--role-ipv4-route`, giving `next_id=`, `next_table=` and `next_match_field=`, and the twin
+  computes flow paths through them. NDTwin only reads such tables; a route it cannot follow is
+  left out and counted in `flow_stats.unrendered_entries`. See the P4 app guide, section 5. (#140)
+
+#### `ndt` commands
+
+- `ndt ping h1:h3,h3:h1 --for 60s` keeps pings running between Mininet hosts in the background,
+  and `ndt ping wait` prints each stream's loss, read only from ping's own summary. It needs no
+  `mininet>` prompt. It has not been run on an OVS fabric. (#115)
+- `ndt python my_app.py` runs `python3` (3.10 or newer) with this checkout's SDK first on the
+  path, so an app needs no install. (#115)
+- `ndt up p4` reuses a running P4 fabric only when it was built from the same inputs (model,
+  `package.json`, programs, runtime entries, shaped links, telemetry source, bmv2 build); otherwise
+  it rebuilds it and says which inputs differed. (#121)
+- A bring-up that ends with a fabric nobody verified leaves `.test_run/up.unfinished`. `ndt status`
+  shows it in its `run` row, `--check` counts it as a problem, and the next `ndt up p4` rebuilds
+  the fabric instead of reusing it. (#125)
+- A program started by hand from this checkout's `examples/` is reported by `ndt apps orphans` as
+  `hand-run: pid <pid>` and counted (`NOT CLEAN`); `ndt down` and `ndt up` warn about it without
+  stopping it, and `ndt status` shows it in a `hand-run` row. (#118, #130)
+- `stack.sh stop <name>...` stops only the named components (`kernel`, `p4_proxy`, `ryu`). (#119)
+
+#### Python SDK (`sdk/python`, now 1.3.0)
+
+- **1.0.0**: the `ndtwin` package, a client for the kernel's `/ndt/...` routes that uses only the
+  standard library (Python 3.10 or newer): topology, link usage, power, locks, and P4 table,
+  counter and register access. (#61) Later in 1.0.0: `k.power_on(dpid)`, the twin of
+  `power_off`, and `ndtwin.TableFull` for an insert a switch refuses as full. (#100)
+- **1.1.0**: `k.plan_routes_off(dpid, table)` plans, and `k.move_routes_off(dpid, table)` writes,
+  the moves that send every route leaving towards a switch out of another port; it raises
+  `NoDetour` rather than guess. (#106)
+- **1.2.0**: `k.of.write(entry, op)` writes one OVS flow entry and raises a refusal by the
+  controller or the P4 proxy instead of passing it as queued; `k.of.dispatch_status(request_id)`
+  reads the kernel's record. Not yet verified on a live fabric: tested only against an
+  in-process fake kernel. (#131)
+- **1.3.0**: `with k.link_down(link):` cuts a link between two switches for the length of the
+  block and restores it when the block ends, also on an exception or Ctrl-C; `k.restore_link(link)`
+  clears a cut that no block ended; `ndtwin.LinkNotRestored`; `Link.down_reason`. Run on a bmv2
+  fabric on 2026-11-29; not run on an OVS fabric. (#132)
+
+#### Examples
+
+- `examples/p4_energy_saving/`: an app that turns one switch off when the network is quiet,
+  written twice, on the raw HTTP API and on the SDK. (#61)
+- The energy-saving examples power that switch back on when the average link usage stays high
+  (`--wake-factor`, `--wake-after`), check every route before moving routes back, and turn nothing
+  off for `--stay-on` seconds after a power-on. (#100)
+
+#### Test tooling
+
+13. **Layered test harness** (`tools/test_workflow/`): L0 build check, L1 unit tests
+    (C++ under both ctest and direct execution, plus the P4 proxy's Python tests), L2 API
+    contract, L3 component contract, L4 OVS/P4 differential, and `stack.sh` orchestration
+    that starts each mode in the order that mode requires.
+
+17. **The full test stack is green in both modes** (2026-07-31, first time). L0 build check and
+    L1 unit tests (141 C++ tests under ctest and direct execution, plus six Python suites);
+    L2 API contract and L3 component contract at 31/36 with an *identical* failure set in OVS and
+    P4 — the five remaining are pre-existing input-validation gaps, not P4 issues; the log
+    allowlist check clean in both; and **L4 differential PASS**, P4 matching the OVS baseline with
+    14 accepted differences. Twelve allowlist entries that existed only because P4 could not yet
+    serve flow tables or resolve paths were removed, each verified obsolete against the live stack
+    rather than inferred from the comparison.
+
+### Changed
+
+#### P4 proxy
+
+- At startup the proxy pushes the pipeline only to switches that confirmed it as their primary
+  controller. Any other switch is withheld (no pipeline, no routes; flow writes answer
+  `409 switch not primary`) until `POST /p4/readopt/{dpid}` or a proxy restart. (#69)
+- The P4 bridge and the topology scripts the helper starts write no Python bytecode, so they no
+  longer leave root-owned `__pycache__` directories in your checkouts. The helper part takes
+  effect once the helper is reinstalled. (#71)
+- A P4 topology started by hand without `NTG_DIR` looks for NTG in the invoking user's home
+  directory, also under sudo. (#87)
+
+#### `ndt` commands
+
+- A failed `ndt up` stops only what it started and puts back what it wrote (`up.target`, the
+  knobs, the claim note); a fabric, heartbeat or stack component that was already running is left
+  running and named. (#63, #119)
+- An INT, TERM or HUP to `ndt up` rolls back what it started and exits 130, 143 or 129. At its last
+  step it leaves the lab up and says it was not verified. (#123)
+- `ndt up` does not stop a topology session it did not start: it refuses with rc 5 and leaves that
+  session running. (#126)
+- The forwarding check at the end of `ndt up` runs through the helper's `host-ping` and takes its
+  verdict from what ping printed; a refusal reads `forwarding NOT tested` with the reason. (#127)
+- `ndt up p4` refuses with rc 5 when NTG's config names a mode NTG does not know or a hosts file
+  that does not exist. (#76)
+- When the `ndtwin-lab status` call itself fails, `ndt` says it cannot tell instead of reporting no
+  session: `ndt up p4` stops before it touches the fabric (rc 5), and `ndt status`, `ndt clean` and
+  `ndt down` say they cannot tell. (#73)
+- When sudo refuses the helper, `ndt down` says its `[2/3]` and `[3/3]` steps did not run, prints
+  the sudoers line, ends with rc 1, and keeps the `ndt up` record while the fabric is still there.
+  (#80)
+- `ndt up p4` stops waiting for the fabric once the P4 bridge has exited, and says so. (#67)
+- `ndt down` no longer reports the fabric's own bmv2 ports as held by someone else at `[1/3]`: they
+  are read again after `verify clean`. The rollback of a failed `ndt up p4` does the same. (#105,
+  #114)
+- For a P4 host count with no model, the advice names the OVS model of the same size to derive
+  one from, or says there is none to derive from; `derive_p4_topology_json.py` refuses an output
+  named for another host count. (#129)
+- Ryu's own default model is `setting/StaticNetworkTopologyMininet_10Switches.json` in the
+  checkout that holds the `intelligent_router.py` Ryu loads. (#97)
+- `ndt help` and the user guide say what every data-plane write reply carries about the lab claim
+  (`lab_claim`, and the `X-NDTwin-Lab-Claim` header on `POST /ndt/p4/table_entry`); nothing is
+  refused because of it. (#101)
+- The `ndt up` ready footer and the guides name `sudo ndtwin-lab topo-out` and `topo-cmd` for an
+  account without root to reach the topology pane. (#102)
+
+#### Examples
+
+- The energy-saving README runs its pings at fifty a second (`-i 0.02`); at that rate the SDK app
+  powered a switch off in 20 of 20 runs on 2026-11-13. (#104)
+
+#### Docs
+
+- `doc/2026-11-05_user-guide.md`: one English guide to installing, setting up and running a lab
+  with `ndt`. (#70) The dated runbooks and design notes it replaces have left the repository, and
+  `doc/README.md` indexes what stays (#72); `ndt`'s sudo table points at the guide (#77).
+- `doc/KNOWN-ISSUES.md` lists only open defects; fixed ones are in `doc/FIXED-ISSUES.md`. (#81)
+- The API reference, the two flow-entry cookbooks and the tool READMEs are in English (#79), as
+  are the comments and printed messages of several tools (#82). The API reference's text on the
+  link reports and on `inject_link_recovery` matches the code (#85).
+- The README is shorter: what this repository adds, a short SDK example, and a pointer to
+  <https://ndtwin.org> for installing, building and running a lab. (#137)
+- The guides say what an edge's usage counts under each telemetry source, and that `ndt check`
+  compares inter-switch links on the transmit side only. (#117)
+- The guides follow a user from the tutorials' `basic.p4` to a first app: reaching the topology
+  pane without root, keeping pings running beside an app, installing the P4 power helper and
+  telling apart the causes of a `500` from a power command, and cloning NTG. (#102, #103)
+- A documented feature checked only by unit tests says so (`Not yet verified on a live fabric`),
+  and the link routes and `k.link_down` say what was run on a bmv2 fabric on 2026-11-29. (#138,
+  #139)
+
+### Fixed
+
+#### Kernel and its API
 
 0. **App registration now provisions a writable workspace without root** (2026-08-15,
    `fe6a577`). `setupNFSForApp` chmods the per-app directory instead of chowning it to
@@ -29,9 +249,8 @@ repository.
    export covers the directory here), and cleanup checks the exports file before invoking
    sudo, so a start with nothing to clean is silent. The whole non-root lifecycle
    (register → writable dir → silent destructor cleanup) is unit-tested with no root,
-   sudo, or NFS server; mutation gate 4/4. Companion tooling fixes from the same
-   integration round: stack.sh logs rotate to `.prev` instead of being erased each
-   restart, and the proxy's switch-entered push retries in the background instead of
+   sudo, or NFS server; mutation gate 4/4. Companion tooling fix from the same
+   integration round: the proxy's switch-entered push retries in the background instead of
    dying once and declaring the graph permanently degraded.
 
 1. **Fix SIGFPE crash in flow-rate calculation.** The `hopsCounter == 0` divide-by-zero
@@ -55,49 +274,6 @@ repository.
 
 5. **Fix data race and unbounded growth** in the ifIndex→ofport map (`operator[]` without
    holding the mutex, which also mapped every unknown port to 0).
-
-### Added (P4 data plane)
-
-6. **Typed `SwitchKind` dispatch** (`OVS`/`BMV2`/`HARDWARE`) replacing a case-sensitive
-   substring match on the topology *filename*. O(1) lookup, no per-operation deep copy of
-   the graph. Unknown DPIDs log a warning and return an error instead of silently falling
-   back to Ryu. Topology homogeneity is validated at load time.
-
-7. **Extended P4 pipeline** (`ndtwin_switch.p4`): a ternary `flow_5tuple` table with real
-   priority ahead of `ipv4_lpm`, ARP/TCP/UDP/ICMP parsing, an L2 table so non-IPv4 frames
-   are no longer silently dropped, a TTL guard, direct and per-port counters, and 1-in-256
-   clone-to-CPU sampling for telemetry.
-
-8. **sFlow synthesis in the proxy** (`sflow_emitter.py`), byte-layout compatible with what
-   OVS emits — proven by a cross-language round trip that feeds the Python emitter's real
-   output into the C++ parser the kernel actually uses.
-
-9. **Telemetry sample path**: PRE clone session 250 programmed over P4Runtime, and samples
-   separated from genuine packet-ins by a `reason` field inside `packet_in` (a third
-   controller header compiles but is silently ignored by P4Runtime, which matches
-   `packet_in`/`packet_out` by name).
-
-10. **Identity ifIndex→port mapping for all-bmv2 topologies**, skipping `ovs-vsctl`, which
-    knows nothing about bmv2 interfaces. Decided lazily so it does not race the topology load.
-
-11. **Headless startup**: `--mode`, `--topology`, `--ai`/`--no-ai` replacing interactive
-    `std::cin` prompts.
-
-12. **P4 declares its limits**: group/meter operations return `501 unsupported` rather than
-    silently redirecting to Ryu.
-
-12a. **`POST /p4/table_entry` refuses the tables NDTwin owns** with `409`
-    (`error: "owned by NDTwin"`, `outcome: "owned_by_ndtwin"`). On a switch running NDTwin's own
-    pipeline that is every table (`ipv4_lpm`, `l2_forward`, `flow_5tuple`); on a package
-    pipeline it is the `roles.ipv4_route` table when its owner is `ndtwin`. A package's own
-    runtime entries may still set that table's default action at startup.
-
-### Added (test tooling)
-
-13. **Layered test harness** (`tools/test_workflow/`): L0 build check, L1 unit tests
-    (C++ under both ctest and direct execution, plus the P4 proxy's Python tests), L2 API
-    contract, L3 component contract, L4 OVS/P4 differential, and `stack.sh` orchestration
-    that starts each mode in the order that mode requires.
 
 14. **Fix OVS switch liveness, which reported the whole fabric dead** (`pingWorker`). Two
     independent bugs, whose combined symptom was every node red in the Web GUI with
@@ -123,22 +299,6 @@ repository.
     30–150 W per switch (measured live: 33.5–147.6 W across the ten, unchanged across polls). The
     useful signal — 0 W when a switch is powered off — is unaffected. The neighbouring synthetic
     CPU (10–59%) and temperature (25–49 °C) values were already plausible.
-
-16. **Document the byte order of `src_ip`/`dst_ip` unambiguously** (`doc/2026-01-02_ndt_api.md`, 3 places).
-    The existing note, "in network order", is correct — these fields carry `in_addr::s_addr` — but
-    it is easy to misread `16777226` as `1.0.0.10` when it is `10.0.0.1`. The note now says so
-    explicitly and gives the conversion. Also enumerates the legal `acquire_lock` types
-    (`routing_lock`, `graph_lock`, `power_lock`), which were never documented; anything else is
-    rejected with a message that does not distinguish "invalid type" from "busy".
-
-17. **The full test stack is green in both modes** (2026-07-31, first time). L0 build check and
-    L1 unit tests (141 C++ tests under ctest and direct execution, plus six Python suites);
-    L2 API contract and L3 component contract at 31/36 with an *identical* failure set in OVS and
-    P4 — the five remaining are pre-existing input-validation gaps, not P4 issues; the log
-    allowlist check clean in both; and **L4 differential PASS**, P4 matching the OVS baseline with
-    14 accepted differences. Twelve allowlist entries that existed only because P4 could not yet
-    serve flow tables or resolve paths were removed, each verified obsolete against the live stack
-    rather than inferred from the comparison.
 
 18. **Fix three lifecycle faults in FlowDispatcher** (`d5f5bfa`), which had no tests at all:
     `stop()` iterated and cleared `workers_` unlocked while `enqueue()` inserted under the mutex; a
@@ -178,8 +338,7 @@ repository.
     that fails the new check would have thrown in a process with no way to answer the caller;
     `2026-01-02_ndt_api.md` §17 already documented 400. Also replaces `std::stoi` for `app_id` in
     `/ndt/simulation_completed`, where a mistyped id was a 500 and `"1abc"` silently became app 1
-    under a 200 OK. The body still reaches a shell unescaped -- that boundary is stated in the
-    header, at the interpolation, and pinned by a test asserting the check is shape-only.
+    under a 200 OK.
 
 25. **Stop `powerOff` destroying the state it could not read** (`65aaa38`).
     `OVSPowerStrategy::executeListPorts` returned an empty vector both for a bridge with no ports and
@@ -232,18 +391,69 @@ repository.
     that was not an object became a 500. TESTBED `setSwitchPowerState` updated the graph to whatever
     state the caller *asked for*, regardless of whether the smart-plug gateway accepted the request.
 
-### Fixed (2026-11)
-
 32. **The flow-entry routes refuse keys the kernel does not send** (2026-11-25, FIXED-ISSUES
     C-10). `cookie`, `cookie_mask`, `table_id`, `hard_timeout`, `flags`, `buffer_id`, `out_port`
     and `out_group`, and `idle_timeout` on a modify or a delete, were accepted with `200 queued`
     and never reached the controller. An entry carrying one with a value other than the
     controller's own default is now a 400 `malformed flow entry`, with nothing queued.
 
-### Known limitations
-- Every southbound command is still built as `popen("curl … -d '" + json.dump() + "'")`.
-  `nlohmann::json::dump()` does not escape single quotes and the JSON comes from
-  unauthenticated REST bodies and LLM output. Deliberately deferred; 22 sites in 3 files.
+- The flow table is looked up and updated under one lock on every sampled packet, so two sFlow
+  workers can no longer lose a new flow's bytes or race the purge thread.
+- A counter that went backwards no longer shows up as a bit rate of about 1.8e19: counter deltas
+  stop at zero (`sflow::counterDelta`), and a flow's elephant flag clears again when it slows down.
+- A malformed MAC address is refused (`tryMacToUint64`) instead of being read as a different MAC.
+- A flow-table read the kernel cannot believe no longer reads as a switch with no rules: an
+  unparseable reply, or an empty table from Ryu that took 0.5 s or more (Ryu's stats timeout). The
+  twin keeps the switch's last known table and says it could not read it.
+- Requests to the controller, the P4 proxy and the simulation server are run as an argument
+  vector, not through a shell, so a quote in a request can no longer end the quoting
+  (FIXED-ISSUES B-2b, B-4).
+- `/ndt/link_recovery_detected` no longer brings back a link declared down through
+  `/ndt/inject_link_failure`; only `/ndt/inject_link_recovery` ends an injected failure. (#88)
+- `/ndt/link_failure_detected` and `/ndt/link_recovery_detected` change nothing when the reverse
+  edge of the reported link is missing; they still answer `500`, now saying `nothing was changed`.
+  (#109)
+- `/ndt/inject_link_failure` and `/ndt/inject_link_recovery` refuse ports that are not the link's
+  with `404`, and the body names the link's real ports. A wrong port used to cut another
+  interface. (#135)
+- Both directions of a link are written under one lock, so an injection that lands between two
+  link writes can no longer leave one direction up and the other declared down. (#96, #99)
+- The kernel handles SIGTERM, which `ndt down` sends, the way it handles Ctrl-C, and shuts down
+  in order. `ndt down` exits 1 when a component is still running 10 s after SIGTERM
+  (`STOP_WAIT_TICKS` sets the wait). (#91)
+- A shutdown no longer hangs in the sFlow collector: its stop wakes the workers and cuts short a
+  request to a controller that does not answer. (#94)
+
+#### P4 proxy
+
+- A protocol or L4 port value its key cannot hold answers `400`, naming the field, instead of
+  `500`. (#90)
+- A JSON boolean or float in `in_port`, a protocol or a port is a `400`; `true` used to install
+  protocol 1, and `80.5` port 80. (#108)
+- An `OUTPUT` port that is a boolean, a float, negative, 512 or more, or not a number is a `400`
+  `malformed action`, and every `OUTPUT` action of a request is checked. A boolean or float
+  `priority` or `dpid` sent straight to the proxy is a `400` naming the field. (#112)
+
+#### `ndt up p4 --app` pre-flight
+
+- Pre-flight runs before anything is built and now refuses: a switch port that two links use
+  (#62); a `package.json` or runtime-file value of the wrong type, with a row naming the field
+  instead of a traceback (#65); a cabled port outside 0 to 510, a cable on the CPU port, and a
+  `build/` that does not match the `.p4` where `p4c-bm2-ss` is installed (#113); a program that
+  cannot do the `--telemetry` word asked for (#120).
+
+#### Examples
+
+- `energy_saving_sdk.py` catches every SDK error (`ndtwin.NDTwinError`), not only `WriteError`,
+  leaves the switch on and exits 1. (#66)
+
+#### Docs
+
+16. **Document the byte order of `src_ip`/`dst_ip` unambiguously** (`doc/2026-01-02_ndt_api.md`, 3 places).
+    The existing note, "in network order", is correct — these fields carry `in_addr::s_addr` — but
+    it is easy to misread `16777226` as `1.0.0.10` when it is `10.0.0.1`. The note now says so
+    explicitly and gives the conversion. Also enumerates the legal `acquire_lock` types
+    (`routing_lock`, `graph_lock`, `power_lock`), which were never documented.
 
 ---
 
@@ -392,77 +602,3 @@ Release v4.3.0
 
 8. ICMP parsing. For ICMP flows, the 5-tuple reuses the "port" fields: src_port -> ICMP type, dst_port -> ICMP code. For non-ICMP flows, src_port/dst_port keep their usual meaning. (see 2026-01-02_ndt_api.md)
 ---
-
----
-
-## unreleased — P4/bmv2 support, and the shared-path defects it uncovered
-
-Branch `fix/flow-rate-divide-by-zero`. Grouped by theme rather than by commit, because the
-commits are fine-grained on purpose; each item names where the reasoning is written down.
-
-⚠️ **Read this first if you are writing this work up.** A premise that shaped the plan turned out
-to be false: the OVS/Mininet simulator was assumed to be functionally correct before the P4 work
-began, making P4 support pure addition. Verified against the real baseline (`28b8b13`, the parent
-of the P4 groundwork commit), **eleven defects were already present** — an unlocked flow-table
-lookup on every sampled packet, two unsigned subtractions that underflow to 1.8e19, a latched
-elephant-flow flag, `macToUint64` returning silently wrong MACs, three "snapshot that can only
-add" cases, malformed parameters answering 500, and `poll()` with a 0 ms timeout burning 100% CPU
-at idle. Every one is *silent* — nothing crashes, nothing logs, every endpoint answers 200 — which
-is why the premise looked right. So this work is **two** things, and fixing the shared-path
-correctness defects was a prerequisite for the other, because a baseline that lies cannot verify a
-new data plane. See the note below on the Ryu wedge for the clearest example.
-
-### 1. Correctness defects in the shared kernel path (affect OVS and P4 alike)
-
-1. **Flow-table data race.** `handlePacket` looked up `m_flowInfoTable` with no lock and then took
-   one separately inside each branch, on every sampled packet on every sFlow worker, while the
-   purge thread erases at 1 Hz. Also made find-then-branch non-atomic, so two workers on the same
-   new key both took the "new flow" path and the loser's assignment discarded the winner's bytes.
-   One lock now covers the lookup, both branches and the diagnostic between them.
-2. **Unsigned counter deltas underflowing to ~1.8e19**, reported as a flow's bit rate and reaching
-   the API. `sflow::counterDelta` saturates at zero. The elephant-flow flag's clearing `else` was
-   commented out, so a single lost update latched it for the life of the process; restored.
-3. **Three "should replace, can only add" cases**: the topology taken as one startup snapshot and
-   never re-read (now polled), `Classifier` skipping empty flow tables so removed rules were never
-   swept, and `setAllPaths` never clearing its maps so `get_path_switch_count` answered from routes
-   a link failure had deleted. A fourth instance (`Answer::from_json`) is found and unfixed.
-4. **`macToUint64` accepted malformed input and returned a wrong MAC** — `"00:11:22:33:44:5"` gave
-   73588229125 silently, so the wrong host was looked up. `tryMacToUint64` validates and returns
-   optional; the throwing form delegates so every caller inherits the check.
-5. **Client errors answering 500 instead of 4xx**, and the same conflation in the log: three sites
-   that answer 400 were logging at ERROR, which makes "an error line is never acceptable" unusable.
-6. **An unparseable `/stats/flow` body returned `json::array()`**, indistinguishable from "this
-   switch has no rules" — and applying that sweeps every rule for the dpid. Now `nullopt`.
-7. **`OVSPowerStrategy` destroyed the state it could not read**; `powerOff` now refuses when the
-   port list is unknown.
-
-### 2. The Ryu flow-stats wedge
-
-Restarting Ryu under a live Mininet wedges `/stats/flow` into returning an empty table forever.
-Reproduced twice and characterised (151 samples);
-**root cause still unproven** after four falsified hypotheses. The harm is fixed without touching
-Ryu: a wedged reply takes 1.011 s against 0.027–0.083 s healthy — and 1.0 s is `DEFAULT_TIMEOUT`
-in `ryu/lib/ofctl_utils.py` — so an empty table that took ≥ 0.5 s is refused and the previous one
-kept. The refusal rule is pinned in `tests/test_FlowStatsTimeout.cpp`; keeping the previous table is
-not. Operationally: **never restart Ryu alone; restart Mininet with it.**
-
-### 3. P4/bmv2 support
-
-Phases 0–2 and 4 complete. Phase 5's flow-sample half is complete and verified against a golden
-capture; **its counter-sample half was never implemented**, which turns out to be parity with OVS
-rather than a gap, since MININET discards counter samples and derives link usage from flow samples.
-Phase 6 is implemented across all six items — switch-entered and link failure/recovery
-notifications, evidence-based liveness replacing an unconditional `setVertexUp`, the LLDP beacon
-(ports derived from the topology, source MAC no longer colliding with the host range, a crash for
-dpid ≥ 256), a real `/stats/flow` in Ryu's string-action shape, and destination paths — but its
-test clause and end-to-end verification are outstanding. Phase 7 has its PID manifest and does not
-yet use it. Phase 3 and 8 are not started.
-
-### 4. Test and verification infrastructure
-
-379 gtest tests across 43 suites and 240 Python tests, run both under `ctest` and as one process,
-because either alone hides failures the other finds. **Every test ships with the mutation that
-breaks it** — applied, observed, reverted;
-this has caught 11 tests that passed while proving nothing. Four false PASSes were fixed in the
-tooling itself, including one where `unittest` counts skipped tests inside `Ran N` so a
-fully-skipped file reported green, and one where a skip check was dead from the day it was written.
