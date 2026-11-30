@@ -40,7 +40,7 @@
 #
 # Exit codes:
 #   0  every mutation was caught and the control stayed green
-#   1  at least one mutation survived, or one could not be applied/built
+#   1  at least one mutation survived, died with no verdict line (DIED), or could not be applied/built
 #   2  the baseline itself is not green -- the compile or the fix is the problem, not a mutation
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

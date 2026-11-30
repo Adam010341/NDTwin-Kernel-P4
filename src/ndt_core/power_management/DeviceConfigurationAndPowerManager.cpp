@@ -1943,6 +1943,9 @@ DeviceConfigurationAndPowerManager::fetchPowerReportInternal()
     auto graph = m_topologyAndFlowMonitor->getGraph();
     for (auto v : boost::make_iterator_range(vertices(graph)))
     {
+        // [Co-developed with claude code -- Adam] Under MININET getPowerReport() runs this on
+        // request threads: nothing outside the TESTBED branch may touch member state (the
+        // warn-once sets belong to that branch).
         const auto& props = graph[v];
         uint64_t dpid = props.dpid;
         uint64_t power_mW = 0;
