@@ -206,8 +206,10 @@ the same rule as any read. Not covered: path finding beyond moving routes off on
 (`examples/p4_energy_saving/energy_saving_sdk.py` does the same job with its own planner, under a
 different policy: it keeps the old MAC address and says so where `move_routes_off` with
 `mac_param` refuses, and it refuses a prefix whose hosts need different ports where
-`move_routes_off` picks the one port that reaches them all), and reading a table's declared size
-(the kernel does not serve it for every table: pass it, see "A full table").
+`move_routes_off` picks the one port that reaches them all), reading a table's declared size
+(the kernel does not serve it for every table: pass it, see "A full table"), reading flows
+(`GET /ndt/get_detected_flow_data`, whose rows carry `path_unconfirmed_at` on a bmv2 fabric where
+the proxy reports `flow_stats`) and a switch's `flow_stats` record.
 
 A complete app on this SDK, which turns a switch off when the network is quiet and on again when
 the traffic returns, with a route check, is described in
@@ -229,11 +231,13 @@ host, up or down). "Usable" means on and reachable. To map ports to switches:
 | `topo.hosts_in(match_value)` | the `Host`s of `hosts` a destination match holds: `[value, prefix_len]` (lpm) or the value (exact) |
 | `Switch.usable` (a property) | `True` when the switch's `admin_state` is `"on"` and it is reachable |
 
-A `Switch` also has `dpid`, `name`, `mgmt_ip`, `admin_state`, `reachable` and `brand`; a `Host` has
-`name`, `ip`, `mac`, `switch` and `port` (the switch's port towards it); a `Link` has `src`,
-`src_port`, `dst`, `dst_port`, `up`, `utilization_percent`, `usage_bps`, `bandwidth_bps`,
+A `Switch` also has `dpid`, `name`, `mgmt_ip`, `admin_state`, `reachable`, `capabilities`,
+`power_path` and `brand`; a `Host` has `name`, `ip`, `mac`, `switch` and `port` (the switch's port
+towards it); a `Link` has `src`, `src_port`, `dst`, `dst_port`, `up`, `utilization_percent`,
+`usage_bps`, `bandwidth_bps`,
 `telemetry_status` and `down_reason` (`"declared"` while the twin holds the link down because it
-was told to, `"switch-unreachable"`, `"none"`; `None` from a kernel that does not send it).
+was told to (an injection, or a failure the control plane reported; the graph does not tell them
+apart), `"switch-unreachable"`, `"none"`; `None` from a kernel that does not send it).
 
 ## What powering a P4 switch needs
 
@@ -342,7 +346,8 @@ reports once something answered or the request went out (not `KernelUnreachable`
 `NDTwinError`); use it to tell them from the rest, not to be sure that nothing escapes.
 
 A lease that ran out cannot be renewed (`Refused`, status 412) and the lock is then no longer held;
-releasing it afterwards answers 412 too. The SDK demo renews it right before its writes and right
+releasing it afterwards answers 412 too. The energy example
+(`examples/p4_energy_saving/energy_saving_sdk.py`) renews it right before its writes and right
 before the power-off, and does neither when that fails. After Ctrl-C the `with` block releases the
 lock with one try, without the retries.
 
@@ -536,6 +541,9 @@ the entry and then not do what it says:
 | `actions` that is not a list of `dict`s whose `type` Ryu knows (`[]` is a drop rule) | Ryu drops an unknown action type with a log line only: a forwarding rule would become a drop |
 | a delete without a `match`, or with an empty one, unless `all_rules=True` | without a `priority` it removes every rule in the switch's table 0, the kernel's own included: the LLDP rule to the controller, the table-miss rule and NDTwin's routes; with a `priority`, the match-all rule at that priority (at 0, the table-miss rule) |
 
+`in_port` and an OUTPUT action's `port` are not checked by the SDK. On a bmv2 switch the P4 proxy
+refuses a boolean, a float or a port outside 0..511 (`Refused`, nothing written).
+
 What the controller does with what is sent:
 
 - The kernel sends no `table_id`, so Ryu acts on table 0 (a kernel with the fix for C-10 refuses
@@ -660,7 +668,7 @@ that recovery removes it too. Then:
 
 | exception | when | `nothing_written` |
 |---|---|---|
-| `Refused`, `NotFound` | the kernel refused the injection (`400` a payload it cannot read or a dpid 0, `404` no such link): nothing changed, the block does not run | `True` |
+| `Refused`, `NotFound` | the kernel refused the injection (`400` a payload it cannot read or a dpid 0, `404` no such link, or ports that are not the link's; the body names the link's own ports, and since the SDK checks the ports against the topology first, an app sees this answer only when the topology changed in between): nothing changed, the block does not run | `True` |
 | `NDTwinError` | the kernel's `500` `reverse edge missing from the topology; nothing was injected` | `True` |
 | `OutcomeUnknown` | any other `5xx`, a `400` `JSON parsing error` (the kernel's router answers it for an error thrown after the change too), a `2xx` the SDK cannot read, a connection that broke after the POST went out: the link may be cut; `remedy` is the `k.restore_link(...)` call | `None` |
 | `KernelUnreachable` | no connection to the kernel for the injection (sent again like any request): nothing changed | `True` |
@@ -749,6 +757,8 @@ python3 tests/python/test_ndtwin_sdk.py -v
 They run the SDK from `sdk/python` against an in-process fake kernel; nothing has to be installed.
 `k.of` has its own file, `python3 tests/python/test_ndtwin_sdk_of.py -v`, and so do
 `k.link_down` and `k.restore_link`, `python3 tests/python/test_ndtwin_sdk_link.py -v`.
+`python3 tests/python/test_ndtwin_sdk_readme_example.py -v` runs the examples of this README as
+written (the first one and those of "Cutting a link") against fake kernels.
 How the SDK reads the replies the P4 proxy's own handler builds is checked with the proxy's
 tests, under an interpreter that has the proxy's packages:
 
