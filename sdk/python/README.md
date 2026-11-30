@@ -73,6 +73,14 @@ every host still reaches every other host through the tables as they will be, wr
 and reads the tables back: here, s1's route to h4 and s2's route to h2 go over s3. See "Moving
 the routes off a switch" for the rules and the names it assumes.
 
+Run on a live fabric on 2026-11-29: on a bmv2 fabric running the tutorials' `basic` program, an
+app called `k.plan_routes_off(4, "MyIngress.ipv4_lpm")` and wrote the plan with `k.p4.modify_all`.
+It planned s1's route to h4 and s2's route to h2 over s3, as above. Four ping streams running
+through a 10 s link cut and a power cycle of s4 lost no packet; the same run without the move lost
+about a quarter of the packets of the two streams that cross s4. After the app wrote `plan.old`
+back, the tables read the same as before. `move_routes_off` itself has not been run on a live
+fabric.
+
 ## Moving the routes off a switch
 
 Every app that turns a switch off, or steers traffic away from one, first sends the routes that
@@ -468,8 +476,14 @@ except ndtwin.OutcomeUnknown as err:       # it may have landed, or may still la
     print("not known:", err, err.request_id)
 ```
 
-Not yet verified on a live fabric: `k.of.write` has been tested only against an in-process fake
-kernel.
+Run on a live fabric on 2026-11-30: on Open vSwitch with Ryu, an install, a modify and a delete
+each returned with `on_switch` `None` and the rule as written, in Ryu's table and in the switch's;
+a switch that was powered off raised `NotFound` (`nothing_written` `True`) and a stopped Ryu raised
+`OutcomeUnknown`. On a bmv2 fabric with NDTwin's own pipeline the three returned with `on_switch`
+`True` and the entry as written in the switch's table; on a package's pipeline (the tutorials'
+`basic` exercise) each raised `Refused` with the proxy's `remedy` and left the table unchanged. Not
+run: a slow Ryu, many writes at once, a modify with a string `eth_type`, and the delete with a
+priority on a bmv2 destination-only match.
 
 **A normal return on OVS means the controller took the request, not that the switch has the
 rule.** The kernel answers the POST with `200` `queued` once the entry passed its own checks and
