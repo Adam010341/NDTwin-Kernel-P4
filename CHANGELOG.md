@@ -54,7 +54,7 @@ repository.
   was a `500` or, for `""` and `{}`, read as an empty action list: on `flow_5tuple` an install
   with such a value used to write a drop rule. A write the kernel passes on is still answered
   `200 queued`; the proxy's refusal shows in `GET /ndt/get_flow_dispatch_status`.
-  (#90, #108, #112)
+  (#90, #108, #112, #152)
 
 ### Added
 
@@ -452,7 +452,7 @@ repository.
 - An action that is not an object, such as the `"OUTPUT:2"` a flow row read back from the kernel
   carries, and an `actions` that is not a list are a `400` `malformed action` on install and
   modify instead of a `500`, and nothing is written; an empty string or object is no longer read
-  as an empty action list. (#NNN)
+  as an empty action list. (#152)
 
 #### `ndt up p4 --app` pre-flight
 
