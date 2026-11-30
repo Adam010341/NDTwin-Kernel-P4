@@ -1941,7 +1941,7 @@ EOF
 check_fires "M127 (widening): knob_row's --app answer whenever the record holds" m127 \
             "🔴 with the record's before missing: --check exits 1" \
             "🔴 and the knob is NOT RESTORED" \
-            "🔴 and shows the yellow line for what 'ndt up p4' wrote" \
+            "🔴 and shows the yellow line naming the --app bring-up that wrote it" \
             "🔴 not 'ndt down' puts it back"
 
 cat > "$A/m128.old" <<'EOF'

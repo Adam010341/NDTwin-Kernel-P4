@@ -18,6 +18,9 @@
 # to its last. The correction records what ndt wrote (up_wrote=) and demotes that one value to a warning,
 # and moves the deadline to `ndt release`, which refuses while the knob is not back.
 #
+# N26-N34 cover the note's stamp and command: the note excuses ndt's own write only while the knob
+# file is still the one that write left, and the row names the command that wrote it.
+#
 # 🔴 TWO DIRECTIONS. The mutations marked (widening) stay GREEN where the suite requires RED:
 # one warns whenever the value is not 4, which is on through every legitimate 128-host round;
 # one reports no baseline as a match; one makes the no-baseline value a --check problem, which
@@ -262,7 +265,7 @@ report "N17 (widening): 'no claim to release' retires it anyway" "$m" \
 # 🔴 The defect itself: the write happens and nothing records that ndt was the one who did it, so the
 # middle answer can never be reached and every P4 round is back to being red throughout.
 m=$(mutant n18 "$NDT" \
-    '    note_up_wrote_host_count "$n"' \
+    '    note_up_wrote_host_count "$n" "$(up_wrote_command "$n" "$layout")"' \
     '    :')
 report "N18: 'ndt up p4' leaves no note that it wrote the knob" "$m" \
        "🔴 the baseline records that ndt wrote it"
@@ -280,7 +283,7 @@ report "N19: the value 'ndt up' wrote is a --check problem again" "$m" \
 # -- somebody's `echo 8 >` after an `ndt up p4 4` -- which is the case the NOT RESTORED rule was decided on, and
 # it satisfies every "not a problem" assertion above.
 m=$(mutant n20 "$NDT" \
-    '        if [[ -n "$upw" && "$now" == "$upw" ]]; then' \
+    '        if [[ -n "$upw" && "$now" == "$upw" ]] && up_wrote_holds; then' \
     '        if [[ -n "$upw" ]]; then')
 report "N20 (widening): a hand edit is excused too" "$m" \
        "🔴 and still a problem"
@@ -289,7 +292,7 @@ report "N20 (widening): a hand edit is excused too" "$m" \
 # the world before the NOT RESTORED rule, with extra steps: every forgotten restore in a round that never ran
 # `ndt up p4` goes quiet, and groups 8-11 -- the finding itself -- stop proving anything.
 m=$(mutant n21 "$NDT" \
-    '        if [[ -n "$upw" && "$now" == "$upw" ]]; then' \
+    '        if [[ -n "$upw" && "$now" == "$upw" ]] && up_wrote_holds; then' \
     '        if [[ -z "$upw" || "$now" == "$upw" ]]; then')
 report "N21 (widening): no note is read as 'ndt wrote it'" "$m" \
        "🔴 no note means NOT RESTORED, exactly as before"
@@ -332,6 +335,80 @@ m=$(mutant n25 "$NDT" \
     '        if [[ "$knob_now" != "$knob_base" && "$knob_now" != "$(round_baseline_field up_wrote)" ]]; then')
 report "N25 (widening): what 'ndt up' wrote is released without a word" "$m" \
        "🔴 but release still refuses"
+
+# --- the note excuses ndt's own write, not a hand-written copy of its number -------------------
+#
+# [Co-developed with claude code -- Adam]
+# up_wrote used to record a value only, so once the knob had left that value (written back by
+# hand, or put back by `ndt down` after an --app bring-up) a hand-written copy of the same number
+# was excused as ndt's write, under an `ndt up p4 <that number>` nobody typed. Section 17.
+
+# 🔴 The fix itself: the value alone excuses the knob again.
+m=$(mutant n26 "$NDT" \
+    '        if [[ -n "$upw" && "$now" == "$upw" ]] && up_wrote_holds; then' \
+    '        if [[ -n "$upw" && "$now" == "$upw" ]]; then')
+report "N26: a value equal to ndt's excuses a hand-written copy" "$m" \
+       "🔴 the same number by hand after that is NOT RESTORED"
+
+# The stamp read off the modification time: `cp -p` puts ndt's own mtime back on a hand write.
+m=$(mutant n27 "$NDT" \
+    "    LC_ALL=C TZ=UTC0 stat -c '%i %z' -- \"\$f\" 2>/dev/null" \
+    "    LC_ALL=C TZ=UTC0 stat -c '%i %y' -- \"\$f\" 2>/dev/null")
+report "N27: the stamp is the modification time" "$m" \
+       "🔴 a 'cp -p' of ndt's own file back over it is NOT RESTORED"
+
+# The stamp ignored: every note falls back to the second it was written in, which cannot tell
+# ndt's write from a hand write a moment later.
+m=$(mutant n28 "$NDT" \
+    '    stamp="$(round_baseline_field up_wrote_stamp)"' \
+    '    stamp=""')
+report "N28: the note's stamp is ignored (seconds only)" "$m" \
+       "🔴 a hand write in the same second is NOT RESTORED"
+
+# `ndt down` puts the --app count back and leaves the note of the write it undid.
+m=$(mutant n29 "$NDT" \
+    '    # the knob no longer holds it, and a note left behind would describe a write that is gone.
+    up_wrote_forget' \
+    '    # the knob no longer holds it, and a note left behind would describe a write that is gone.
+    :')
+report "N29: the put-back leaves the note of the write it undid" "$m" \
+       "🔴 and the note of the write it undid is gone"
+
+# The row names a command built from the knob's value instead of the one recorded.
+m=$(mutant n30 "$NDT" \
+    '        upby="$(round_baseline_field up_wrote_by)"; upby="${upby:-ndt up p4}"' \
+    '        upby="ndt up p4 $now"')
+report "N30: the row ignores the recorded command" "$m" \
+       "🔴 ndt's own write, untouched: the row names that command"
+
+# The command is never recorded.
+m=$(mutant n31 "$NDT" \
+    '    note_up_wrote_host_count "$n" "$(up_wrote_command "$n" "$layout")"' \
+    '    note_up_wrote_host_count "$n" ""')
+report "N31: the note does not record the command" "$m" \
+       "🔴 the note records the command as it was typed"
+
+# A refused bring-up puts ndt's earlier write back and leaves its old stamp: the earlier
+# `ndt up p4 4` turns into a hand edit, and the round goes red.
+m=$(mutant n32 "$NDT" \
+    '    [[ -n "$UPW_HELD" ]] && UPW_STAMP="$(knob_stamp)"' \
+    '    :')
+report "N32: a rollback does not stamp ndt's earlier write afresh" "$m" \
+       "🔴 ndt's earlier write is excused again"
+
+# A note from an older ndt (no stamp) never excuses anything: a round in progress goes red.
+m=$(mutant n33 "$NDT" \
+    '    [[ "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))' \
+    '    false')
+report "N33: an old note never excuses ndt's write" "$m" \
+       "🔴 an old note over an untouched file is still excused"
+
+# (widening) An old note always excuses: the hand edit after it passes.
+m=$(mutant n34 "$NDT" \
+    '    [[ "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))' \
+    '    true')
+report "N34 (widening): an old note excuses a later hand write" "$m" \
+       "🔴 an old note over a file written later is NOT RESTORED"
 
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)

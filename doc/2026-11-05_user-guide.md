@@ -663,7 +663,8 @@ Only `ndt up p4 <n>` and `ndt up p4 --app <dir>` write `host_count_override` (th
 the package's host count, and `ndt down` puts the previous value back). It is persistent state: the next bring-up inherits it,
 so `ndt` prints `host_count_override: <old> -> <n> (persistent; affects every later run)`, and if you changed it with `ndt up p4 <n>` you are expected to write the old value back
 (`echo <old> > p4_proxy/mininet/host_count_override`; `git checkout --` is not a restore). `ndt status` compares it with the value at `ndt claim` time in its
-`knob baseline` row.
+`knob baseline` row. That row excuses a value only while the file is still the one an `ndt up p4` command wrote this round: a value you write by hand is a
+hand edit even when it is the same number `ndt up p4` wrote earlier, and so is a value you write after `ndt down` has put an `--app` count back.
 
 Model files shipped in `setting/`:
 
@@ -1052,7 +1053,7 @@ lab
 | `measuring` | whether an `iperf3 -c` or similar is running. Anything but `nothing`: do not tear down |
 | `declared` | what the claim's `measuring=` says is running |
 | `code` | commit and uncommitted files of this checkout; record the commit with every number |
-| `knob baseline` | `host_count_override` now versus at `ndt claim`. `<n> == the value this round started with` (the round starts at `ndt claim`) is fine; `<n>, written by 'ndt up p4 <n>' ... this round` is a warning, not a problem; `NOT RESTORED` means a hand edit and makes `--check` fail |
+| `knob baseline` | `host_count_override` now versus at `ndt claim`. `<n> == the value this round started with` (the round starts at `ndt claim`) is fine; `<n>, written by '<command>' at <time> this round` is a warning, not a problem: the file is still the one that `ndt up p4` command wrote, and the row names the command as it was typed; `NOT RESTORED` means a hand edit, even of the same number, and makes `--check` fail |
 | `tree vs round` | which uncommitted files appeared or disappeared since the claim; informational |
 | `prev claim`, `override` | the claim that was replaced or released, and the last `ndt up --force` |
 

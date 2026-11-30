@@ -429,8 +429,11 @@ handoff_field() { [[ -f "$HANDOFF" ]] && sed -n "s/^$1=//p" "$HANDOFF" | head -1
 #         dirty=<path>        one line per uncommitted path, sorted
 #         up_wrote=<n>        the value `ndt up p4 <n>` wrote into the knob DURING this round
 #         up_wrote_at=<unix seconds>          when it did
+#         up_wrote_stamp=<inode> <ctime>      the knob file's inode and change time right after
+#                                             that write (knob_stamp)
+#         up_wrote_by=<command>               the command that wrote it, as it was typed
 #
-#     The last two are appended after the fact by set_host_count and are the only
+#     The up_wrote lines are appended after the fact by set_host_count and are the only
 #     fields `ndt claim` does not write. They exist because "the knob is not what the round
 #     started with" has two causes and only one of them is an error: `ndt up p4 4` writes the
 #     knob through, so a P4 round that claims at 128 and then builds 4 hosts is NOT a forgotten
@@ -495,16 +498,96 @@ record_round_baseline() {
 # `head -1` excuse a value ndt has since overwritten. And 🔴 nothing at all is recorded when no
 # round is claimed -- with no baseline there is nothing to excuse, and writing the file here
 # would invent a round `ndt claim` never started.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 The note excuses THIS WRITE, not the number. A value records nothing about who put it in
+# the file: once the knob has left it -- `ndt down` putting an --app count back, the user
+# writing the start value back by hand -- a later hand-written copy of the same number used
+# to be excused as though ndt had written it, and the row named an `ndt up p4 <that number>`
+# nobody typed. So the note also carries the file's own stamp right after the write
+# (up_wrote_stamp, see knob_stamp) and the command that wrote it (up_wrote_by); knob_row excuses
+# the value only while the file still carries that stamp.
 note_up_wrote_host_count() {
-    local n="$1" f tmp
+    local n="$1" by="${2:-}" f tmp
     f="$(round_baseline_file)"
     [[ -f "$f" ]] || return 0
     tmp="$(mktemp "$(dirname "$f")/.round-baseline-XXXXXX" 2>/dev/null)" || return 0
     {
-        grep -v -e '^up_wrote=' -e '^up_wrote_at=' "$f"
-        printf 'up_wrote=%s\nup_wrote_at=%s\n' "$n" "$(date +%s)"
+        up_wrote_strip "$f"
+        printf 'up_wrote=%s\nup_wrote_at=%s\nup_wrote_stamp=%s\n' "$n" "$(date +%s)" "$(knob_stamp)"
+        [[ -n "$by" ]] && printf 'up_wrote_by=%s\n' "$by"
+        true
     } > "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
     return 0
+}
+
+# up_wrote_strip <file> -- the round baseline without any of the up_wrote lines.
+up_wrote_strip() {
+    grep -v -e '^up_wrote=' -e '^up_wrote_at=' -e '^up_wrote_stamp=' -e '^up_wrote_by=' "$1"
+}
+
+# up_wrote_forget -- drop the note: the knob no longer holds the write it describes.
+# [Co-developed with claude code -- Adam]
+up_wrote_forget() {
+    local f tmp
+    f="$(round_baseline_file)"
+    [[ -f "$f" ]] || return 0
+    grep -q '^up_wrote' "$f" 2>/dev/null || return 0
+    tmp="$(mktemp "$(dirname "$f")/.round-baseline-XXXXXX" 2>/dev/null)" || return 0
+    { up_wrote_strip "$f"; true; } > "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
+    return 0
+}
+
+# knob_stamp -- "<inode> <change time>" of the host-count knob, or nothing when it is absent.
+#
+# [Co-developed with claude code -- Adam]
+# The change time (ctime), not the modification time: `cp -p` and `touch -d` can set mtime to
+# anything, while every write, `touch`, `cp -p` onto the file, chmod and rename moves ctime to
+# the present, and short of resetting the system clock nothing moves it back. The inode is in it so that an editor's
+# write-a-copy-and-rename, a new file under the old name, differs even on a filesystem whose
+# clock is coarse. Nanoseconds, in UTC and the C locale so the same file always prints the same
+# string: compared for EQUALITY with what was recorded right after ndt's own write, so the file
+# ndt wrote and nobody touched since always matches, and a hand write a millisecond later does
+# not: recent kernels give a change to a file whose ctime was just read a distinct, later stamp,
+# and older ones share a stamp only within one clock tick, a few milliseconds.
+knob_stamp() {
+    local f; f="$(knob_path)"
+    [[ -e "$f" ]] || return 0
+    LC_ALL=C TZ=UTC0 stat -c '%i %z' -- "$f" 2>/dev/null
+}
+
+# up_wrote_holds -- true while the knob is still the very file `ndt up p4` wrote this round.
+#
+# [Co-developed with claude code -- Adam]
+# A note from an older ndt has no stamp. For it the second it was written in stands in: the
+# file's ctime must not be later than up_wrote_at, so the file ndt wrote and left alone is still
+# excused and any write in a later second is not. Only a write in the same second as ndt's own
+# can pass that test, which is why newer notes carry the stamp.
+up_wrote_holds() {
+    local stamp at ct
+    stamp="$(round_baseline_field up_wrote_stamp)"
+    if [[ -n "$stamp" ]]; then
+        [[ "$(knob_stamp)" == "$stamp" ]]
+        return
+    fi
+    at="$(round_baseline_field up_wrote_at)"
+    [[ "$at" =~ ^[0-9]+$ && -e "$(knob_path)" ]] || return 1
+    ct="$(stat -c '%Z' -- "$(knob_path)" 2>/dev/null)"
+    [[ "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))
+}
+
+# up_wrote_command <n> <layout> -- the command line the note names as the writer: what the
+# operator typed when `ndt up` was dispatched (NDT_UP_WORDS), else the request up_p4 was given.
+# [Co-developed with claude code -- Adam]
+up_wrote_command() {
+    local n="$1" layout="${2:-splitter}"
+    if [[ -n "${NDT_UP_WORDS:-}" ]]; then
+        printf 'ndt up %s\n' "$NDT_UP_WORDS"
+    elif [[ "$layout" == package && -n "${NDT_APP_DIR:-}" ]]; then
+        printf 'ndt up p4 --app %s\n' "$NDT_APP_DIR"
+    else
+        printf 'ndt up p4 %s\n' "$n"
+    fi
 }
 
 # --- what the last `ndt up` was asked for -------------------------------------------------
@@ -2746,7 +2829,7 @@ set_host_count() {
     [[ "$cur" == "$n" ]] && return 0
     [[ "$layout" == package ]] || host_count_buildable "$n" || return 1
     printf '%s\n' "$n" > "$f"
-    note_up_wrote_host_count "$n"
+    note_up_wrote_host_count "$n" "$(up_wrote_command "$n" "$layout")"
     warn "host_count_override: $cur -> $n (persistent; affects every later run)"
 }
 
@@ -2802,10 +2885,21 @@ knob_path() { printf '%s\n' "$REPO/p4_proxy/mininet/host_count_override"; }
 # set_host_count wrote them, and up_wrote_put_back leaves them alone when they have changed since
 # (an `ndt claim` that ran during the orphan sweep started a new round, and that round's lines
 # are not this run's to undo).
-UPW_TAKEN=""; UPW_N=""; UPW_AT=""; UPW_MARK=""
+#
+# [Co-developed with claude code -- Adam]
+# The note's stamp and command go back with it. A note that still held the knob before this run
+# (UPW_HELD) is stamped afresh once the bytes are back: putting the file back changes its ctime,
+# and the knob holds ndt's earlier write again, so it is excused again -- a refused
+# `ndt up p4 8` must not turn the `ndt up p4 4` before it into a hand edit. A note that did not
+# hold (the file had been written by hand) keeps its old stamp and stays unexcused.
+UPW_TAKEN=""; UPW_N=""; UPW_AT=""; UPW_MARK=""; UPW_STAMP=""; UPW_BY=""; UPW_HELD=""
 up_wrote_snapshot() {
     UPW_TAKEN=1; UPW_MARK=""
     UPW_N="$(round_baseline_field up_wrote)"; UPW_AT="$(round_baseline_field up_wrote_at)"
+    UPW_STAMP="$(round_baseline_field up_wrote_stamp)"; UPW_BY="$(round_baseline_field up_wrote_by)"
+    UPW_HELD=""
+    [[ -n "$UPW_N" && "$(host_count)" == "$UPW_N" ]] && up_wrote_holds && UPW_HELD=1
+    return 0
 }
 up_wrote_mark() { UPW_MARK="$(round_baseline_field up_wrote)|$(round_baseline_field up_wrote_at)"; }
 up_wrote_put_back() {
@@ -2814,10 +2908,13 @@ up_wrote_put_back() {
     [[ "$UPW_MARK" == "$(round_baseline_field up_wrote)|$(round_baseline_field up_wrote_at)" ]] \
         || return 0
     tmp="$(mktemp "$(dirname "$f")/.round-baseline-XXXXXX" 2>/dev/null)" || return 0
+    [[ -n "$UPW_HELD" ]] && UPW_STAMP="$(knob_stamp)"
     {
-        grep -v -e '^up_wrote=' -e '^up_wrote_at=' "$f"
+        up_wrote_strip "$f"
         [[ -n "$UPW_N" ]] && printf 'up_wrote=%s\n' "$UPW_N"
         [[ -n "$UPW_AT" ]] && printf 'up_wrote_at=%s\n' "$UPW_AT"
+        [[ -n "$UPW_STAMP" ]] && printf 'up_wrote_stamp=%s\n' "$UPW_STAMP"
+        [[ -n "$UPW_BY" ]] && printf 'up_wrote_by=%s\n' "$UPW_BY"
         true
     } > "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
     UPW_TAKEN=""
@@ -3141,6 +3238,9 @@ app_knob_count_restore() {
     fi
     info "host_count_override put back: $now -> $(host_count) ('ndt up p4 --app' had written $now)"
     app_knob_count_forget
+    # [Co-developed with claude code -- Adam] The round baseline's note of that write goes too:
+    # the knob no longer holds it, and a note left behind would describe a write that is gone.
+    up_wrote_forget
     return 0
 }
 
@@ -8478,7 +8578,7 @@ git_lines() {
 STATUS_KNOB_PROBLEMS=()
 knob_row() {
     local rel="p4_proxy/mininet/host_count_override"
-    local now base at gitstate upw upat
+    local now base at gitstate upw upat upby
     STATUS_KNOB_PROBLEMS=()
     now="$(host_count)"
     if git -C "$REPO" diff --quiet -- "$rel" 2>/dev/null && \
@@ -8504,10 +8604,16 @@ knob_row() {
             return 0
         fi
         upw="$(round_baseline_field up_wrote)"
-        if [[ -n "$upw" && "$now" == "$upw" ]]; then
-            upat="$(round_baseline_field up_wrote_at)"
-            [[ "$upat" =~ ^[0-9]+$ ]] && upat="$(date -d "@$upat" '+%H:%M:%S' 2>/dev/null || echo "$upat")"
-            printf '  %-14s %s\n' "knob baseline" "${Y}$now, written by 'ndt up p4 $now' at ${upat:-?} this round; the round started at $base -- write $base back before 'ndt release'${N}"
+        upat="$(round_baseline_field up_wrote_at)"
+        [[ "$upat" =~ ^[0-9]+$ ]] && upat="$(date -d "@$upat" '+%H:%M:%S' 2>/dev/null || echo "$upat")"
+        # [Co-developed with claude code -- Adam] The command the note recorded, as typed. A note
+        # from an older ndt has none, and the row then names no host count rather than one taken
+        # from the value the knob holds now.
+        upby="$(round_baseline_field up_wrote_by)"; upby="${upby:-ndt up p4}"
+        # The value alone does not excuse it: the file must still be the one that write left
+        # (up_wrote_holds), or a number written by hand that equals it would pass as ndt's.
+        if [[ -n "$upw" && "$now" == "$upw" ]] && up_wrote_holds; then
+            printf '  %-14s %s\n' "knob baseline" "${Y}$now, written by '$upby' at ${upat:-?} this round; the round started at $base -- write $base back before 'ndt release'${N}"
             # 🔴 Worded differently from the NOT RESTORED advice below on purpose: the anchors
             # of mutate_ndt_round_baseline.sh's N5/N5b are that line, and an identical sentence
             # here would make them ambiguous -- a gate that cannot apply its mutation reports a
@@ -8521,7 +8627,11 @@ knob_row() {
         printf '  %-14s %s\n' "knob baseline" "${R}$now -- this round started at $base (at ${at:-?}): NOT RESTORED${N}"
         # Naming the value ndt DID write is what separates the two reds: with up_wrote recorded
         # and the knob on something else, somebody edited the file by hand after `ndt up`.
-        [[ -n "$upw" ]] && printf '  %-14s %s\n' "" "'ndt up p4' wrote $upw this round; $now is neither that nor the value the round started with"
+        if [[ -n "$upw" && "$now" == "$upw" ]]; then
+            printf '  %-14s %s\n' "" "'$upby' wrote $upw at ${upat:-?} this round, but the file has changed since: a value written by hand is not excused, even the same number"
+        elif [[ -n "$upw" ]]; then
+            printf '  %-14s %s\n' "" "'ndt up p4' wrote $upw this round; $now is neither that nor the value the round started with"
+        fi
         printf '  %-14s %s\n' "" "$gitstate"
         printf '  %-14s %s\n' "" "it decides the next 'ndt up p4'. restore by WRITING the value:"
         printf '  %-14s %s\n' "" "  echo $base > $rel      # NOT 'git checkout --', which gives you HEAD"

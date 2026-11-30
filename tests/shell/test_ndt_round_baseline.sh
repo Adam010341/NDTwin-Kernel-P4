@@ -574,6 +574,114 @@ OUT="$(release_round)"
 check "  writing 128 back releases cleanly"             "0" "$(rc_of "$OUT")"
 check "  and the claim is gone"                         "no" "$(claim_exists)"
 
+section "17. 🔴 the note excuses ndt's own write, not a hand-written copy of its number"
+# [Co-developed with claude code -- Adam]
+# up_wrote used to record only a value. Once the knob had left it -- written back by hand,
+# or put back by `ndt down` after an --app bring-up -- a later hand-written copy of the same number
+# was excused as ndt's write, and the row named an `ndt up p4 <that number>` built from the value.
+# The note now carries the file's own stamp and the command that wrote it.
+rm -f "$BASE_FILE" "$BASE_FILE.prev"
+knob 128
+OUT="$(drive 'record_round_baseline')"                     # the round starts at 128
+OUT="$(drive 'NDT_UP_WORDS="p4 4 --telemetry link"; set_host_count 4')"
+cp -p "$KNOB" "$FIX/knob.as-ndt-wrote-it"                  # bytes and mtime of ndt's write
+has   "🔴 the note records the command as it was typed"  "up_wrote_by=ndt up p4 4 --telemetry link" "$(cat "$BASE_FILE")"
+has   "  and the file's stamp right after the write"     "up_wrote_stamp=" "$(cat "$BASE_FILE")"
+OUT="$(run_check)"
+has   "🔴 ndt's own write, untouched: the row names that command" "4, written by 'ndt up p4 4 --telemetry link' at" "$OUT"
+hasnt "  and it is not NOT RESTORED"                     "NOT RESTORED" "$OUT"
+check "  --check stays green"                            "0" "$(rc_of "$OUT")"
+# Written back by hand, then the same number written again by hand.
+knob 128
+OUT="$(run_check)"
+has   "  written back by hand: back at the start"       "128 == the value this round started with" "$OUT"
+knob 4
+OUT="$(run_check)"
+has   "🔴 the same number by hand after that is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+has   "🔴 and a --check problem"                        "$KNOB_PROBLEM" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+has   "  saying the file changed since ndt wrote it"    "'ndt up p4 4 --telemetry link' wrote 4 at" "$OUT"
+has   "  and that the same number is not excused"       "a value written by hand is not excused, even the same number" "$OUT"
+hasnt "🔴 and not excused as ndt's write"               "4, written by" "$OUT"
+# `cp -p` of a copy taken right after ndt's write: same bytes, same inode, ndt's own mtime --
+# but it is a write by hand, and only the change time says so.
+knob 128
+cp -p "$FIX/knob.as-ndt-wrote-it" "$KNOB"
+check "  (the copy carries the mtime of ndt's write)"   "$(stat -c %Y "$FIX/knob.as-ndt-wrote-it")" "$(stat -c %Y "$KNOB")"
+OUT="$(run_check)"
+has   "🔴 a 'cp -p' of ndt's own file back over it is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+rm -f "$FIX/knob.as-ndt-wrote-it"
+
+# A hand write in the same second as ndt's own: a timestamp in seconds cannot tell them apart,
+# the file's stamp can. Retried when the two writes straddle a second boundary.
+same=""
+for try in 1 2 3; do
+    rm -f "$BASE_FILE"; knob 128
+    OUT="$(drive 'record_round_baseline')"
+    OUT="$(drive 'set_host_count 4; printf "4\n" > "$(knob_path)"')"
+    if [[ "$(stat -c %Z "$KNOB")" == "$(sed -n 's/^up_wrote_at=//p' "$BASE_FILE")" ]]; then same=1; break; fi
+done
+check "  (the hand write landed in the same second as ndt's)" "1" "$same"
+OUT="$(run_check)"
+has   "🔴 a hand write in the same second is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+
+# A note written by an older ndt: no stamp, no command. The file ndt wrote and nobody touched is
+# still excused, and the row names no host count it would have to make up.
+rm -f "$BASE_FILE"; knob 128
+OUT="$(drive 'record_round_baseline')"
+knob 4
+printf 'up_wrote=4\nup_wrote_at=%s\n' "$(date +%s)" >> "$BASE_FILE"
+OUT="$(run_check)"
+has   "🔴 an old note over an untouched file is still excused" "4, written by 'ndt up p4' at" "$OUT"
+hasnt "  without naming a count from the knob's value"  "written by 'ndt up p4 4'" "$OUT"
+check "  --check stays green"                            "0" "$(rc_of "$OUT")"
+# The same old note, with the file written after the second it records.
+sed -i '/^up_wrote/d' "$BASE_FILE"
+printf 'up_wrote=4\nup_wrote_at=%s\n' "$(( $(date +%s) - 5 ))" >> "$BASE_FILE"
+knob 4
+OUT="$(run_check)"
+has   "🔴 an old note over a file written later is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+
+# A refused bring-up puts the knob back to ndt's earlier write: that write is excused again.
+rm -f "$BASE_FILE"; knob 128
+OUT="$(drive 'record_round_baseline')"
+OUT="$(drive 'NDT_UP_WORDS="p4 4"; set_host_count 4')"
+OUT="$(drive 'knob_snapshot; NDT_UP_WORDS="p4 8"; set_host_count 8; up_wrote_mark; knob_restore "the bring-up was refused"')"
+check "  the refused bring-up put the 4 back"           "4" "$(cat "$KNOB")"
+OUT="$(run_check)"
+has   "🔴 ndt's earlier write is excused again"          "4, written by 'ndt up p4 4' at" "$OUT"
+check "  --check stays green"                            "0" "$(rc_of "$OUT")"
+
+# `ndt down` puts back the count an --app bring-up wrote, and forgets the note of that write.
+rm -f "$BASE_FILE"; rm -f "$FIX/.test_run/host_count_override.app"*; knob 128
+OUT="$(drive 'record_round_baseline')"
+OUT="$(drive 'knob_snapshot; NDT_APP_DIR=/srv/pkgs/four; set_host_count 4 package; up_wrote_mark; app_knob_count_note 4')"
+has   "🔴 the note names the --app bring-up"            "up_wrote_by=ndt up p4 --app /srv/pkgs/four" "$(cat "$BASE_FILE")"
+OUT="$(drive 'app_knob_count_restore')"
+check "  the put-back wrote 128 back"                   "128" "$(cat "$KNOB")"
+check "🔴 and the note of the write it undid is gone"   "0" "$(grep -c '^up_wrote' "$BASE_FILE")"
+knob 4
+OUT="$(run_check)"
+has   "🔴 a hand-written 4 after it is NOT RESTORED"    "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+hasnt "  and not excused as ndt's write"                "4, written by" "$OUT"
+rm -f "$FIX/.test_run/host_count_override.app"*
+
+# The user guide says the same, in both places it describes the row.
+GUIDE="$HERE/../../doc/2026-11-05_user-guide.md"
+GUIDE_TEXT="$(tr '\n' ' ' < "$GUIDE")"
+has   "🔴 the guide: a hand-written value is a hand edit even when it is the same number" \
+      "a value you write by hand is a hand edit even when it is the same number \`ndt up p4\` wrote earlier" "$GUIDE_TEXT"
+has   "  and after 'ndt down' has put an --app count back" \
+      "and so is a value you write after \`ndt down\` has put an \`--app\` count back" "$GUIDE_TEXT"
+has   "🔴 the guide's row table: the row names the command as it was typed" \
+      "the row names the command as it was typed" "$GUIDE_TEXT"
+hasnt "  and no longer shows the row as 'ndt up p4 <n>'" \
+      "written by 'ndt up p4 <n>'" "$GUIDE_TEXT"
+
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
 # `echo "..."` out of every suite's SOURCE and requires it to render a count the scorer in
