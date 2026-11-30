@@ -49,8 +49,12 @@ repository.
   `/ndt/inject_link_failure`; it answers `200` with `declaration_retained` (#88).
 - **Requests the P4 proxy now refuses** with `400`: a JSON boolean or float where a match number,
   an `OUTPUT` port, a `priority` or a `dpid` belongs, and a protocol, port or `OUTPUT` port its
-  field cannot hold. A write the kernel passes on is still answered `200 queued`; the proxy's
-  refusal shows in `GET /ndt/get_flow_dispatch_status`. (#90, #108, #112)
+  field cannot hold; and `actions` given as `""` or `{}`, or with an action that is not an
+  object (the strings of a flow row read back from the kernel, `"OUTPUT:2"`, among them), which
+  was a `500` or, for `""` and `{}`, read as an empty action list: on `flow_5tuple` an install
+  with such a value used to write a drop rule. A write the kernel passes on is still answered
+  `200 queued`; the proxy's refusal shows in `GET /ndt/get_flow_dispatch_status`.
+  (#90, #108, #112)
 
 ### Added
 
