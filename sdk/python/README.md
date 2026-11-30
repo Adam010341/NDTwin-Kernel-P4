@@ -612,7 +612,9 @@ declared link and no netem. A link left declared down by an app killed with `kil
 by the next run of the app's `k.link_down` (`Refused`, naming `k.restore_link`), and the loop under
 "What a killed app or a restarted kernel leaves behind" below then withdrew it with
 `k.restore_link` and removed both netems. None of this has been run on an OVS fabric; see "P4 and
-OVS fabrics" below for what is not measured on bmv2.
+OVS fabrics" below for what is not measured on bmv2. The refusal for a link whose two switches
+have another link between them has not been run against a kernel that holds such a topology: what
+the kernel keeps of two cables was read from its code.
 
 Entering sends `POST /ndt/inject_link_failure` (§2b) once. The kernel declares both directions of
 the link down in the twin and, on a Mininet deployment, attaches `netem loss 100%` to the
@@ -651,8 +653,10 @@ undone), or `LinkNotRestored` when that recovery did not clear it.
 Refused before anything is sent: `ValueError` for anything that is not a link, then `Refused`
 (`nothing_written` `True`) for a host-facing link (dpid 0), and then, after one read of the
 topology, `NotFound` for a link the topology does not hold as given (ports included) and
-`Refused` for a link whose two switches have another link between them (the kernel finds a link
-by its two switches only, so it could act on the other one) and for a link already declared down
+`Refused` for a link whose two switches have another link between them (the kernel keeps one link
+per direction between two switches, the first its topology file lists, so it holds one direction
+of each of two different cables there and the link cannot be cut or restored; list a single cable
+between them, in both directions, in the topology file) and for a link already declared down
 (`down_reason` `"declared"`), which the recovery at the end of the block would withdraw. The
 kernel's graph says `"declared"` both for an injection (another block's, or one left behind) and
 for a failure the control plane reported, and does not tell them apart: `k.restore_link`
@@ -722,9 +726,11 @@ for link in k.topology().links:
 
 It withdraws the declaration of every link it restores: also the injection of an app that is
 still running, and a failure the control plane reported. It skips, with nothing sent, a link
-whose two switches have another link between them (`Refused`: the kernel finds a link by its two
-switches only, so the recovery could act on the other one): the SDK restores no such link, and
-the loop goes on with the others. Run it when no other app is cutting links.
+whose two switches have another link between them (`Refused`: the kernel keeps one link per
+direction between two switches, so it holds one direction of each of two different cables there
+and the link cannot be restored; list a single cable between them, in both directions, in the
+topology file): the SDK restores no such link, and the loop goes on with the others.
+Run it when no other app is cutting links.
 A kernel that restarts forgets its declarations (the link then reads `"none"`) and no longer owns
 the netem it attached: `k.restore_link` then answers `LinkNotRestored` (the kernel's `409`, with
 the interfaces in `still_cut`), and the netem has to be removed by hand on the kernel's machine:

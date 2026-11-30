@@ -298,7 +298,10 @@ class Kernel:
         port)). Refused before anything is sent: a host-facing link (dpid 0), first; then, after
         one read of the topology, NotFound for a link the topology does not hold as given, and
         Refused (nothing written) for a link whose two switches have another link between them
-        (the kernel finds a link by its two switches only) and for a link already declared down
+        (the kernel keeps one link per direction between two switches, so it holds one direction
+        of each of two different cables there and the link cannot be cut or restored; list a
+        single cable between them, in both directions, in the topology file) and for a link
+        already declared down
         (`down_reason` "declared": an injection, or a failure the control plane reported; the
         recovery at the end of this block would withdraw it). It then sends
         `POST /ndt/inject_link_failure` once. The kernel's refusals are Refused or NotFound
@@ -402,8 +405,11 @@ class Kernel:
             raise NotFound(f"no link {_link.name(ends)} in the topology", nothing_written=True)
         if other:
             raise Refused(f"{_link.name(ends)}: s{ends[0][0]} and s{ends[1][0]} have another "
-                          f"link between them ({', '.join(other)}), and the kernel finds a link "
-                          f"by its two switches only, so it could act on the other one",
+                          f"link between them ({', '.join(other)}): the kernel keeps one link per "
+                          f"direction between two switches (the first its topology file lists), "
+                          f"so it holds one direction of each of two different cables here, and "
+                          f"this link cannot be cut or restored; list a single cable between "
+                          f"them, in both directions, in the topology file",
                           nothing_written=True)
         if refuse_declared and declared:
             raise Refused(f"{_link.name(ends)} is already declared down: by an injection (another "
