@@ -630,10 +630,10 @@ Refused before anything is sent: `ValueError` for anything that is not a link, t
 (`nothing_written` `True`) for a host-facing link (dpid 0), and then, after one read of the
 topology, `NotFound` for a link the topology does not hold as given (ports included) and
 `Refused` for a link whose two switches have another link between them (the kernel keeps one link
-in each direction between two switches, the first its topology file lists, so here the two
-directions are different cables and it refuses to cut or restore either) and for a link already
-declared down
-(`down_reason` `"declared"`), which the recovery at the end of the block would withdraw. The
+per direction between two switches, the first its topology file lists, so it holds one direction
+of each of two different cables there and the link cannot be cut or restored; list a single cable
+between them in the topology) and for a link already declared down (`down_reason` `"declared"`),
+which the recovery at the end of the block would withdraw. The
 kernel's graph says `"declared"` both for an injection (another block's, or one left behind) and
 for a failure the control plane reported, and does not tell them apart: `k.restore_link`
 withdraws an injection you know was left behind, while a reported failure ends when the control
@@ -702,10 +702,10 @@ for link in k.topology().links:
 
 It withdraws the declaration of every link it restores: also the injection of an app that is
 still running, and a failure the control plane reported. It skips, with nothing sent, a link
-whose two switches have another link between them (`Refused`: the kernel keeps one link in each
-direction between two switches, so here the two directions are different cables and it refuses to
-restore either): the SDK restores no such link, and
-the loop goes on with the others. Run it when no other app is cutting links.
+whose two switches have another link between them (`Refused`: the kernel keeps one link per
+direction between two switches, so it holds one direction of each of two different cables there
+and the link cannot be restored; list a single cable between them in the topology): the SDK
+restores no such link, and the loop goes on with the others. Run it when no other app is cutting links.
 A kernel that restarts forgets its declarations (the link then reads `"none"`) and no longer owns
 the netem it attached: `k.restore_link` then answers `LinkNotRestored` (the kernel's `409`, with
 the interfaces in `still_cut`), and the netem has to be removed by hand on the kernel's machine:

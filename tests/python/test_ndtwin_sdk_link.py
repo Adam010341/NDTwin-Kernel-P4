@@ -35,8 +35,13 @@ README = os.path.join(REPO, "sdk", "python", "README.md")
 # switches and drops a later one (TopologyAndFlowMonitor.cpp, the j["edges"] loop). Another link
 # between them is then the other direction of a different cable, and the inject routes'
 # refuseWrongPorts (HttpSession.cpp) answers 404 or 500 for either cable, in either order.
-WHY_SHARED = "keeps one link in each direction between two switches"
-WHY_SHARED_CABLES = "the two directions are different cables"
+WHY_SHARED = "keeps one link per direction between two switches"
+WHY_SHARED_CABLES = "one direction of each of two different cables"
+# What it means for this link, and what the user changes. The SDK refuses before sending, so the
+# text must not say the kernel refused.
+SHARED_CANNOT = "this link cannot be cut or restored"
+SHARED_REMEDY = "list a single cable between them in the topology"
+KERNEL_REFUSED = ("refuses to cut or restore either", "refuses to restore either")
 # Before the inject routes checked a request's ports, this was the reason; it no longer holds.
 OLD_WHY_SHARED = "by its two switches only"
 ENDS = ((1, 1), (2, 1))
@@ -547,8 +552,12 @@ class BeforeSendingTest(LinkTest):
         self.assertIs(caught.exception.nothing_written, True)
         self.assertIn(WHY_SHARED, str(caught.exception))
         self.assertIn(WHY_SHARED_CABLES, str(caught.exception))
+        self.assertIn(SHARED_CANNOT, str(caught.exception))
+        self.assertIn(SHARED_REMEDY, str(caught.exception))
         self.assertNotIn(OLD_WHY_SHARED, str(caught.exception))
         self.assertNotIn("could act on the other one", str(caught.exception))
+        for refused in KERNEL_REFUSED:
+            self.assertNotIn(refused, str(caught.exception))
         self.assertEqual(self.posts(), [])
 
     def test_a_link_already_declared_down_is_refused_before_sending(self):
@@ -583,7 +592,10 @@ class BeforeSendingTest(LinkTest):
             self.k.restore_link(ENDS)
         self.assertIn("s1:4-s2:4", str(caught.exception))
         self.assertIn(WHY_SHARED, str(caught.exception))
+        self.assertIn(SHARED_CANNOT, str(caught.exception))
+        self.assertIn(SHARED_REMEDY, str(caught.exception))
         self.assertNotIn(OLD_WHY_SHARED, str(caught.exception))
+        self.assertNotIn(KERNEL_REFUSED[0], str(caught.exception))
         self.assertEqual(self.posts(), [])
         self.assertEqual(self.fake.netem, {"s1-eth1": "ours", "s2-eth1": "ours"})
         self.assertEqual(self.fake.declared, {frozenset((1, 2))})
@@ -693,13 +705,20 @@ class SurfaceTest(unittest.TestCase):
             readme = " ".join(fh.read().split())
         self.assertIn("another link between them (the kernel " + WHY_SHARED, doc)
         self.assertIn(WHY_SHARED_CABLES, doc)
+        self.assertIn("the link cannot be cut or restored; " + SHARED_REMEDY, doc)
         self.assertNotIn(OLD_WHY_SHARED, doc)
+        for refused in KERNEL_REFUSED:
+            self.assertNotIn(refused, doc)
         # link_down's paragraph, then the cleanup loop's sentence on what it skips.
         self.assertIn("another link between them (the kernel " + WHY_SHARED, readme)
         self.assertIn("(`Refused`: the kernel " + WHY_SHARED, readme)
         self.assertEqual(readme.count(WHY_SHARED_CABLES), 2)
+        self.assertIn("the link cannot be cut or restored; " + SHARED_REMEDY, readme)
+        self.assertIn("the link cannot be restored; " + SHARED_REMEDY, readme)
         self.assertNotIn(OLD_WHY_SHARED, readme)
         self.assertNotIn("could act on the other one", readme)
+        for refused in KERNEL_REFUSED:
+            self.assertNotIn(refused, readme)
 
 
 if __name__ == "__main__":
