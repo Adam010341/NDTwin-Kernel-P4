@@ -227,7 +227,7 @@ repository.
   reports zero` is printed only when at least 5 samples were expected at the sampling rate in force;
   with fewer the line says there were too few packets for sampling to show, and where the rate is
   not known it says so and does not judge. Not yet verified on a live fabric. The ratio and the exit
-  code are unchanged. (#NNN)
+  code are unchanged. (#155)
 
 #### Examples
 
