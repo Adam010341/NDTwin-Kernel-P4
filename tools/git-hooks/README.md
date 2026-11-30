@@ -20,6 +20,18 @@ blocked; it cannot fail a commit. Requires the `agy` CLI (Antigravity) on PATH.
 
 **It is advisory, not a gate.** Nothing enforces that anyone reads it. CI is the gate.
 
+### What it runs
+
+On each commit it starts, in the background, `agy -p <prompt> --model gemini-3.1-pro-high
+--effort high --print-timeout 900s --dangerously-skip-permissions`, and retries once after 20
+seconds if the output does not begin with a `VERDICT:` line. The prompt is a fixed text that
+names the commit's short sha and the repository path and tells the agent to run `git show` and
+to read the code around the change; the prompt asks it to stay read-only, but
+`--dangerously-skip-permissions` means `agy` does not ask before it reads files or runs commands.
+Its output goes to `.git/agy-reviews/NNNN-<sha>.md` and, if `notify-send` exists, a desktop
+notification. To leave it uninstalled, do not copy the file: nothing runs on commit until it is in the
+repository's hooks directory (`.git/hooks/`). To remove it, delete `.git/hooks/post-commit`.
+
 ### What it is for, and what it is not
 
 156 reviews exist in this repository's history. Measured on the one range that was triaged by hand

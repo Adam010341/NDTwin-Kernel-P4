@@ -37,6 +37,7 @@ Everything exits 0 only on success, so it can be wired into CI.
 | `qdisc_snapshot.sh` | - | Before/after snapshots of every interface's qdisc tree (`save <file>`, `diff <file>`; exit 1 on drift) |
 | `orphans_verdict.sh` | - | Reads the report `ndt apps orphans` prints, not just its exit code |
 | `supervise.sh` | - | Runs a command and records how it ended (the kernel is started through it) |
+| `derive_p4_topology_json.py` | - | Writes the P4 model of a host count from the OVS model of the same size (`ndt up p4 N` names the command when the model is missing) |
 | `local_ci.sh` | - | Runs the jobs of `.github/workflows/ci.yml` locally |
 
 ---
@@ -272,6 +273,10 @@ live_cells/run_cells.sh --requires none           # the cells that need no lab a
 NDT_ROOT=/path/to/NDTwin-Kernel live_cells/run_cells.sh --tag ndt
 ```
 
+- `--cell <name>` runs one cell (repeatable), `--raw-root <dir>` moves the raw data, and
+  `--no-restore` skips the restore between cells (for debugging one cell; the summary line says
+  the restore was skipped). `NDT_OWNER` names the owner the cells' `ndt` commands act as; when it is
+  not set the script uses a fixed built-in name, so set it to your own name first.
 - The last line is `CELLS: <pass>/<total> pass, <fail> FAIL, <skip> SKIP`; any FAIL gives a
   non-zero exit.
 - Each cell prints `CELL: PASS|FAIL|SKIP <name> tag=... kernel=<sha16> ndt=<blob sha> at=...`. The two
@@ -365,9 +370,9 @@ fire and an existing fabric could be torn down without a word.
 
 Now `ovs_bridge_count()` answers rc 2 ("cannot tell") for a refusal and `guard_no_live_ovs` treats
 "cannot tell" as a reason to stop, so a missing grant **blocks** a bring-up instead of silently
-removing someone else's fabric. The grant itself still has to be added. Generate the rule with
-`ndt_sudo_rule ovs-vsctl` rather than copying a path, because the target column is whatever
-`command -v` resolves on that machine:
+removing someone else's fabric. The grant itself still has to be added. The refusal prints the
+rule to add, as `grant it: <your account> ALL=(root) NOPASSWD: <path>`, with the path that
+`command -v ovs-vsctl` resolves on that machine. Use that line rather than copying a path:
 
 ```
 <your account> ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl
