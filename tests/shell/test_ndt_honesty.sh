@@ -1556,13 +1556,30 @@ check "  the parser takes 8 hosts"                       "0" "$(hcb 8)"
 check "  and refuses 6, 2 and 0"                         "1 1 1" "$(hcb 6) $(hcb 2) $(hcb 0)"
 hasnt "🔴 the help no longer says any other size works"  "For any other size, name the plane: 'ndt up p4 N'." "$HELP_FLAT"
 has   "🔴 it says N is a multiple of 4, at least 4"      "'ndt up p4 N', where N is a multiple of 4 and at least 4" "$HELP_FLAT"
-has   "  and that any other N is refused"                "any other N is refused before anything is built" "$HELP_FLAT"
+# [Co-developed with claude code -- Adam] The second condition: after the size rule, up_p4 refuses a size
+# setting/ holds no P4 model of ("no P4 topology model in setting/ has <n> hosts."). Driven: 8 passes the
+# size rule and finds no model; the sizes that ship are read from setting/ by the code's own lister.
+tfh() { env -u NDT_TOPO bash -c "source '$NDT' >/dev/null 2>&1; t=\$(topo_for_hosts $1 p4 2>/dev/null); echo \${t##*/}"; }
+check "  setting/ holds a P4 model of 4 hosts"           "StaticNetworkTopologyP4_10Switches_4Hosts.json" "$(tfh 4)"
+check "  🔴 and none of 8, which the size rule takes"    "" "$(tfh 8)"
+check "  the P4 models that ship are 4 and 128"          "4, 128" \
+      "$(bash -c "source '$NDT' >/dev/null 2>&1; model_sizes p4")"
+check "  (text check) the refusal that follows it is still there" "1" \
+      "$(grep -cF 'err "no P4 topology model in setting/ has $hosts hosts."' "$NDT")"
+check "  (text check) and its advice still prints the derive command" "1" \
+      "$(grep -cF 'err "  python3 tools/test_workflow/derive_p4_topology_json.py \\"' "$NDT")"
+hasnt "🔴 the help no longer gives the size rule as the whole condition" \
+      "(the hosts split over s1-s4); any other N is refused before anything is built." "$HELP_FLAT"
+has   "🔴 it names the model condition, and what ships"  "(the hosts split over s1-s4) and setting/ holds a P4 model of N hosts (4 and 128 ship; when setting/ has an OVS model of that size, the refusal prints the command that derives the P4 one)." "$HELP_FLAT"
+has   "  and that any other N is refused"                "Any other N is refused before anything is built." "$HELP_FLAT"
 # The usage error of 'ndt up' is printed by the dispatch, which this suite does not run; a text
 # check on the line it prints.
 check "  (text check) the 'ndt up' usage error no longer echoes the size it was given" "0" \
       "$(grep -cF 'name the plane: ndt up p4 ${1:-N}' "$NDT")"
-check "  (text check) it says what N may be"             "1" \
+check "  (text check) the usage error no longer gives the size rule alone" "0" \
       "$(grep -cF 'err "   where N is a multiple of 4 and at least 4."' "$NDT")"
+check "  (text check) it says what N may be, both conditions" "1" \
+      "$(grep -cF 'err "   where N is a multiple of 4, at least 4, and setting/ holds a P4 model of N hosts."' "$NDT")"
 # --telemetry: the words come from the code's own list.
 TWORDS="$(bash -c "source '$NDT' >/dev/null 2>&1; echo \"\$TELEMETRY_WORDS\"" | tr ' ' '|')"
 check "  the code's telemetry words"                     "auto|none|cooperative|link" "$TWORDS"
@@ -1603,7 +1620,10 @@ has   "🔴 the down entry says a hand-run program is not stopped" "A program st
 has   "  and quotes how it is named"                     "'hand-run: still running, not started by ndt, NOT stopped', with its pid) and acts on the next fabric; stop it with 'kill <pid>'." "$HELP_FLAT"
 check "  (text check) the sentence it quotes is the one hand_run_warn prints" "1" \
       "$(grep -cF 'warn "hand-run: still running, not started by ndt, NOT stopped' "$NDT")"
-has   "  and that 'ndt up' and 'ndt status' name it too" "'ndt up' names one the same way before it builds, and 'ndt status' shows it in a 'hand-run' row" "$HELP_FLAT"
+hasnt "🔴 the help no longer says 'ndt up' names it the same way" "names one the same way" "$HELP_FLAT"
+has   "  'ndt up' warns about it in its own words"       "'ndt up' warns about one before it builds ('hand-run: pid <pid> ...', and does not stop it either), and 'ndt status' shows it in a 'hand-run' row." "$HELP_FLAT"
+check "  (text check) the words it quotes are the ones 'ndt up' prints" "1" \
+      "$(grep -cF 'warn "hand-run: pid $pid  ${e#* }"' "$NDT")"
 
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"

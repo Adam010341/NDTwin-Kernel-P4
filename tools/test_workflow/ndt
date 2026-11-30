@@ -14325,7 +14325,7 @@ case "${1:-}" in
             err "              [--telemetry auto|none|cooperative|link]   (p4 only)"
             err "   the default plane is OVS: bare 'ndt up' is 'ndt up ovs' (128 hosts)."
             err "   OVS builds only 128 or 4. For any other size, name the plane: ndt up p4 N,"
-            err "   where N is a multiple of 4 and at least 4."
+            err "   where N is a multiple of 4, at least 4, and setting/ holds a P4 model of N hosts."
             exit 2
         fi
         # 🔴 --app IS A P4 FLAG, refused on every other plane rather than ignored there. An app
@@ -14413,8 +14413,10 @@ usage: ndt <command>
                                     measurement in flight -- and written down
                 OVS builds only 128 or 4 -- each is a different ndtwin-lab verb, not a
                 parameter. For any other size, name the plane: 'ndt up p4 N', where N
-                is a multiple of 4 and at least 4 (the hosts split over s1-s4); any
-                other N is refused before anything is built.
+                is a multiple of 4 and at least 4 (the hosts split over s1-s4) and
+                setting/ holds a P4 model of N hosts (4 and 128 ship; when setting/
+                has an OVS model of that size, the refusal prints the command that
+                derives the P4 one). Any other N is refused before anything is built.
                 A bring-up that fails after it changed the machine rolls back what it
                 started and puts back what it wrote (the knobs, up.target, the claim
                 note). A fabric, heartbeat or stack component that was already running
@@ -14641,8 +14643,9 @@ usage: ndt <command>
                   down' does not stop it and its exit code does not count it. It is
                   named ('hand-run: still running, not started by ndt, NOT stopped',
                   with its pid) and acts on the next fabric; stop it with 'kill <pid>'.
-                  'ndt up' names one the same way before it builds, and 'ndt status'
-                  shows it in a 'hand-run' row.
+                  'ndt up' warns about one before it builds ('hand-run: pid <pid> ...',
+                  and does not stop it either), and 'ndt status' shows it in a
+                  'hand-run' row.
                   exit 0 the teardown finished and the machine verified clean; 1 any
                   of: stack.sh's half exited non-zero, the sweep did not finish, or
                   the assertion found something still running -- or, since 09-25, a
