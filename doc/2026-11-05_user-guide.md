@@ -30,7 +30,7 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    newer (3.20 or newer for the `ctest --test-dir` line below), Boost 1.83 or newer (`system` and
    `url`), OpenSSL and libssh; `nlohmann/json` and
    `spdlog` come with the repository, under `libs/`. The kernel also runs the `curl` command
-   whenever it talks to the controller and the P4 proxy, so `curl` is needed to run it and by ten of
+   whenever it talks to the controller and the P4 proxy, so `curl` is needed to run it and by some of
    its unit tests. On Ubuntu 24.04, the system CI builds on, the first two lines below install
    these, with `git` and `make`:
 
