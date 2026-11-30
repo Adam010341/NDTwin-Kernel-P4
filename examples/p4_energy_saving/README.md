@@ -82,9 +82,10 @@ names one. In
 seconds ago the switch it leads to last sampled a packet (`-1` for never).
 
 1. Finish the tutorials' `basic` exercise (its `solution/basic.p4` is a finished one), build it
-   and bring it up:
+   and bring it up. To use the finished one, copy it over the exercise's own file first:
 
    ```bash
+   cp ~/tutorials/exercises/basic/solution/basic.p4 ~/tutorials/exercises/basic/basic.p4
    make -C ~/tutorials/exercises/basic build
    ndt up p4 --app ~/tutorials/exercises/basic
    ```

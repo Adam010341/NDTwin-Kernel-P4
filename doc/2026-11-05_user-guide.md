@@ -27,12 +27,14 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
 ## 2. Install and build
 
 1. Get the kernel, build it and run its unit tests. It needs a C++23 compiler, CMake 3.16 or
-   newer, Boost 1.83 or newer (`system` and `url`), OpenSSL and libssh; `nlohmann/json` and
+   newer (3.20 or newer for the `ctest --test-dir` line below), Boost 1.83 or newer (`system` and
+   `url`), OpenSSL and libssh; `nlohmann/json` and
    `spdlog` come with the repository, under `libs/`. On Ubuntu 24.04, the system CI builds on,
-   the first line below installs them:
+   the first two lines below install them, with `git` and `make`:
 
    ```bash
-   sudo apt-get install g++ cmake ninja-build libboost-system-dev libboost-url-dev libssl-dev libssh-dev
+   sudo apt-get update
+   sudo apt-get install git make g++ cmake ninja-build libboost-system-dev libboost-url-dev libssl-dev libssh-dev
    git clone https://github.com/ndtwin-lab/NDTwin-Kernel-P4
    cd NDTwin-Kernel-P4
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -40,7 +42,8 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    ctest --test-dir build --output-on-failure
    ```
 
-   Every later command of this guide runs at the root of this checkout. `ndt` refuses to bring a
+   Every later command of this guide, apart from the bmv2 build under "Building bmv2 for
+   realistic throughput", runs at the root of this checkout. `ndt` refuses to bring a
    lab up without `build/bin/ndtwin_kernel`, so keep the build in `build/` as above. Add `-j <n>`
    to `cmake --build` to compile `n` files at once (CI uses `-j"$(nproc)"`).
 
@@ -55,8 +58,8 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    The first configure copies `setting/AppConfig.hpp.example` to `setting/AppConfig.hpp`. A lab
    run with `ndt` needs no edit there: `ndt` gives the kernel its topology file on the command
    line, and the default controller and proxy addresses are this machine's (`localhost`). Edit
-   it, and build again, only to run the kernel by hand against another topology file, or against
-   a controller or P4 proxy on another machine.
+   it, and build again, only to change the defaults compiled into the kernel: the topology file it reads when you
+   start it by hand without `--topology`, or a controller or P4 proxy on another machine.
 
    The NDTwin website, <https://ndtwin.org/>, has a fuller tutorial.
 2. Install the software the fabric runs on. The installation and user manuals at
@@ -107,7 +110,8 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    it fail silently).
    After you recompile, take the fabric down and bring it up again; a running switch keeps the old
    pipeline. The parentheses around the last command keep its `cd` inside them, so the shell stays
-   at the root of the checkout, where every later command of this guide runs.
+   at the root of the checkout, where every later command of this guide runs (apart from the bmv2 build under
+   "Building bmv2 for realistic throughput").
 4. NTG's Python environment. The helper runs every topology script with the interpreter its
    `NTG_PY` names (3.3), and the P4 topology hands the fabric to NTG in that same process, so that
    interpreter needs NTG's packages. Use Python 3.10 or newer: CI compiles this repository's Python
@@ -597,7 +601,7 @@ its content: a binary rebuilt in place at the same path is not noticed, and the 
 The comparison is made above every write, so a refusal that follows leaves the files as they were.
 
 When something differs `ndt up p4` does not refuse. It takes the running fabric down and builds the one you asked
-for, after one line that says what differed (this is about a package directory, or NDTwin's own pipeline; an
+for, after one line that says what differed (an
 exercise directory given to `--app` that now converts to a different package while a fabric built from its old
 package is up is refused instead, see section 4 of the P4 application guide):
 
