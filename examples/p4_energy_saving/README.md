@@ -179,14 +179,16 @@ and acts on the next one. `ndt apps orphans` reports it as `hand-run: pid <pid>`
 | `--port-param`, `--mac-param` | `port`, `dstAddr` | the action parameters that hold the egress port and the next hop's MAC (`''` if none) |
 | `--max-avg-usage` | `0.4` | do nothing above this average link usage (a 0..1 fraction, §24) |
 | `--max-link-util` | `40` | never turn off a switch with a link above this utilisation (percent, §3) |
+| `--lock-ttl` | `60` | seconds the `routing_lock` is taken or renewed for |
+| `--settle` | `1` | seconds between rewriting the routes and the power-off |
 | `--every` | `0` | repeat every N seconds; 0 runs once. Less than 15 s is refused (see "Closed-loop apps" in the API document) |
 | `--wake-factor` | `2` | wake a switch turned off above this times `--max-avg-usage` (above 1) |
 | `--wake-after` | `3` | passes in a row above the wake level before a wake |
 | `--stay-on` | `300` | seconds after a power-on is sent or tried during which the app turns nothing off |
 | `--dry-run` | | read and plan, write nothing |
 
-Exit status: 0 done or nothing to do, 1 an error or a step that did not take, 3 another app holds
-`routing_lock`.
+Exit status: 0 done or nothing to do, 1 an error or a step that did not take, 2 an option it refuses
+(for example `--every` below 15 or `--wake-factor` of 1 or less), 3 another app holds `routing_lock`.
 
 ## Waking the switch when the traffic returns
 
