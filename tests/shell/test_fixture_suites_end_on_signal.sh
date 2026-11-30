@@ -82,6 +82,16 @@
 # wait is used up, is not restarted, and when every attempt is late the cell fails as a missed
 # moment that names them.
 # [Co-developed with claude code -- Adam]
+# BUSY (2026-11-30). An INT run is also only signalled at a hold where the suite's shell has a
+# child still running in the run's group that does not ignore INT -- a command, or a command
+# substitution it is still reading -- not at one where it is running builtins or is back in
+# bash's wait for a child that has already ended. bash takes an INT that lands while it waits for
+# a command substitution that has already ended as handled, does not run the suite's INT trap,
+# and the suite runs on to end 0 or 1 by itself (seen held: the suite's one child a zombie
+# substitution, the INT gone, the suite in its next check). With a child that is still running
+# the shell is either reading it or waiting for it, and the INT reaches the trap either way.
+# Background fixtures do not count: they ignore INT, and the shell may be anywhere while they run.
+# [Co-developed with claude code -- Adam]
 # TERM goes to the suite's own pid, INT to its whole process group, the way a terminal's Ctrl-C
 # arrives (bash runs an INT trap once the foreground child it is waiting for has died of INT too).
 # Then:
@@ -317,6 +327,35 @@ child_running() {
     done
     return 1
 }
+# [Co-developed with claude code -- Adam] busy_child <pid> -> BUSY_CHILD: a child of <pid> that is
+# still running (not a zombie), in <pid>'s process group, with INT not ignored -- not a background
+# job (2026-11-30; see BUSY above). With no fork, as child_running.
+busy_child() {
+    local c f s k v grp
+    local -a ck=()
+    BUSY_CHILD=""
+    proc_stat "$1" || return 1; grp="${PSTAT[2]}"
+    if [[ -r "/proc/$1/task/$1/children" ]]; then
+        { read -r -a ck < "/proc/$1/task/$1/children"; } 2>/dev/null
+    else
+        for f in /proc/[0-9]*/stat; do
+            { read -r s < "$f"; } 2>/dev/null || continue
+            s="${s##*) }"; s="${s#* }"
+            [[ "${s%% *}" == "$1" ]] || continue
+            c="${f#/proc/}"; ck+=("${c%/stat}")
+        done
+    fi
+    for c in "${ck[@]}"; do
+        proc_stat "$c" || continue
+        [[ "${PSTAT[0]}" != Z && "${PSTAT[2]}" == "$grp" ]] || continue
+        k=""; v=""
+        { while read -r k v; do [[ "$k" == SigIgn: ]] && break; done < "/proc/$c/status"; } 2>/dev/null
+        [[ "$k" == SigIgn: && "$v" =~ ^[0-9a-fA-F]+$ ]] || continue
+        (( (16#$v >> 1) & 1 )) && continue
+        BUSY_CHILD="$c"; return 0
+    done
+    return 1
+}
 # file_names_live <file> <token>: the file holds one pid, alive and carrying the token.
 file_names_live() {
     local p
@@ -459,6 +498,15 @@ print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
                     find_moment; [[ -n "$tree" ]] && break
                 elif hold "$spid" "$suite"; then
                     find_moment
+                    # [Co-developed with claude code -- Adam] BUSY (2026-11-30; see the header):
+                    # an INT is sent only with a child of the suite's shell still running.
+                    if [[ -n "$tree" && "$sig" == INT ]]; then
+                        if busy_child "$suite"; then
+                            moment="$moment; the suite's shell is busy with its child $BUSY_CHILD ($(argv_of "$BUSY_CHILD" | cut -c1-40))"
+                        else
+                            tree=""; moment=""; held=""
+                        fi
+                    fi
                     if [[ -n "$tree" ]]; then
                         ending "$suite" "$out" || break
                         late="held with $moment, the suite was already on its own way out"
