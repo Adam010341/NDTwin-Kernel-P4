@@ -82,9 +82,10 @@ names one. In
 seconds ago the switch it leads to last sampled a packet (`-1` for never).
 
 1. Finish the tutorials' `basic` exercise (its `solution/basic.p4` is a finished one), build it
-   and bring it up:
+   and bring it up. To use the finished one, copy it over the exercise's own file first:
 
    ```bash
+   cp ~/tutorials/exercises/basic/solution/basic.p4 ~/tutorials/exercises/basic/basic.p4
    make -C ~/tutorials/exercises/basic build
    ndt up p4 --app ~/tutorials/exercises/basic
    ```
@@ -170,6 +171,19 @@ and acts on the next one. `ndt apps orphans` reports it as `hand-run: pid <pid>`
 `NOT CLEAN`; `ndt status` lists it in a `hand-run` row; `ndt down` and `ndt up` print the same
 pid as a warning. Stop it yourself:
 `kill <pid>`, or Ctrl-C in the terminal it runs in, before you rebuild the fabric.
+
+**Running it again.** A run that turned a switch off leaves it off and the routes it moved where it
+moved them; the next run starts from there. To start again from the fabric as the bring-up made it,
+read the pings first (`ndt ping wait`: a stream that `ndt down` ends is reported `NOT MEASURED`),
+stop an app you started with `--every`, then take the fabric down and bring it up again:
+
+```bash
+ndt down
+ndt up p4 --app ~/tutorials/exercises/basic
+```
+
+`ndt down` works with the switch still off, and the bring-up starts every switch with the package's
+own entries. Then go on from the pings of step 1.
 
 ## Options
 

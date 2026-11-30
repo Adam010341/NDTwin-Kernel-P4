@@ -12,7 +12,7 @@
 #   -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<that directory>
 # and FetchContent downloads nothing. A local build does not need this script; on a machine
 # without network access, run it where there is one and point the configure step at its output
-# the same way (README.md, "Build").
+# the same way (doc/2026-11-05_user-guide.md, section 2).
 #
 # Usage:
 #   fetch_googletest.sh [--cmakelists FILE] --print-commit
