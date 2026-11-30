@@ -29,12 +29,14 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
 1. Get the kernel, build it and run its unit tests. It needs a C++23 compiler, CMake 3.16 or
    newer (3.20 or newer for the `ctest --test-dir` line below), Boost 1.83 or newer (`system` and
    `url`), OpenSSL and libssh; `nlohmann/json` and
-   `spdlog` come with the repository, under `libs/`. On Ubuntu 24.04, the system CI builds on,
-   the first two lines below install them, with `git` and `make`:
+   `spdlog` come with the repository, under `libs/`. The kernel also runs the `curl` command
+   whenever it talks to the controller and the P4 proxy, so `curl` is needed to run it and by ten of
+   its unit tests. On Ubuntu 24.04, the system CI builds on, the first two lines below install
+   these, with `git` and `make`:
 
    ```bash
    sudo apt-get update
-   sudo apt-get install git make g++ cmake ninja-build libboost-system-dev libboost-url-dev libssl-dev libssh-dev
+   sudo apt-get install git make g++ cmake ninja-build libboost-system-dev libboost-url-dev libssl-dev libssh-dev curl
    git clone https://github.com/ndtwin-lab/NDTwin-Kernel-P4
    cd NDTwin-Kernel-P4
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
