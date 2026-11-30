@@ -446,6 +446,17 @@ repository.
 - A shutdown no longer hangs in the sFlow collector: its stop wakes the workers and cuts short a
   request to a controller that does not answer. (#94)
 
+#### `ndt`
+
+- `ndt status` no longer excuses a host-count knob written by hand because it equals a number an
+  earlier `ndt up p4 <n>` wrote in the round, once the file is no longer the one that command
+  wrote, nor a number written by hand after `ndt down` has put back the count an
+  `ndt up p4 --app` wrote: such a value, other than the round's starting value, reads
+  `NOT RESTORED` and `ndt status --check` fails. While an `--app` record is in force, the row still
+  compares only the file's bytes until `ndt down`. While the knob is still the file `ndt up p4`
+  wrote, the `knob baseline` row names the `ndt up` command that wrote it, not
+  `ndt up p4 <current value>`. (#158)
+
 #### P4 proxy
 
 - A protocol or L4 port value its key cannot hold answers `400`, naming the field, instead of

@@ -2867,7 +2867,10 @@ has   "  the round started at 4, and ndt wrote the 3"      "BASE=4" "$OUT"
 has   "  up_wrote is the package's 3"                      "UPW=3" "$OUT"
 OUT="$(run_status --check "$STATUS_KNOB")"
 check "  the record's before is 8, so --check still exits 0" "0" "$(rc_of "$OUT")"
-has   "🔴 and shows the yellow line for what 'ndt up p4' wrote" "written by 'ndt up p4 3'" "$OUT"
+# [Co-developed with claude code -- Adam] The row names the command that wrote the 3 -- the
+# --app bring-up -- and not an `ndt up p4 3` built from the knob's value, which nobody typed.
+has   "🔴 and shows the yellow line naming the --app bring-up that wrote it" "3, written by 'ndt up p4 --app $PKG_EXT' at" "$OUT"
+hasnt "🔴 not an 'ndt up p4 3' nobody typed"               "written by 'ndt up p4 3'" "$OUT"
 hasnt "🔴 not 'ndt down' puts it back"                     "'ndt down' puts it back" "$OUT"
 OUT="$(drive 'cmd_release 2>&1; echo "REL_RC=$?"')"
 has   "  release refuses"                                  "REL_RC=1" "$OUT"
@@ -2875,6 +2878,23 @@ has   "🔴 and gives the echo advice, not the down hint"    "echo 4 > p4_proxy/
 hasnt "🔴 not 'ndt down'"                                   "the teardown puts 4 back" "$OUT"
 OUT="$(drive 'cmd_down >/dev/null 2>&1; echo "KNOB_DOWN=$(host_count)"')"
 has   "  and 'ndt down' puts the hand-set 8 back"          "KNOB_DOWN=8" "$OUT"
+rm -rf "$LCLAIM" "$LCLAIM.prev" "$FIX/.test_run/round.baseline"* "$APP_REC"*
+# [Co-developed with claude code -- Adam] Claim at 8, a 4-host --app, `ndt down` puts the 8 back,
+# and then the user writes 4 by hand. That 4 equals what the --app bring-up wrote, but the write
+# it was is gone: it is a hand edit, NOT RESTORED, and --check fails.
+reset_fix; rm -rf "$LCLAIM" "$LCLAIM.prev" "$FIX/.test_run/round.baseline"* "$APP_REC"*; knob_set 8
+OUT="$(drive 'export NDT_OWNER=t; cmd_claim 60 "at 8" >/dev/null 2>&1
+NDT_APP_DIR='"$(q "$PKG_OK")"'; up_p4 >/dev/null 2>&1; echo "KNOB_UP=$(host_count)"
+cmd_down >/dev/null 2>&1; echo "KNOB_DOWN=$(host_count)"
+echo "UPW_LINES=$(grep -c "^up_wrote" "$REPO/.test_run/round.baseline")"')"
+has   "  claim at 8, then a 4-host --app: the knob is 4"  "KNOB_UP=4" "$OUT"
+has   "  'ndt down' puts the 8 back"                      "KNOB_DOWN=8" "$OUT"
+has   "🔴 and forgets the note of the write it undid"      "UPW_LINES=0" "$OUT"
+knob_set 4
+OUT="$(run_status --check "$STATUS_KNOB")"
+check "🔴 a hand-written 4 after that: 'ndt status --check' exits 1" "1" "$(rc_of "$OUT")"
+has   "🔴 and calls the knob NOT RESTORED"                 "4 -- this round started at 8" "$OUT"
+hasnt "🔴 not excused as a write by 'ndt up p4'"           "4, written by" "$OUT"
 rm -rf "$LCLAIM" "$LCLAIM.prev" "$FIX/.test_run/round.baseline"* "$APP_REC"*
 # The put-back itself fails: down exits 1 and the claim note names it. The switch manifest and
 # the stand-in switch count go after the bring-up (section 21's move), so no residue makes the rc 1.
