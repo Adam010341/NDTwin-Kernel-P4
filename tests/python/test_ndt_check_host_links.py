@@ -75,10 +75,13 @@ class Fabric:
         (0, 0, 1, 3), (0, 0, 2, 3), (0, 0, 1, 4),
     ]
 
-    def __init__(self, traffic, twin, drop=()):
+    def __init__(self, traffic, twin, drop=(), appear=None, answers=None):
         self.traffic = traffic
         self.twin = twin
         self.drop = set(drop)         # sending interfaces whose edge the graph does not have
+        self.appear = appear or {}    # interface -> seconds after which its edge is in the graph
+        self.answers = answers        # how many graph reads succeed; None for all of them
+        self.reads = 0
         self.clock = T_START
 
     def graph(self):
@@ -86,7 +89,7 @@ class Fabric:
         edges = []
         for sd, si, dd, di in self.LINKS:
             name = "s%d-eth%d" % (sd, si)
-            if name in self.drop:
+            if name in self.drop or rel < self.appear.get(name, -1.0):
                 continue
             edges.append({"src_dpid": sd, "src_interface": si, "dst_dpid": dd,
                           "dst_interface": di,
@@ -122,6 +125,9 @@ def run_check(fabric, rate_arg, secs="8"):
     def fake_urlopen(url, timeout=None):
         if url != "http://localhost:8000/ndt/get_graph_data":
             raise AssertionError("ndt check asked for %r" % url)
+        fabric.reads += 1
+        if fabric.answers is not None and fabric.reads > fabric.answers:
+            raise OSError("connection refused")
         return io.BytesIO(json.dumps(fabric.graph()).encode())
 
     def fake_open(path, *args, **kwargs):
@@ -250,6 +256,50 @@ class HostLinesSayWhatTheWindowShowed(unittest.TestCase):
         out, _rc = run_check(fabric_256(), "256")
         self.assertLess(out.index("      s2-eth3 "), out.index("      s1-eth3 "), out)
 
+    def test_no_read_in_the_window_says_the_twin_was_not_read(self):
+        fabric = fabric_256()
+        fabric.answers = 1                            # the read before the window, then nothing
+        out, _rc = run_check(fabric, "256")
+        block = iface_lines(out, "s2-eth3")
+        self.assertIsNotNone(block, out)
+        self.assertEqual(block, "      s2-eth3      moved 15.9 MB (15.9 Mbit/s, 12800 packets), "
+                                "twin not read during the window", out)
+        self.assertNotIn("reports zero", out)
+        self.assertNotIn("too few packets", out)
+
+    def test_a_packet_counter_that_went_backwards_is_not_judged(self):
+        traffic = dict(INTER)
+        traffic["s2-eth3"] = (1600 * FRAME, -10)      # bytes up, packet counter down
+        out, _rc = run_check(Fabric(traffic, dict(INTER_TWIN)), "256")
+        block = iface_lines(out, "s2-eth3")
+        self.assertIsNotNone(block, out)
+        self.assertEqual(block, "      s2-eth3      moved 15.9 MB (15.9 Mbit/s, packet counter "
+                                "went backwards), twin 0.0 Mbit/s over the window\n" + " " * 19 +
+                         "<- twin reads zero; not judged, the interface's packet counter went "
+                         "backwards", out)
+
+    def test_a_figure_only_at_the_last_poll_is_counted(self):
+        traffic = dict(INTER)
+        traffic["s2-eth3"] = (160 * FRAME, 160)
+        twin = dict(INTER_TWIN)
+        twin["s2-eth3"] = lambda t: ONE_SAMPLE_AT_256 if t >= 7.75 else 0
+        out, _rc = run_check(Fabric(traffic, twin), "256")
+        block = iface_lines(out, "s2-eth3")
+        self.assertIsNotNone(block, out)
+        # One sample for the last quarter second of eight: 2,543,616 x 0.25 / 8 = 79,488 bit/s.
+        self.assertIn("twin 79 kbit/s over the window", block, out)
+
+    def test_an_edge_that_appears_mid_window_is_counted(self):
+        traffic = dict(INTER)
+        traffic["s2-eth3"] = (160 * FRAME, 160)
+        twin = dict(INTER_TWIN)
+        twin["s2-eth3"] = lambda t: ONE_SAMPLE_AT_256
+        out, _rc = run_check(Fabric(traffic, twin, appear={"s2-eth3": 2.0}), "256")
+        block = iface_lines(out, "s2-eth3")
+        self.assertIsNotNone(block, out)
+        # In the graph for the last 6 s of 8: 2,543,616 x 6 / 8 = 1,907,712 bit/s.
+        self.assertIn("twin 1.9 Mbit/s over the window", block, out)
+
     def test_with_no_known_rate_a_zero_is_not_judged(self):
         why = "the app package runs its own pipeline on some switches"
         out, _rc = run_check(fabric_256(), why)
@@ -312,6 +362,9 @@ class TheRateTheHostLinesUse(unittest.TestCase):
 
     def test_ovs_at_its_sflow_rate(self):
         self.assertEqual(self.host_rate("64", "ovs", "none", "ALL cooperative", "no"), "64")
+
+    def test_ovs_ignores_the_p4_only_arguments(self):
+        self.assertEqual(self.host_rate("64", "ovs", "foreign:3", "ALL link", "yes"), "64")
 
     def test_p4_cooperative_on_ndtwins_pipeline(self):
         self.assertEqual(self.host_rate("256", "p4", "none", "ALL cooperative", "no"), "256")
@@ -526,6 +579,24 @@ class TheDocumentsSayWhatTheCodeDoes(unittest.TestCase):
         self.assertIn("When the rate is not known, the `sample rate` line can still show a number "
                       "(read from the built pipeline); these lines did not use it.", text)
 
+    def test_the_user_guide_says_what_a_line_with_no_read_means(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("If no read of the twin succeeded during the window, the line ends with "
+                      "`twin not read during the window` and says nothing about zero.", text)
+        self.assertIn('return [head + ", twin not read during the window"]', check_program())
+
+    def test_the_user_guide_says_what_a_counter_going_backwards_prints(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("The same `not judged` line ends `the interface's packet counter went "
+                      "backwards` when that counter dropped during the window", text)
+        self.assertIn("the interface's packet counter \"\n                        \"went backwards",
+                      check_program())
+
+    def test_the_user_guide_says_what_too_few_means(self):
+        text = section(read(USER_GUIDE), "Checking the lab")
+        self.assertIn("fewer than 5 were expected, too few for a 0 to be called a gap", text)
+        self.assertNotIn("what sampling gives on a healthy link", text)
+
     def test_the_user_guide_says_it_has_not_been_run_live(self):
         text = section(read(USER_GUIDE), "Checking the lab")
         self.assertIn("These host-facing lines have not yet been verified on a live fabric.", text)
@@ -550,11 +621,25 @@ class TheDocumentsSayWhatTheCodeDoes(unittest.TestCase):
         self.assertIn("edgeProps.linkBandwidthUsage=", body)
         self.assertNotIn("edgeProps.linkBandwidthUsage+=", body)
 
+    def test_the_api_reference_says_the_figure_is_capped_at_the_links_bandwidth(self):
+        text = section(read(API_DOC), "GET /ndt/get_graph_data")
+        self.assertIn("never above the edge's `link_bandwidth_bps`", text)
+        body = squeeze(function_body(read(MONITOR_CPP),
+                                     "TopologyAndFlowMonitor::updateLinkInfoLeftLinkBandwidth"))
+        # left = 0 when the estimate exceeds the link, and usage = link - left: min(estimate, link).
+        self.assertIn("estimatedIn>edgeProps.linkBandwidth?0:edgeProps.linkBandwidth-estimatedIn",
+                      body)
+        self.assertIn("edgeProps.linkBandwidthUsage=leftIn>edgeProps.linkBandwidth?0:"
+                      "edgeProps.linkBandwidth-leftIn;", body)
+
     def test_the_api_reference_says_what_one_sample_is_worth(self):
         text = section(read(API_DOC), "GET /ndt/get_graph_data")
         self.assertIn("each sample counts as its frame length times the sampling rate, times 8 "
                       "bits, divided by the interval between the two passes", text)
-        self.assertIn("(a 1242-byte frame at 1/256 is about 2.5 Mbit/s)", text)
+        self.assertIn("one sample is worth its frame length × sampling rate × 8 bits divided by "
+                      "that interval (a 1242-byte frame at 1/256 is about 2.5 Mbit/s when the "
+                      "interval is one second)", text)
+        self.assertNotIn("8 bit/s (a 1242-byte", text)
         self.assertIn("constuint64_tsampledBytes=uint64_t(frameLength)*samplingRate;",
                       squeeze(read(COLLECTOR_CPP)))
         self.assertAlmostEqual(1242 * 256 * 8 / 1e6, 2.5, delta=0.05)

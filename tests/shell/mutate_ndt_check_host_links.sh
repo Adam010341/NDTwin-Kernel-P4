@@ -91,7 +91,37 @@ m=$(mutant h2 "$NDT" \
 report "H2: the figure is the last read of the window" "$m" \
        "test_a_zero_first_read_with_a_sample_later_is_averaged_and_not_flagged"
 
+m=$(mutant h21 "$NDT" \
+    '        host_integral[k] = host_integral.get(k, 0.0) + u * (t1 - prev_t)' \
+    '        pass')
+report "H21: the last poll's share of the window is dropped" "$m" \
+       "test_a_figure_only_at_the_last_poll_is_counted"
+
+m=$(mutant h22 "$NDT" \
+    '    host_seen.update(hv)' \
+    '    pass')
+report "H22: an edge that appears mid-window is called missing" "$m" \
+       "test_an_edge_that_appears_mid_window_is_counted"
+
+m=$(mutant h24 "$NDT" \
+    '    if not read_in_window:' \
+    '    if False:')
+report "H24: a window with no read is judged as a zero" "$m" \
+       "test_no_read_in_the_window_says_the_twin_was_not_read"
+
+m=$(mutant h25 "$NDT" \
+    '    polled = True' \
+    '    polled = polled')
+report "H25: a successful read is never recorded" "$m" \
+       "test_zero_with_fifty_samples_expected_reports_zero"
+
 # --- when a zero is a gap -------------------------------------------------------------------
+
+m=$(mutant h26 "$NDT" \
+    '    if tx_packets < 0:' \
+    '    if False:')
+report "H26: a packet counter that went backwards is divided anyway" "$m" \
+       "test_a_packet_counter_that_went_backwards_is_not_judged"
 
 m=$(mutant h3 "$NDT" \
     '    if expected >= MIN_EXPECTED_SAMPLES:' \
@@ -172,6 +202,12 @@ m=$(mutant h13 "$NDT" \
     '        if false; then')
 report "H13: a fabric older than the build is given its rate" "$m" \
        "test_a_fabric_older_than_the_build_has_no_rate"
+
+m=$(mutant h23 "$NDT" \
+    '    if [[ "$plane" == p4 ]]; then' \
+    '    if true; then')
+report "H23: the OVS plane is judged by P4-only arguments" "$m" \
+       "test_ovs_ignores_the_p4_only_arguments"
 
 m=$(mutant h14 "$NDT" \
     '        *) echo "no running fabric was identified"; return 0 ;;' \

@@ -10071,21 +10071,32 @@ def rate_text(bps):
     return "%.0f kbit/s" % (bps / 1e3) if 0 < bps < 1e6 else "%.1f Mbit/s" % (bps / 1e6)
 
 
-def host_link_lines(name, moved_bytes, tx_packets, window, twin_bps, rate, why_no_rate):
+def host_link_lines(name, moved_bytes, tx_packets, window, twin_bps, rate, why_no_rate,
+                    read_in_window=True):
     """The lines for one host-facing interface that moved more than 1 MB in the window.
 
     twin_bps is the twin's figure for the edge leaving that interface, averaged over the window
     the same way the inter-switch figure is, or None when the twin has no such edge. rate is the
     1-in-N sampling rate in force, or None with why_no_rate saying why it is not known.
+    read_in_window is False when no read of the twin succeeded during the window: twin_bps is then
+    0 by default, not by reading, and nothing may be said about it.
     """
-    head = "      %-12s moved %.1f MB (%.1f Mbit/s, %d packets)" % (
-        name, moved_bytes / 1e6, moved_bytes * 8 / window / 1e6, tx_packets)
+    packets = ("%d packets" % tx_packets if tx_packets >= 0
+               else "packet counter went backwards")
+    head = "      %-12s moved %.1f MB (%.1f Mbit/s, %s)" % (
+        name, moved_bytes / 1e6, moved_bytes * 8 / window / 1e6, packets)
     if twin_bps is None:
         return [head + ", no twin edge for it"]
+    if not read_in_window:
+        return [head + ", twin not read during the window"]
     lines = [head + ", twin %s over the window" % rate_text(twin_bps)]
     if twin_bps > 0:
         return lines
     pad = " " * 19
+    if tx_packets < 0:
+        # A counter reset or an interface re-created in the window: no count to divide.
+        return lines + [pad + "<- twin reads zero; not judged, the interface's packet counter "
+                        "went backwards"]
     if rate is None:
         return lines + [pad + "<- twin reads zero; not judged, the sample rate is not known: %s"
                         % why_no_rate]
@@ -10171,6 +10182,7 @@ def edge_usage(g):
 host_seen = {k for k in edge_usage(g0) if k in EXCLUDED}
 host_integral = {}            # bit-seconds per host-facing edge
 prev_h = {}
+polled = False                # whether any read of the twin succeeded inside the window
 
 t0 = time.time()
 integral = 0.0                # bit-seconds accumulated from the twin's reported rate
@@ -10191,6 +10203,7 @@ while time.time() < end:
         hv = {k: u or 0 for k, u in edge_usage(g).items() if k in EXCLUDED}
     except Exception:
         time.sleep(1.0 / HZ); continue
+    polled = True
     v = sum(r[k] for k in KEYS if k in r)
     nd = netdev()
     if prev_t is not None:
@@ -10236,7 +10249,7 @@ if EXCLUDED:
                       if k in nd1 and nd1[k] - nd0[k] > 1e6), reverse=True)
     for delta, k in carried[:4]:
         for line in host_link_lines(k, delta, ndp1.get(k, 0) - ndp0.get(k, 0), window,
-                                    HOST_BPS.get(k), HOST_RATE, RATE_ARG):
+                                    HOST_BPS.get(k), HOST_RATE, RATE_ARG, polled):
             print(line)
 print("  twin  (integrated)   %.1f Mbit/s" % (twin_bps / 1e6))
 print("  /proc/net/dev        %.1f Mbit/s" % (truth_bps / 1e6))
