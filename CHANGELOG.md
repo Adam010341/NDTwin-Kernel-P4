@@ -445,6 +445,10 @@ repository.
 - An `OUTPUT` port that is a boolean, a float, negative, 512 or more, or not a number is a `400`
   `malformed action`, and every `OUTPUT` action of a request is checked. A boolean or float
   `priority` or `dpid` sent straight to the proxy is a `400` naming the field. (#112)
+- An action that is not an object, such as the `"OUTPUT:2"` a flow row read back from the kernel
+  carries, and an `actions` that is not a list are a `400` `malformed action` on install and
+  modify instead of a `500`, and nothing is written; an empty string or object is no longer read
+  as an empty action list. (#NNN)
 
 #### `ndt up p4 --app` pre-flight
 

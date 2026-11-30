@@ -524,10 +524,36 @@ report "M-B66: a modify does not check its OUTPUT port" "$m" \
        "test_a_json_boolean_port_is_refused_with_400_on_add_and_modify_on_both_tables"
 
 m=$(mutant b67 "$TOPOMGR" \
-    '    for act in actions_dict:' \
-    '    for act in list(actions_dict)[-1:]:')
+    '    for index, act in enumerate(actions_dict):' \
+    '    for index, act in list(enumerate(actions_dict))[-1:]:')
 report "M-B67: only the last OUTPUT action is checked, so an earlier bad port is ignored" "$m" \
        "test_every_output_action_is_checked_not_only_the_last"
+
+# M-B75 .. M-B77: an action that is not an object, and an `actions` that is not a list. A flow
+# row read back from the kernel carries "OUTPUT:2"; posted back, it reached act.get() and
+# answered 500. [Co-developed with claude code -- Adam] M-B75 drops the check of the list,
+# M-B76 the check of each action, and M-B77 names null as Python's type.
+m=$(mutant b75 "$TOPOMGR" \
+    '    if not isinstance(actions_dict, list):
+        raise FlowRequestUnusable(' \
+    '    if False:
+        raise FlowRequestUnusable(')
+report "M-B75: an actions that is not a list is iterated again, a 500 or an empty list" "$m" \
+       "test_actions_that_are_not_a_list_are_refused_with_400"
+
+m=$(mutant b76 "$TOPOMGR" \
+    '        if not isinstance(act, dict):' \
+    '        if False:')
+report "M-B76: an action that is not an object reaches act.get() again, a 500" "$m" \
+       "test_an_action_that_is_not_an_object_is_refused_with_400"
+
+m=$(mutant b77 "$TOPOMGR" \
+    '    if value is None:
+        return "null"' \
+    '    if value is None:
+        return "a NoneType"')
+report "M-B77: a null action is named by its Python type" "$m" \
+       "test_an_action_that_is_not_an_object_is_refused_with_400"
 
 # M-B68 .. M-B74: a priority or a dpid that is a JSON boolean or float, sent straight to the
 # proxy. `true` was 1, `1.0` was switch 1 and Infinity reached int() or the response's own JSON.
