@@ -445,8 +445,9 @@ def _describe_action_value(value):
     """An action, or the whole `actions`, as a refusal names it.
 
     [Co-developed with claude code -- Adam]
-    A string between quotes and bounded, an integer as itself, null as null and anything else by
-    its type: a float is never shown, so a NaN cannot reach the response's JSON rendering.
+    A string between quotes and bounded, an integer below 10^12 as itself, null as null and
+    anything else (a larger integer too) by its type: a float is never shown, so a NaN cannot
+    reach the response's JSON rendering.
     """
     if value is None:
         return "null"
@@ -485,8 +486,8 @@ def checked_output_port(actions_dict, action):
     The same 400 for an `actions` that is not a list and for an action that is not an object.
     A flow row read back from the kernel carries its actions as strings ("OUTPUT:2"), and
     posted back to install or modify it reached `act.get` below and answered 500; so did a
-    number, a list or null in the list, and an `actions` that was a string, an object, a number
-    or null. An empty string or an empty object was iterated as an empty list. The string form
+    number, a boolean, a list or null in the list, and an `actions` that was a string, an
+    object, a number, a boolean or null. An empty string or an empty object was iterated as an empty list. The string form
     is not read as an action: the refusal says what an action looks like.
     """
     from proxy_agent.p4_client import P4RuntimeClient

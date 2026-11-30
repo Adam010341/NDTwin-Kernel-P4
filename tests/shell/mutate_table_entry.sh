@@ -555,6 +555,14 @@ m=$(mutant b77 "$TOPOMGR" \
 report "M-B77: a null action is named by its Python type" "$m" \
        "test_an_action_that_is_not_an_object_is_refused_with_400"
 
+# M-B78: an integer of 10^12 or more is named by its type, not printed digit by digit.
+# [Co-developed with claude code -- Adam]
+m=$(mutant b78 "$TOPOMGR" \
+    '    if isinstance(value, int) and not isinstance(value, bool) and abs(value) < 10 ** 12:' \
+    '    if isinstance(value, int) and not isinstance(value, bool):')
+report "M-B78: an action that is a huge integer is printed whole, not named by its type" "$m" \
+       "test_an_action_that_is_not_an_object_is_refused_with_400"
+
 # M-B68 .. M-B74: a priority or a dpid that is a JSON boolean or float, sent straight to the
 # proxy. `true` was 1, `1.0` was switch 1 and Infinity reached int() or the response's own JSON.
 # M-B68 and M-B69 stop checking one field, M-B70 and M-B71 put the boolean and the float readings

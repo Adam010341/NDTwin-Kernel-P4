@@ -25,9 +25,10 @@ and nothing journaled (AnActionThatIsNotAnObjectTest). A delete still ignores th
 
 These tests drive the real handlers, the real TopologyManager and the real P4RuntimeClient over a
 recording stub (the client of tests/test_p4_client_writes.py), so a refusal issued after the write
-would show as a request on the stub. The last class sends raw requests through the real router
-with a hand-made ASGI call (TestClient needs httpx, which this venv does not have) so that the
-response is rendered by FastAPI itself, where a NaN in a body would turn into a 500.
+would show as a request on the stub. ARefusalIsRenderedByTheRealAppAsAnHonestFourHundredTest
+sends raw requests through the real router with a hand-made ASGI call (TestClient needs httpx,
+which this venv does not have) so that the response is rendered by FastAPI itself, where a NaN in
+a body would turn into a 500.
 
 unittest rather than pytest: tools/test_workflow/l1_unit_tests.sh executes each file directly.
 """
@@ -368,16 +369,16 @@ class ARefusalIsRenderedByTheRealAppAsAnHonestFourHundredTest(_Base):
 
 
 #: One action as a client writes it, and how a refusal names it: a string between quotes, an
-#: integer as itself, anything else by its type. [Co-developed with claude code -- Adam]
+#: integer below 10^12 as itself, anything else (a larger integer too) by its type. [Co-developed with claude code -- Adam]
 NOT_AN_OBJECT = (('"OUTPUT:2"', '"OUTPUT:2"'), ('"OUTPUT"', '"OUTPUT"'), ('""', '""'),
-                 ("2", "2"), ("2.5", "a float"), ("NaN", "a float"), ("true", "a bool"),
-                 ("null", "null"), ('["OUTPUT", 2]', "a list"), ("[]", "a list"))
+                 ("2", "2"), ("1000000000000", "a int"), ("2.5", "a float"), ("NaN", "a float"),
+                 ("true", "a bool"), ("null", "null"), ('["OUTPUT", 2]', "a list"), ("[]", "a list"))
 
 #: An `actions` that is not a list, and how a refusal names it. `""` and `{}` were read as an
 #: empty list (no OUTPUT action) and the rest answered 500.
 NOT_A_LIST = (('"OUTPUT:2"', '"OUTPUT:2"'), ('""', '""'), ('{"type": "OUTPUT", "port": 2}', "a dict"),
-              ("{}", "a dict"), ("2", "2"), ("0", "0"), ("2.5", "a float"), ("true", "a bool"),
-              ("false", "a bool"), ("null", "null"))
+              ("{}", "a dict"), ("2", "2"), ("0", "0"), ("1000000000000", "a int"), ("2.5", "a float"),
+              ("true", "a bool"), ("false", "a bool"), ("null", "null"))
 
 AN_OBJECT = '{"type": "OUTPUT", "port": 2}'
 EXAMPLE = 'an action is an object such as {"type": "OUTPUT", "port": 2}'
@@ -430,8 +431,10 @@ class AnActionThatIsNotAnObjectTest(_Base):
         for table, match, priority in TABLES:
             for verb, handler, past in self.WRITERS:
                 for text, shown in NOT_AN_OBJECT:
-                    # Alone, and after a valid action: every action is checked, not the first.
-                    for index, actions in ((0, "[%s]" % text), (1, "[%s, %s]" % (AN_OBJECT, text))):
+                    # Alone, after a valid action and before one: every action is checked, not
+                    # only the first or the last.
+                    for index, actions in ((0, "[%s]" % text), (1, "[%s, %s]" % (AN_OBJECT, text)),
+                                           (0, "[%s, %s]" % (text, AN_OBJECT))):
                         with self.subTest(table=table, verb=verb, actions=actions):
                             status, detail = answer(handler, raw_body(match, actions, priority))
                             self.assert_refused(
