@@ -14924,11 +14924,11 @@ usage: ndt <command>
                        NDT_MEASURING='<what>' ndt claim ... declares a measurement:
                        'ndt check' and 'ndt down' refuse while it is declared
                        (--force goes past), 'ndt status' shows it, and a teardown
-                       that goes through clears it.
+                       by the claim's owner that goes through clears it.
                        NDT_EXCLUSIVE_CPU=1 ndt claim ... declares that no heavy
                        local job may overlap the claim; nothing enforces it: 'ndt
-                       status' shows it beside load1, and --check counts a load1
-                       over 1.5 per core as a problem.
+                       status' shows it beside load1, and 'ndt status --check'
+                       counts a load1 over 1.5 per core as a problem.
   release [--force]    give it back
                        --force: release it even when the claim is somebody else's,
                        or the P4 host knob is not where this round started
