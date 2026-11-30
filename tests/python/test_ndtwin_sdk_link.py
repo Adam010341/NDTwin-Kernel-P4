@@ -28,6 +28,17 @@ sys.path.insert(0, SDK_DIR)
 import ndtwin  # noqa: E402
 
 INJECT, RECOVER, GRAPH = fk.INJECT, fk.RECOVER, fk.GRAPH
+README = os.path.join(REPO, "sdk", "python", "README.md")
+# Why a link whose two switches have another link between them is refused. The kernel's graph is
+# an adjacency_list with a setS out-edge list (include/common_types/GraphTypes.hpp), so the
+# static-topology loader's add_edge keeps the first edge it loads in each direction between two
+# switches and drops a later one (TopologyAndFlowMonitor.cpp, the j["edges"] loop). Another link
+# between them is then the other direction of a different cable, and the inject routes'
+# refuseWrongPorts (HttpSession.cpp) answers 404 or 500 for either cable, in either order.
+WHY_SHARED = "keeps one link in each direction between two switches"
+WHY_SHARED_CABLES = "the two directions are different cables"
+# Before the inject routes checked a request's ports, this was the reason; it no longer holds.
+OLD_WHY_SHARED = "by its two switches only"
 ENDS = ((1, 1), (2, 1))
 BODY = {"src_dpid": 1, "src_interface": 1, "dst_dpid": 2, "dst_interface": 1}
 IFACES = ("s1-eth1", "s2-eth1")
@@ -533,6 +544,11 @@ class BeforeSendingTest(LinkTest):
         with self.assertRaises(ndtwin.Refused) as caught:
             self.k.link_down(ENDS).__enter__()
         self.assertIn("s1:2-s2:3", str(caught.exception))
+        self.assertIs(caught.exception.nothing_written, True)
+        self.assertIn(WHY_SHARED, str(caught.exception))
+        self.assertIn(WHY_SHARED_CABLES, str(caught.exception))
+        self.assertNotIn(OLD_WHY_SHARED, str(caught.exception))
+        self.assertNotIn("could act on the other one", str(caught.exception))
         self.assertEqual(self.posts(), [])
 
     def test_a_link_already_declared_down_is_refused_before_sending(self):
@@ -566,6 +582,8 @@ class BeforeSendingTest(LinkTest):
         with self.assertRaises(ndtwin.Refused) as caught:
             self.k.restore_link(ENDS)
         self.assertIn("s1:4-s2:4", str(caught.exception))
+        self.assertIn(WHY_SHARED, str(caught.exception))
+        self.assertNotIn(OLD_WHY_SHARED, str(caught.exception))
         self.assertEqual(self.posts(), [])
         self.assertEqual(self.fake.netem, {"s1-eth1": "ours", "s2-eth1": "ours"})
         self.assertEqual(self.fake.declared, {frozenset((1, 2))})
@@ -668,6 +686,20 @@ class SurfaceTest(unittest.TestCase):
         self.assertTrue(issubclass(ndtwin.LinkNotRestored, ndtwin.NDTwinError))
         self.assertNotIn(ndtwin.LinkNotRestored, ndtwin.WriteError)
         self.assertEqual(ndtwin.Link(1, 1, 2, 1, True, 0.0, 0, 0, "ok").down_reason, None)
+
+    def test_the_docstring_and_readme_give_the_kernels_reason_for_a_shared_pair(self):
+        doc = " ".join(ndtwin.Kernel.link_down.__doc__.split())
+        with open(README) as fh:
+            readme = " ".join(fh.read().split())
+        self.assertIn("another link between them (the kernel " + WHY_SHARED, doc)
+        self.assertIn(WHY_SHARED_CABLES, doc)
+        self.assertNotIn(OLD_WHY_SHARED, doc)
+        # link_down's paragraph, then the cleanup loop's sentence on what it skips.
+        self.assertIn("another link between them (the kernel " + WHY_SHARED, readme)
+        self.assertIn("(`Refused`: the kernel " + WHY_SHARED, readme)
+        self.assertEqual(readme.count(WHY_SHARED_CABLES), 2)
+        self.assertNotIn(OLD_WHY_SHARED, readme)
+        self.assertNotIn("could act on the other one", readme)
 
 
 if __name__ == "__main__":

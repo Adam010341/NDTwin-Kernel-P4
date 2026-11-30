@@ -298,7 +298,9 @@ class Kernel:
         port)). Refused before anything is sent: a host-facing link (dpid 0), first; then, after
         one read of the topology, NotFound for a link the topology does not hold as given, and
         Refused (nothing written) for a link whose two switches have another link between them
-        (the kernel finds a link by its two switches only) and for a link already declared down
+        (the kernel keeps one link in each direction between two switches, so here the two
+        directions are different cables and it refuses to cut or restore either) and for a link
+        already declared down
         (`down_reason` "declared": an injection, or a failure the control plane reported; the
         recovery at the end of this block would withdraw it). It then sends
         `POST /ndt/inject_link_failure` once. The kernel's refusals are Refused or NotFound
@@ -402,8 +404,10 @@ class Kernel:
             raise NotFound(f"no link {_link.name(ends)} in the topology", nothing_written=True)
         if other:
             raise Refused(f"{_link.name(ends)}: s{ends[0][0]} and s{ends[1][0]} have another "
-                          f"link between them ({', '.join(other)}), and the kernel finds a link "
-                          f"by its two switches only, so it could act on the other one",
+                          f"link between them ({', '.join(other)}), and the kernel keeps one link "
+                          f"in each direction between two switches (the first its topology file "
+                          f"lists), so here the two directions are different cables and it "
+                          f"refuses to cut or restore either",
                           nothing_written=True)
         if refuse_declared and declared:
             raise Refused(f"{_link.name(ends)} is already declared down: by an injection (another "
