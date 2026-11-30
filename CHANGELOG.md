@@ -41,9 +41,11 @@ repository.
 - **`ndt up p4 --app` refuses more packages at pre-flight** (rc 5, nothing started; see Fixed
   below). Run `make build` after every change to your `.p4`: where `p4c-bm2-ss` is installed, a
   `build/` that does not match the program is refused. (#62, #65, #113, #120)
-- **Requests the kernel now refuses:** a flow entry carrying a key the kernel does not send
-  (`400 malformed flow entry`, #133) and a link injection or recovery whose ports are not the
-  link's (`404`, #135). `/ndt/link_recovery_detected` no longer ends a failure made with
+- **Requests the kernel now refuses:** a flow entry carrying a key the kernel does not send, with a
+  value other than the controller's default (`400 malformed flow entry`; run on live bmv2 and
+  Open vSwitch fabrics on 2026-11-30, not on a package's pipeline, #133) and a call to
+  `/ndt/inject_link_failure` or `/ndt/inject_link_recovery` whose ports are not the link's (`404`,
+  #135). `/ndt/link_recovery_detected` no longer ends a failure made with
   `/ndt/inject_link_failure`; it answers `200` with `declaration_retained` (#88).
 - **Requests the P4 proxy now refuses** with `400`: a JSON boolean or float where a match number,
   an `OUTPUT` port, a `priority` or a `dpid` belongs, and a protocol, port or `OUTPUT` port its
@@ -59,6 +61,8 @@ repository.
    the graph. Unknown DPIDs log a warning and return an error instead of silently falling
    back to Ryu. Topology homogeneity is validated at load time.
 
+<!-- -->
+
 10. **Identity ifIndex→port mapping for all-bmv2 topologies**, skipping `ovs-vsctl`, which
     knows nothing about bmv2 interfaces. Decided lazily so it does not race the topology load.
 
@@ -70,11 +74,12 @@ repository.
 
 - On a bmv2 fabric each switch node of `/ndt/get_graph_data` carries the proxy's `flow_stats`, and
   a flow row of `/ndt/get_detected_flow_data` or `/ndt/get_detected_top_k_flow_data` whose path
-  crosses a switch with table rows the twin cannot read carries `path_unconfirmed_at`, naming those
-  switches in path order. (#110)
+  crosses a switch carries `path_unconfirmed_at`: the switches on the path whose table rows the
+  twin cannot read, in path order, or `[]` when there are none. (#110)
 - `GET /ndt/get_flow_dispatch_status?request_id=<id>` carries that request's own `failures`, each
   with `refused_by` (`switch`, `proxy` or `controller`) and the proxy's `outcome`, `reason` and
-  `remedy`, so a write refused after `200 queued` can be traced to its request. (#110)
+  `remedy`, each present only when the refuser said it, so a write refused after `200 queued` can
+  be traced to its request. (#110)
 
 #### P4 proxy and pipeline
 
@@ -118,7 +123,8 @@ repository.
   shows it in its `run` row, `--check` counts it as a problem, and the next `ndt up p4` rebuilds
   the fabric instead of reusing it. (#125)
 - A program started by hand from this checkout's `examples/` is reported by `ndt apps orphans` as
-  `hand-run: pid <pid>` and counted (`NOT CLEAN`); `ndt down` and `ndt up` warn about it without
+  `hand-run: pid <pid>` and counted (`N app(s) are running with nothing tracking them`, rc 1;
+  `orphans_verdict.sh` reads that as `NOT CLEAN`); `ndt down` and `ndt up` warn about it without
   stopping it, and `ndt status` shows it in a `hand-run` row. (#118, #130)
 - `stack.sh stop <name>...` stops only the named components (`kernel`, `p4_proxy`, `ryu`). (#119)
 
@@ -133,8 +139,8 @@ repository.
   `NoDetour` rather than guess. (#106)
 - **1.2.0**: `k.of.write(entry, op)` writes one OVS flow entry and raises a refusal by the
   controller or the P4 proxy instead of passing it as queued; `k.of.dispatch_status(request_id)`
-  reads the kernel's record. Not yet verified on a live fabric: tested only against an
-  in-process fake kernel. (#131)
+  reads the kernel's record. Run on live bmv2 (NDTwin's own pipeline and a package's pipeline) and
+  Open vSwitch fabrics on 2026-11-30. (#131)
 - **1.3.0**: `with k.link_down(link):` cuts a link between two switches for the length of the
   block and restores it when the block ends, also on an exception or Ctrl-C; `k.restore_link(link)`
   clears a cut that no block ended; `ndtwin.LinkNotRestored`; `Link.down_reason`. Run on a bmv2
@@ -154,6 +160,8 @@ repository.
     (C++ under both ctest and direct execution, plus the P4 proxy's Python tests), L2 API
     contract, L3 component contract, L4 OVS/P4 differential, and `stack.sh` orchestration
     that starts each mode in the order that mode requires.
+
+<!-- -->
 
 17. **The full test stack is green in both modes** (2026-07-31, first time). L0 build check and
     L1 unit tests (141 C++ tests under ctest and direct execution, plus six Python suites);
@@ -275,6 +283,8 @@ repository.
 5. **Fix data race and unbounded growth** in the ifIndex→ofport map (`operator[]` without
    holding the mutex, which also mapped every unknown port to 0).
 
+<!-- -->
+
 14. **Fix OVS switch liveness, which reported the whole fabric dead** (`pingWorker`). Two
     independent bugs, whose combined symptom was every node red in the Web GUI with
     `is_up: 0` while traffic was demonstrably flowing:
@@ -299,6 +309,8 @@ repository.
     30–150 W per switch (measured live: 33.5–147.6 W across the ten, unchanged across polls). The
     useful signal — 0 W when a switch is powered off — is unaffected. The neighbouring synthetic
     CPU (10–59%) and temperature (25–49 °C) values were already plausible.
+
+<!-- -->
 
 18. **Fix three lifecycle faults in FlowDispatcher** (`d5f5bfa`), which had no tests at all:
     `stop()` iterated and cleared `workers_` unlocked while `enqueue()` inserted under the mutex; a
@@ -405,9 +417,9 @@ repository.
 - A flow-table read the kernel cannot believe no longer reads as a switch with no rules: an
   unparseable reply, or an empty table from Ryu that took 0.5 s or more (Ryu's stats timeout). The
   twin keeps the switch's last known table and says it could not read it.
-- Requests to the controller, the P4 proxy and the simulation server are run as an argument
-  vector, not through a shell, so a quote in a request can no longer end the quoting
-  (FIXED-ISSUES B-2b, B-4).
+- Flow, group and meter writes to the controller or the P4 proxy, and requests to the simulation
+  server, are run as an argument vector, not through a shell, so a quote in a request can no longer
+  end the quoting (FIXED-ISSUES B-2b, B-4).
 - `/ndt/link_recovery_detected` no longer brings back a link declared down through
   `/ndt/inject_link_failure`; only `/ndt/inject_link_recovery` ends an injected failure. (#88)
 - `/ndt/link_failure_detected` and `/ndt/link_recovery_detected` change nothing when the reverse
@@ -415,7 +427,7 @@ repository.
   (#109)
 - `/ndt/inject_link_failure` and `/ndt/inject_link_recovery` refuse ports that are not the link's
   with `404`, and the body names the link's real ports. A wrong port used to cut another
-  interface. (#135)
+  interface. Run on a bmv2 fabric on 2026-11-29; not run on an OVS fabric. (#135)
 - Both directions of a link are written under one lock, so an injection that lands between two
   link writes can no longer leave one direction up and the other declared down. (#96, #99)
 - The kernel handles SIGTERM, which `ndt down` sends, the way it handles Ctrl-C, and shuts down
@@ -445,7 +457,7 @@ repository.
 #### Examples
 
 - `energy_saving_sdk.py` catches every SDK error (`ndtwin.NDTwinError`), not only `WriteError`,
-  leaves the switch on and exits 1. (#66)
+  leaves the switch on and exits 1 (3 when another app holds `routing_lock`). (#66)
 
 #### Docs
 
