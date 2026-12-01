@@ -226,8 +226,7 @@ repository.
   window, not one read taken before it, beside the packets the interface sent. `twin models it but
   reports zero` is printed only when at least 5 samples were expected at the sampling rate in force;
   with fewer the line says there were too few packets for sampling to show, and where the rate is
-  not known it says so and does not judge. Not yet verified on a live fabric. The ratio and the exit
-  code are unchanged. (#155)
+  not known it says so and does not judge. The ratio and the exit code are unchanged. (#155)
 
 #### Examples
 
@@ -253,6 +252,13 @@ repository.
 - A documented feature checked only by unit tests says so (`Not yet verified on a live fabric`),
   and the link routes and `k.link_down` say what was run on a bmv2 fabric on 2026-11-29. (#138,
   #139)
+- A live run on a bmv2 fabric built from the public documents covered the host-facing lines of
+  `ndt check`, the power report under Mininet and the `knob baseline` row of `ndt status`. `ndt
+  check` judged busy host ports as consistent and printed no line in the old form. The power
+  report gave each switch's figure on the first read after bring-up and followed a switch going
+  off and on at once. `ndt status` read a hand-written host-count knob as `NOT RESTORED`,
+  including a hand-written copy of the count `ndt up p4 --app` wrote, and `ndt down` put the
+  earlier value back. (#NNN)
 
 ### Fixed
 
@@ -464,7 +470,7 @@ repository.
   while the knob is still the file that bring-up wrote, and otherwise reads `NOT RESTORED`, says
   that `ndt up p4 --app` wrote that count and the file has changed since, and makes
   `ndt status --check` fail. `ndt down` still puts the earlier value back over a byte-identical
-  copy. Not yet verified on a live fabric, and neither is the entry above. (#160)
+  copy. (#160)
 
 #### P4 proxy
 
