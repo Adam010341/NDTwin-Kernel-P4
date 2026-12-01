@@ -189,6 +189,10 @@ jobs:
         # points at the tool. The lane reports those files PROVED LESS only while every skip names one of
         # NDTWIN_TUTORIALS_DIR, NDTWIN_P4C or NDTWIN_P4DEV_VENV; a skip with another reason, a file in
         # which nothing passed, and a file that ran nothing all fail.
+        #
+        # The mutation-gate anchor check at the start of the lane is advisory here: this step does not
+        # set NDTWIN_GATE_ANCHORS, so a broken anchor is reported and does not fail the job; setting
+        # `NDTWIN_GATE_ANCHORS: strict` in this step's env makes it fail.
 
   # ===========================================================================
   # L0 + L1 again, optimised. Every other job builds Debug, so a break that only -O3 shows (a

@@ -11,6 +11,13 @@ Three kinds of file live here:
 The gates are this project's evidence that a test would notice the defect coming back. The rule
 they exist for: **a test nobody has seen fail is not delivered.**
 
+The gates are an optional, deeper check. The unit-test lane (`tools/test_workflow/l1_unit_tests.sh`)
+runs `check_gate_anchors.py` on every run, and so does CI through it, but there the anchor check only
+reports: an anchor that no longer resolves is printed with the count of cells not ok and does not
+fail the lane or CI. `NDTWIN_GATE_ANCHORS=strict` makes a broken anchor fail the lane; set it
+before you run the gates. `NDTWIN_GATE_ANCHORS=off` skips the check. What an anchor is, and how
+to check and repair one, is in §1 and §2 below.
+
 ## Wiring a new mutation gate
 
 Writing the script is not wiring it. Four things have to be true, and each one has cost us
