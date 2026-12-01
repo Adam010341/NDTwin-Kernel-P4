@@ -746,6 +746,7 @@ OUT="$(drive 'app_knob_count_restore')"
 check "🔴 'ndt down' puts 128 back over a byte-identical copy" "128" "$(cat "$KNOB")"
 # `cp -p` of a copy taken right after the package's write: same bytes, ndt's own mtime.
 app_round
+sleep 0.02    # past one clock tick, so the hand writes get a later stamp than ndt's on any kernel
 cp -p "$KNOB" "$FIX/knob.as-app-wrote-it"
 knob 128
 cp -p "$FIX/knob.as-app-wrote-it" "$KNOB"
