@@ -237,7 +237,7 @@ repository.
 
 - The unit-test lane, and CI with it, only reports a mutation-gate anchor that no longer resolves:
   it prints how many cells are not ok, says the check is optional, and does not fail.
-  `NDTWIN_GATE_ANCHORS=strict` makes it fail the lane, and `off` skips the check. (#NNN)
+  `NDTWIN_GATE_ANCHORS=strict` makes it fail the lane, and `off` skips the check. (#163)
 
 #### Docs
 
