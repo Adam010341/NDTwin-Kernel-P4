@@ -460,7 +460,7 @@ repository.
   while the knob is still the file that bring-up wrote, and otherwise reads `NOT RESTORED`, says
   that `ndt up p4 --app` wrote that count and the file has changed since, and makes
   `ndt status --check` fail. `ndt down` still puts the earlier value back over a byte-identical
-  copy. (#NNN)
+  copy. Not yet verified on a live fabric, and neither is the entry above. (#160)
 
 #### P4 proxy
 
