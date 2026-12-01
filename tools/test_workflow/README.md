@@ -142,10 +142,12 @@ gRPC **client**, so Mininet starts first. `stack.sh up` follows the right order 
 
 The kernel is started last, with `--mode mininet --topology <topology file> --no-ai` (both data
 planes run under `mode=mininet`; the topology file decides OVS versus bmv2), and only after
-discovery has finished. The reason is that `TopologyAndFlowMonitor::run()` pulls
-`/v1.0/topology/*` and the destination paths **once** at start-up and then stops, with no retry:
-whatever the control plane does not know at that moment, the kernel never learns. The symptom of
-starting it too early is `up=0 enabled=0`, which does not heal by itself.
+discovery has finished, so that its first view of the fabric is already complete. The kernel does
+keep reading the control plane after it starts: `/v1.0/topology/*` every 5 s for its first 90 s
+and every 30 s after that, and the destination paths every 5 s until it has some and every 60 s
+after that. A kernel started too early therefore catches up by itself, but until it does it shows
+what the control plane had not yet reported as `up=0 enabled=0`, and `get_path_switch_count`
+answers `Path not found` for the host pairs it has no destination path for.
 
 **The wait polls the control plane; it does not sleep for a fixed time.** What matters is whether
 discovery has finished, and the expected values are computed from the topology file:
