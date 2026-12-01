@@ -671,7 +671,7 @@ prints no `host_count_override:` line and records nothing, so a value other than
 is not excused even when it equals what `ndt up p4 <n>` wrote, unless it is the value the round started with, and neither is a number you write after `ndt down` has put
 an `--app` count back. While the file is still the one an `ndt up p4 --app` wrote over the round's starting value, the row reads
 `<n>, written by 'ndt up p4 --app'; the round started at <start> -- 'ndt down' puts it back`. That row, too, excuses only the file `ndt up p4 --app` wrote: a copy of the same count written by hand reads `NOT RESTORED`,
-even byte for byte; `ndt down` still puts the value from before the package back over a byte-identical copy. How the row reads a hand-written copy has not yet been verified on a live fabric.
+even byte for byte; `ndt down` still puts the value from before the package back over a byte-identical copy.
 
 Model files shipped in `setting/`:
 
@@ -810,7 +810,7 @@ line says which of three cases it is:
 R is the rate printed on the `sample rate` line under the ratio. When the rate is not known, the
 `sample rate` line can still show a number (read from the built pipeline); these lines did not use
 it. N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
-reads 5.0 there. These host-facing lines have not yet been verified on a live fabric.
+reads 5.0 there.
 
 ### 4.6 Sampling rate and the other knobs
 

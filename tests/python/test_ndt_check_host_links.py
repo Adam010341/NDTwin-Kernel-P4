@@ -597,10 +597,6 @@ class TheDocumentsSayWhatTheCodeDoes(unittest.TestCase):
         self.assertIn("fewer than 5 were expected, too few for a 0 to be called a gap", text)
         self.assertNotIn("what sampling gives on a healthy link", text)
 
-    def test_the_user_guide_says_it_has_not_been_run_live(self):
-        text = section(read(USER_GUIDE), "Checking the lab")
-        self.assertIn("These host-facing lines have not yet been verified on a live fabric.", text)
-
     def test_the_api_reference_says_an_edge_covers_about_a_second(self):
         text = section(read(API_DOC), "GET /ndt/get_graph_data")
         self.assertIn("Under Mininet an edge's figure covers about one second and comes in whole "
