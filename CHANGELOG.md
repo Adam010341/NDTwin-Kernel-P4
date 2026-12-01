@@ -259,6 +259,9 @@ repository.
   off and on at once. `ndt status` read a hand-written host-count knob as `NOT RESTORED`,
   including a hand-written copy of the count `ndt up p4 --app` wrote, and `ndt down` put the
   earlier value back. (#161)
+- The troubleshooting row for flows without paths and the test-workflow README no longer say the
+  kernel reads the controller once at start. It re-reads the topology and the destination paths
+  for its whole run, so what the controller reports late shows up by itself. (#162)
 
 ### Fixed
 
