@@ -393,7 +393,9 @@ l1_check_test_tmpdirs() {
 #   report    (also unset or empty) run the checker and print its result. Cells not ok, or a checker
 #             that could not check (exit 2, cells NOT CHECKED AT ALL, or no summary line at all), get
 #             one line that says so, says the check is optional, and returns 0.
-#   strict    a non-zero exit of the checker fails the lane. Set it before running the gates.
+#   strict    a non-zero exit of the checker fails the lane. Only this lane reads the setting: run the
+#             lane with it (or run tests/shell/check_gate_anchors.py HEAD yourself) before relying on a
+#             gate's result.
 #   off       the checker is not run; one line says so.
 #   any other value is said to be not understood and checked strictly: an unknown setting must not
 #             quietly weaken a check someone asked for.
@@ -430,7 +432,7 @@ l1_check_gate_anchors() {
             echo "${Y}gate anchors: $notok of $total cells not ok${N} $advice"
         else
             echo "${Y}gate anchors not checked${N}: the anchor checker could not check every gate" \
-                 "(exit $rc; $blind of $total cells NOT CHECKED AT ALL, $notok not ok) $advice"
+                 "(exit $rc; $notok of $total cells not ok, $blind of them NOT CHECKED AT ALL) $advice"
         fi
     else
         echo "${Y}gate anchors not checked${N}: the anchor checker could not check, it stopped" \

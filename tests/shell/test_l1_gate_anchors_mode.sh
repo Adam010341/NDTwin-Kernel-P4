@@ -56,6 +56,10 @@ has() {
 hasnt() {
     if grep -qE -- "$2" <<<"$3"; then check "$1" "no line matching /$2/" "$3"; else check "$1" yes yes; fi
 }
+# hasf <what> <string> <text> -- a fixed string, for text such as a path that must not be read as a regex.
+hasf() {
+    if grep -qF -- "$2" <<<"$3"; then check "$1" yes yes; else check "$1" "a line containing '$2'" "$3"; fi
+}
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -116,7 +120,7 @@ has   "report, 3 cells not ok: names the count" '3 of 166 cells not ok' "$OUT"
 has   "report, 3 cells not ok: says the check is optional" 'optional' "$OUT"
 has   "report, 3 cells not ok: says it did not fail the lane" 'did not fail the lane' "$OUT"
 has   "report, 3 cells not ok: says it matters only to someone who runs the gates" 'only .*runs? the mutation gates' "$OUT"
-has   "report, 3 cells not ok: names the log" "$LOG" "$OUT"
+hasf  "report, 3 cells not ok: names the log" "$LOG" "$OUT"
 has   "report, 3 cells not ok: says how to make it strict" 'NDTWIN_GATE_ANCHORS=strict' "$OUT"
 hasnt "report, 3 cells not ok: cannot be read as a pass" 'gate anchors ok|PASS' "$OUT"
 hasnt "report, 3 cells not ok: cannot be read as a failure" 'FAIL' "$OUT"
@@ -126,7 +130,8 @@ stub 2 "$BLIND_TEXT"
 run_fn "$REPO" "$LOG" report
 check "report, checker exit 2 (could not read a gate): returns 0" 0 "$RC"
 has   "report, checker exit 2: says it could not check" 'could not check' "$OUT"
-has   "report, checker exit 2: names the cells it could not check" '2 of 166 cells NOT CHECKED AT ALL' "$OUT"
+hasf  "report, checker exit 2: the count of cells not ok, and how many of them were not checked" \
+      '(exit 2; 6 of 166 cells not ok, 2 of them NOT CHECKED AT ALL)' "$OUT"
 has   "report, checker exit 2: says optional and did not fail the lane" 'optional.*did not fail the lane' "$OUT"
 has   "report, checker exit 2: says how to make it strict" 'NDTWIN_GATE_ANCHORS=strict' "$OUT"
 hasnt "report, checker exit 2: does not read as a count of broken anchors only" 'cells not ok --' "$OUT"
@@ -135,14 +140,18 @@ hasnt "report, checker exit 2: cannot be read as a pass or a failure" 'gate anch
 stub 1 "$BLIND1_TEXT"
 run_fn "$REPO" "$LOG" report
 check "report, exit 1 with cells NOT CHECKED AT ALL: returns 0" 0 "$RC"
-has   "report, exit 1 with cells NOT CHECKED AT ALL: says it could not check them" 'could not check.*2 of 166 cells NOT CHECKED AT ALL' "$OUT"
+has   "report, exit 1 with cells NOT CHECKED AT ALL: says it could not check them" \
+      'could not check.*\(exit 1; 2 of 166 cells not ok, 2 of them NOT CHECKED AT ALL\)' "$OUT"
 
 stub crash ""
 run_fn "$REPO" "$LOG" report
 check "report, checker crashes with no summary: returns 0" 0 "$RC"
 has   "report, checker crashes: says it could not check" 'could not check' "$OUT"
 has   "report, checker crashes: says it stopped without a result, with its exit code" 'without a result \(exit 1\)' "$OUT"
-has   "report, checker crashes: names the log" "$LOG" "$OUT"
+hasf  "report, checker crashes: names the log" "$LOG" "$OUT"
+has   "report, checker crashes: says the check is optional and did not fail the lane" \
+      'optional.*did not fail the lane' "$OUT"
+hasf  "report, checker crashes: says how to make it strict" 'NDTWIN_GATE_ANCHORS=strict' "$OUT"
 hasnt "report, checker crashes: cannot be read as a pass or a failure" 'gate anchors ok|PASS|FAIL' "$OUT"
 
 echo
@@ -151,7 +160,7 @@ echo "=== strict: today's behaviour ==="
 stub 1 "$NOTOK_TEXT"
 run_fn "$REPO" "$LOG" strict
 check "strict, checker exits 1: returns 1 (the lane counts a failure)" 1 "$RC"
-has   "strict, checker exits 1: the red line" "^gate anchors FAILED \(see $LOG\)\$" "$OUT"
+check "strict, checker exits 1: the red line" "gate anchors FAILED (see $LOG)" "$(head -1 <<<"$OUT")"
 has   "strict, checker exits 1: the summary line under it, indented" '^  163/166 cells ok' "$OUT"
 hasnt "strict, checker exits 1: no advisory wording" 'optional' "$OUT"
 
@@ -159,6 +168,13 @@ stub crash ""
 run_fn "$REPO" "$LOG" strict
 check "strict, checker crashes: returns 1" 1 "$RC"
 has   "strict, checker crashes: the red line" '^gate anchors FAILED' "$OUT"
+
+stub 2 "$BLIND_TEXT"
+run_fn "$REPO" "$LOG" strict
+check "strict, checker exit 2 (could not read a gate): returns 1" 1 "$RC"
+check "strict, checker exit 2: the red line" "gate anchors FAILED (see $LOG)" "$(head -1 <<<"$OUT")"
+has   "strict, checker exit 2: the count line under it, indented" '^  160/166 cells ok' "$OUT"
+hasnt "strict, checker exit 2: no advisory wording" 'optional' "$OUT"
 
 stub 0 "$OK_TEXT"
 run_fn "$REPO" "$LOG" strict
@@ -186,6 +202,12 @@ has   "unknown value: says it checks strictly" 'checking strictly' "$OUT"
 has   "unknown value, checker exits 1: the red line" '^gate anchors FAILED' "$OUT"
 check "unknown value: the checker was invoked" yes "$(ran_stub)"
 
+stub 2 "$BLIND_TEXT"
+run_fn "$REPO" "$LOG" lenient
+check "unknown value, checker exit 2: returns 1 (checked strictly)" 1 "$RC"
+has   "unknown value, checker exit 2: the red line" '^gate anchors FAILED' "$OUT"
+has   "unknown value, checker exit 2: the count line under it, indented" '^  160/166 cells ok' "$OUT"
+
 stub 0 "$OK_TEXT"
 run_fn "$REPO" "$LOG" STRICT
 check "unknown value (wrong case), checker exits 0: returns 0" 0 "$RC"
@@ -202,6 +224,16 @@ has   "unset NDTWIN_GATE_ANCHORS: the advisory line" '3 of 166 cells not ok.*opt
 stub 1 "$NOTOK_TEXT"
 run_fn "$REPO" "$LOG" ""
 check "an empty setting, checker exits 1: returns 0 (report)" 0 "$RC"
+
+stub 1 "$NOTOK_TEXT"
+OUT="$(NDTWIN_GATE_ANCHORS= l1_check_gate_anchors "$REPO" "$LOG" 2>&1)"; RC=$?
+check "NDTWIN_GATE_ANCHORS set but empty in the environment, checker exits 1: returns 0 (report)" 0 "$RC"
+has   "NDTWIN_GATE_ANCHORS set but empty: the advisory line" '3 of 166 cells not ok.*optional' "$OUT"
+
+stub 1 "$NOTOK_TEXT"
+OUT="$(NDTWIN_GATE_ANCHORS=off l1_check_gate_anchors "$REPO" "$LOG" strict 2>&1)"; RC=$?
+check "argument strict over environment off: the checker is invoked" yes "$(ran_stub)"
+check "argument strict over environment off, checker exits 1: returns 1" 1 "$RC"
 
 stub 1 "$NOTOK_TEXT"
 OUT="$(NDTWIN_GATE_ANCHORS=strict l1_check_gate_anchors "$REPO" "$LOG" 2>&1)"; RC=$?

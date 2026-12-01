@@ -13,10 +13,12 @@ they exist for: **a test nobody has seen fail is not delivered.**
 
 The gates are an optional, deeper check. The unit-test lane (`tools/test_workflow/l1_unit_tests.sh`)
 runs `check_gate_anchors.py` on every run, and so does CI through it, but there the anchor check only
-reports: an anchor that no longer resolves is printed with the count of cells not ok and does not
-fail the lane or CI. `NDTWIN_GATE_ANCHORS=strict` makes a broken anchor fail the lane; set it
-before you run the gates. `NDTWIN_GATE_ANCHORS=off` skips the check. What an anchor is, and how
-to check and repair one, is in §1 and §2 below.
+reports: when anchors no longer resolve, the lane prints how many cells are not ok and the path of
+the checker's log, and does not fail the lane or CI. Only the lane reads `NDTWIN_GATE_ANCHORS`.
+Before you rely on a gate's result, run the lane with `NDTWIN_GATE_ANCHORS=strict`, which makes a
+broken anchor fail it, or run `python3 tests/shell/check_gate_anchors.py HEAD` yourself.
+`NDTWIN_GATE_ANCHORS=off` skips the check. What the checker counts, with two anchors that broke and
+how they were found, is in §1; checking anchors with the checker from the same rev is in §2.
 
 ## Wiring a new mutation gate
 
