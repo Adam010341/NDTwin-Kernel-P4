@@ -233,6 +233,12 @@ repository.
 - The energy-saving README runs its pings at fifty a second (`-i 0.02`); at that rate the SDK app
   powered a switch off in 20 of 20 runs on 2026-11-13. (#104)
 
+#### Test tooling
+
+- The unit-test lane, and CI with it, only reports a mutation-gate anchor that no longer resolves:
+  it prints how many cells are not ok, says the check is optional, and does not fail.
+  `NDTWIN_GATE_ANCHORS=strict` makes it fail the lane, and `off` skips the check. (#163)
+
 #### Docs
 
 - `doc/2026-11-05_user-guide.md`: one English guide to installing, setting up and running a lab

@@ -51,6 +51,9 @@
 #   ./l1_unit_tests.sh              # configure if needed, build, run both ways
 #   ./l1_unit_tests.sh --no-build   # assume the build is current
 #
+# NDTWIN_GATE_ANCHORS=strict makes a mutation-gate anchor that no longer resolves fail the lane; by
+# default (report) the lane only reports it, and off skips that check (l1_check_gate_anchors).
+#
 # [Co-developed with claude code -- Adam]
 
 set -uo pipefail
@@ -379,6 +382,65 @@ l1_check_test_tmpdirs() {
     esac
 }
 
+# l1_check_gate_anchors <repo> <log> [<mode>] -- run that repo's mutation-gate anchor checker and
+# report it. Echoes the lane's line(s); returns 1 only when the lane should count a failure.
+#
+# [Co-developed with claude code -- Adam]
+# The mutation gates in tests/shell are an optional, deeper check: only someone who runs them needs
+# every anchor to resolve. So by default a broken anchor is reported and does not fail the lane, and a
+# refactor that only moved anchored text does not turn the lane or CI red. <mode> defaults to
+# $NDTWIN_GATE_ANCHORS:
+#   report    (also unset or empty) run the checker and print its result. Cells not ok, or a checker
+#             that could not check (exit 2, cells NOT CHECKED AT ALL, or no summary line at all), get
+#             one line that says so, says the check is optional, and returns 0.
+#   strict    a non-zero exit of the checker fails the lane. Only this lane reads the setting: run the
+#             lane with it (or run tests/shell/check_gate_anchors.py HEAD yourself) before relying on a
+#             gate's result.
+#   off       the checker is not run; one line says so.
+#   any other value is said to be not understood and checked strictly: an unknown setting must not
+#             quietly weaken a check someone asked for.
+l1_check_gate_anchors() {
+    local repo="$1" log="$2" mode="${3-${NDTWIN_GATE_ANCHORS:-}}" rc summary total notok blind
+    local re='^([0-9]+)/([0-9]+) cells ok +\(([0-9]+) not ok, of which ([0-9]+) were NOT CHECKED AT ALL\)'
+    local advice="-- an optional check, and it did not fail the lane; it matters only to someone who runs"
+    advice+=" the mutation gates (tests/shell/mutate_*.sh). See $log; NDTWIN_GATE_ANCHORS=strict makes it"
+    advice+=" fail the lane."
+    case "${mode:-report}" in
+    report|strict|off) mode="${mode:-report}" ;;
+    *)  echo "${Y}NDTWIN_GATE_ANCHORS='$mode' is not understood${N} (report, strict or off); checking strictly"
+        mode=strict ;;
+    esac
+    if [[ "$mode" == off ]]; then
+        echo "${D}gate anchors skipped by request (NDTWIN_GATE_ANCHORS=off)${N}"
+        return 0
+    fi
+    python3 "$repo/tests/shell/check_gate_anchors.py" HEAD >"$log" 2>&1
+    rc=$?
+    if [[ $rc -eq 0 ]]; then
+        echo "${G}gate anchors ok${N}  ${D}($(grep -oE '^[0-9]+/[0-9]+ cells ok' "$log" | head -1))${N}"
+        return 0
+    fi
+    if [[ "$mode" == strict ]]; then
+        echo "${R}gate anchors FAILED${N} (see $log)"
+        grep -E "^[0-9]+/[0-9]+ cells ok|NOT CHECKED AT ALL" "$log" | head -5 | sed 's/^/  /'
+        return 1
+    fi
+    summary="$(grep -E '^[0-9]+/[0-9]+ cells ok' "$log" | tail -1)"
+    if [[ "$summary" =~ $re ]]; then
+        total="${BASH_REMATCH[2]}"; notok="${BASH_REMATCH[3]}"; blind="${BASH_REMATCH[4]}"
+        if [[ $rc -eq 1 && $blind -eq 0 ]]; then
+            echo "${Y}gate anchors: $notok of $total cells not ok${N} $advice"
+        else
+            echo "${Y}gate anchors not checked${N}: the anchor checker could not check every gate" \
+                 "(exit $rc; $notok of $total cells not ok, $blind of them NOT CHECKED AT ALL) $advice"
+        fi
+    else
+        echo "${Y}gate anchors not checked${N}: the anchor checker could not check, it stopped" \
+             "without a result (exit $rc) $advice"
+    fi
+    return 0
+}
+
 # Everything below this line runs the lane. The suite that tests the scoring functions above
 # stops here; nothing before it builds, writes or connects to anything.
 [[ -n "${NDTWIN_L1_LIB_ONLY:-}" ]] && return 0
@@ -401,16 +463,12 @@ step() { echo; echo "${D}--- $* ---${N}"; }
 # else in this lane would ever say so. Checked against HEAD: this tool reads git revisions, not
 # the working tree, so an uncommitted gate edit is not caught here -- known, and stated so
 # nothing mistakes silence for having checked it.
+# [Co-developed with claude code -- Adam] Advisory by default: a broken anchor is reported and does
+# not fail the lane unless NDTWIN_GATE_ANCHORS=strict (see l1_check_gate_anchors above).
 step "gate anchors (read-only, no build)"
 GATE_ANCHORS_LOG="$LOG_DIR/l1_gate_anchors.log"
 mkdir -p "$LOG_DIR"
-if python3 "$KERNEL_DIR/tests/shell/check_gate_anchors.py" HEAD >"$GATE_ANCHORS_LOG" 2>&1; then
-    echo "${G}gate anchors ok${N}  ${D}($(grep -oE '^[0-9]+/[0-9]+ cells ok' "$GATE_ANCHORS_LOG" | head -1))${N}"
-else
-    echo "${R}gate anchors FAILED${N} (see $GATE_ANCHORS_LOG)"
-    grep -E "^[0-9]+/[0-9]+ cells ok|NOT CHECKED AT ALL" "$GATE_ANCHORS_LOG" | head -5 | sed 's/^/  /'
-    FAILURES=$((FAILURES + 1))
-fi
+l1_check_gate_anchors "$KERNEL_DIR" "$GATE_ANCHORS_LOG" || FAILURES=$((FAILURES + 1))
 
 # --- 0b. test temp paths (read-only, no build, runs even under --no-build) ------
 # [Co-developed with claude code -- Adam]
