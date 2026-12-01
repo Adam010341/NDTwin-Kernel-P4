@@ -258,7 +258,7 @@ repository.
   report gave each switch's figure on the first read after bring-up and followed a switch going
   off and on at once. `ndt status` read a hand-written host-count knob as `NOT RESTORED`,
   including a hand-written copy of the count `ndt up p4 --app` wrote, and `ndt down` put the
-  earlier value back. (#NNN)
+  earlier value back. (#161)
 
 ### Fixed
 
