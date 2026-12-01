@@ -21,6 +21,9 @@
 # N26-N36 cover the note's stamp and command: the note excuses ndt's own write only while the knob
 # file is still the one that write left, and the row names the command that wrote it.
 #
+# N37-N49 cover the same for the --app record: its row excuses the package's count only while the
+# knob is still the file that write left, and `ndt down` still goes by the bytes.
+#
 # 🔴 TWO DIRECTIONS. The mutations marked (widening) stay GREEN where the suite requires RED:
 # one warns whenever the value is not 4, which is on through every legitimate 128-host round;
 # one reports no baseline as a match; one makes the no-baseline value a --check problem, which
@@ -424,6 +427,143 @@ m=$(mutant n36 "$NDT" \
     '    [[ -n "$UPW_N" ]] && UPW_STAMP="$(knob_stamp)"')
 report "N36 (widening): the put-back stamps every note afresh" "$m" \
        "🔴 a hand-written 4 put back by a rollback is still NOT RESTORED"
+
+# --- the --app row excuses the file 'ndt up p4 --app' wrote, not a copy of its bytes -----------
+#
+# [Co-developed with claude code -- Adam]
+# The --app record used to excuse any knob byte-identical to the package's write. It now carries
+# the knob's stamp, and the row asks for it. Section 18.
+
+# 🔴 The fix itself: the bytes alone excuse the knob again.
+m=$(mutant n37 "$NDT" \
+    '            if app_knob_count_stamp_holds; then' \
+    '            if true; then')
+report "N37: the --app row excuses a hand-written copy of the bytes" "$m" \
+       "🔴 a hand-written copy of the package's count is NOT RESTORED"
+
+# The stamp never matches: the package's own untouched write turns red.
+m=$(mutant n38 "$NDT" \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        [[ "$(knob_stamp)" == "$stamp" ]]' \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        false')
+report "N38: the --app record's stamp never matches" "$m" \
+       "🔴 the package's own write, untouched, is the --app row"
+# The same mutation against the cells of a claim taken over the --app fabric, where the record is
+# the only witness: the row and the rc both go.
+m=$(mutant n38b "$NDT" \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        [[ "$(knob_stamp)" == "$stamp" ]]' \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        false')
+report "N38b: the --app record's stamp never matches (claim over --app, the row)" "$m" \
+       "🔴 claim over --app, untouched: the --app row"
+m=$(mutant n38c "$NDT" \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        [[ "$(knob_stamp)" == "$stamp" ]]' \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        false')
+report "N38c: the --app record's stamp never matches (claim over --app, the rc)" "$m" \
+       "🔴 claim over --app, untouched: --check stays green"
+
+# The record's stamp ignored: every record falls back to its file's time in seconds, which cannot
+# tell the package's write from a hand write a moment later.
+m=$(mutant n39 "$NDT" \
+    '    stamp="$(sed -n '"'s/^stamp=//p'"' "$rec" 2>/dev/null | head -1)"' \
+    '    stamp=""')
+report "N39: the --app record's stamp is ignored (seconds only)" "$m" \
+       "🔴 a hand write in the same second is NOT RESTORED"
+
+# The stamp is never recorded.
+m=$(mutant n40 "$NDT" \
+    "    printf 'wrote=%s\\nstamp=%s\\nbefore=%s\\n' \"\$n\" \"\$(knob_stamp)\" \"\$before\" > \"\$rec\" 2>/dev/null || return 0" \
+    "    printf 'wrote=%s\\nbefore=%s\\n' \"\$n\" \"\$before\" > \"\$rec\" 2>/dev/null || return 0")
+report "N40: the --app record carries no stamp" "$m" \
+       "🔴 the --app record carries the knob's stamp"
+
+# A record from an older ndt (no stamp) never excuses the package's write.
+m=$(mutant n41 "$NDT" \
+    '    [[ "$at" =~ ^[0-9]+$ && "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))' \
+    '    false')
+report "N41: an old --app record never excuses the package's write" "$m" \
+       "🔴 an old record over the untouched file is the --app row"
+m=$(mutant n41b "$NDT" \
+    '    [[ "$at" =~ ^[0-9]+$ && "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))' \
+    '    false')
+report "N41b: an old --app record never excuses the package's write (the rc)" "$m" \
+       "🔴 and --check stays green under the old record"
+
+# (widening) An old record always excuses: a later hand write passes.
+m=$(mutant n42 "$NDT" \
+    '    [[ "$at" =~ ^[0-9]+$ && "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))' \
+    '    true')
+report "N42 (widening): an old --app record excuses a later hand write" "$m" \
+       "🔴 an old record over a file written later is NOT RESTORED"
+
+# A refused bring-up puts the package's write back and leaves the record's old stamp: the round
+# in progress turns into a hand edit.
+m=$(mutant n43 "$NDT" \
+    '    up_wrote_put_back
+    app_knob_count_restamp' \
+    '    up_wrote_put_back')
+report "N43: a rollback does not stamp the package's write afresh" "$m" \
+       "🔴 the package's write is the --app row again"
+m=$(mutant n43b "$NDT" \
+    '    up_wrote_put_back
+    app_knob_count_restamp' \
+    '    up_wrote_put_back')
+report "N43b: a rollback does not stamp the package's write afresh (the rc)" "$m" \
+       "🔴 and --check stays green after the rollback"
+
+# (widening) A record that held by its bytes only counts as held: a hand-written copy put back by a
+# refused bring-up is stamped afresh and excused.
+m=$(mutant n44 "$NDT" \
+    '    app_knob_count_holds && app_knob_count_stamp_holds && APP_COUNT_HELD=1' \
+    '    app_knob_count_holds && APP_COUNT_HELD=1')
+report "N44 (widening): a rollback excuses a record held only by its bytes" "$m" \
+       "🔴 a hand-written copy put back by a rollback is still NOT RESTORED"
+
+# (widening) The same, from the other end: the put-back stamps any record afresh.
+m=$(mutant n45 "$NDT" \
+    '    if [[ -n "$APP_COUNT_HELD" && -f "$rec" ]]; then' \
+    '    if [[ -f "$rec" ]]; then')
+report "N45 (widening): the put-back stamps every --app record afresh" "$m" \
+       "🔴 a hand-written copy put back by a rollback is still NOT RESTORED"
+
+# The row says nothing about the --app write when no up_wrote line names it.
+m=$(mutant n46 "$NDT" \
+    '        elif [[ "$now" == "$(sed -n '"'s/^wrote=//p'"' "$(app_knob_count_path)" 2>/dev/null | head -1)" ]] &&' \
+    '        elif false &&')
+report "N46: a claim over --app, then a hand copy: no word of the --app write" "$m" \
+       "🔴 saying 'ndt up p4 --app' wrote that count and the file changed since"
+
+# (widening) The sentence about a changed file is said over the file the package wrote.
+m=$(mutant n47 "$NDT" \
+    '             ! { app_knob_count_holds && app_knob_count_stamp_holds; }; then' \
+    '             true; then')
+report "N47 (widening): 'the file has changed since' said of the untouched file" "$m" \
+       "🔴 without saying the file has changed"
+
+# (widening) The --app row whenever the record holds, also when its copy of the value before the
+# package is gone and `ndt down` could not put the round's start back.
+m=$(mutant n49 "$NDT" \
+    '        if app_knob_count_holds && [[ "$(round_start_host_count)" == "$base" ]]; then' \
+    '        if app_knob_count_holds; then')
+report "N49 (widening): the --app row although the round's start cannot be put back" "$m" \
+       "🔴 the untouched file with the record's before gone is NOT RESTORED"
+
+# `ndt down` stops putting the value back over a byte-identical copy (the stamp asked there too).
+m=$(mutant n48 "$NDT" \
+    '    if ! app_knob_count_holds; then' \
+    '    if ! { app_knob_count_holds && app_knob_count_stamp_holds; }; then')
+report "N48: 'ndt down' leaves a byte-identical copy of the package's count" "$m" \
+       "🔴 'ndt down' puts 128 back over a byte-identical copy"
 
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)

@@ -3080,6 +3080,7 @@ knob_restore() {
     fi
     warn "host_count_override put back to $KNOB_ENTRY (it read $now): $why"
     up_wrote_put_back
+    app_knob_count_restamp
     KNOB_SAVED=""
     return 0
 }
@@ -3097,9 +3098,17 @@ knob_restore() {
 # Put back, rather than excused at release: the guard exists because the next round reads the
 # file, and a knob left at the package's count would size that round's `ndt up p4`.
 #
-#     .test_run/host_count_override.app          wrote=<n>, before=absent|<path of .before>
+#     .test_run/host_count_override.app          wrote=<n>, before=absent|<path of .before>,
+#                                                stamp=<the knob's knob_stamp right after that write>
 #     .test_run/host_count_override.app.before   the knob's bytes before the first app write
 #     .test_run/host_count_override.app.wrote    the knob's bytes right after the last app write
+#
+# [Co-developed with claude code -- Adam]
+# The stamp is for `ndt status` only (app_knob_count_stamp_holds): its row excuses the package's
+# count only while the knob is still the file the package's write left, so a copy of the same
+# bytes written by hand reads NOT RESTORED. Everything else here -- `ndt down`'s put-back, a claim,
+# release -- goes by the bytes: putting the value before the package back over a byte-identical
+# copy loses nothing the user wrote, and is the restore the NOT RESTORED row asks for.
 #
 # 🔴 BYTES, NOT THE NUMBER, the rule knob_restore states: the knob is put back only when it is
 # still byte for byte what the package wrote. A knob changed since -- by hand, deleted (whose
@@ -3132,6 +3141,27 @@ host_count_from_file() {
 app_knob_count_holds() {
     local rec; rec="$(app_knob_count_path)"
     [[ -f "$rec" && -f "$rec.wrote" ]] && cmp -s "$rec.wrote" "$(knob_path)" 2>/dev/null
+}
+
+# app_knob_count_stamp_holds -- true while the knob still carries the stamp the record took right
+# after the package's write (knob_stamp): the same file, not a copy of its bytes written since.
+#
+# [Co-developed with claude code -- Adam]
+# A record from an older ndt has no stamp and no time of its own; the record file's modification
+# time stands in for it (it is written right after the knob, and only ever copied with `cp -p`
+# since), under up_wrote_holds' rule for an old note: the knob's change time, in seconds, must not
+# be later than that.
+app_knob_count_stamp_holds() {
+    local rec stamp at ct
+    rec="$(app_knob_count_path)"
+    stamp="$(sed -n 's/^stamp=//p' "$rec" 2>/dev/null | head -1)"
+    if [[ -n "$stamp" ]]; then
+        [[ "$(knob_stamp)" == "$stamp" ]]
+        return
+    fi
+    at="$(stat -c '%Y' -- "$rec" 2>/dev/null)"
+    ct="$(stat -c '%Z' -- "$(knob_path)" 2>/dev/null)"
+    [[ "$at" =~ ^[0-9]+$ && "$ct" =~ ^[0-9]+$ ]] && (( ct <= at ))
 }
 
 # round_start_host_count -- what a round that starts now starts from: the knob's value, unless
@@ -3168,7 +3198,7 @@ app_knob_count_note() {
     fi
     [[ -n "$before" ]] || return 0
     cp -p "$(knob_path)" "$rec.wrote" 2>/dev/null || return 0
-    printf 'wrote=%s\nbefore=%s\n' "$n" "$before" > "$rec" 2>/dev/null || return 0
+    printf 'wrote=%s\nstamp=%s\nbefore=%s\n' "$n" "$(knob_stamp)" "$before" > "$rec" 2>/dev/null || return 0
 }
 
 # app_knob_count_forget -- a host count the user typed replaces whatever an app package did.
@@ -3180,19 +3210,41 @@ app_knob_count_forget() {
 
 # app_knob_count_snapshot / app_knob_count_put_back -- the record's half of knob_snapshot and
 # knob_restore: the three files as they were before this run, or "there were none".
+#
+# [Co-developed with claude code -- Adam]
+# The record's stamp follows up_wrote's rule (UPW_HELD). A record that still held the knob, bytes
+# and stamp, before this run (APP_COUNT_HELD) is stamped afresh by app_knob_count_restamp once
+# knob_restore has put those bytes back: putting the file back changes its change time, and the
+# knob holds the package's write again. A record that did not hold (the bytes were written by hand)
+# keeps its old stamp, so a rollback does not turn the hand edit into the package's write.
 APP_COUNT_SAVED=""   # "" not taken;  "(absent)" there was no record;  else the copy's directory
+APP_COUNT_HELD=""
 app_knob_count_snapshot() {
     local rec d f
     rec="$(app_knob_count_path)"
     d="$rec.pre-up"
     rm -rf "$d" 2>/dev/null
-    APP_COUNT_SAVED="(absent)"
+    APP_COUNT_SAVED="(absent)"; APP_COUNT_HELD=""
     [[ -f "$rec" ]] || return 0
     mkdir -p "$d" 2>/dev/null || { APP_COUNT_SAVED=""; return 0; }
     for f in "$rec" "$rec.before" "$rec.wrote"; do
         [[ -e "$f" ]] && cp -p "$f" "$d/" 2>/dev/null
     done
     APP_COUNT_SAVED="$d"
+    app_knob_count_holds && app_knob_count_stamp_holds && APP_COUNT_HELD=1
+    return 0
+}
+# app_knob_count_restamp -- after knob_restore has put the bytes back: a record that held before
+# this run takes the knob's new stamp.
+app_knob_count_restamp() {
+    local rec tmp
+    rec="$(app_knob_count_path)"
+    if [[ -n "$APP_COUNT_HELD" && -f "$rec" ]]; then
+        tmp="$rec.ndt.$$"
+        { grep -v '^stamp=' "$rec"; printf 'stamp=%s\n' "$(knob_stamp)"; } > "$tmp" 2>/dev/null \
+            && mv -f "$tmp" "$rec" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+    fi
+    APP_COUNT_HELD=""
     return 0
 }
 app_knob_count_put_back() {
@@ -8639,9 +8691,14 @@ knob_row() {
         # `ndt up p4 --app` wrote, and the value before it is the round's start: a round in
         # progress that `ndt down` puts back. Asked of the record rather than up_wrote, because a
         # claim taken over a live --app fabric writes the baseline without an up_wrote line.
+        # [Co-developed with claude code -- Adam] The bytes alone do not excuse it: the file must
+        # still carry the stamp the record took after that write (app_knob_count_stamp_holds), or
+        # a copy of the package's count written by hand would pass as the package's.
         if app_knob_count_holds && [[ "$(round_start_host_count)" == "$base" ]]; then
-            printf '  %-14s %s\n' "knob baseline" "${Y}$now, written by 'ndt up p4 --app'; the round started at $base -- 'ndt down' puts it back${N}"
-            return 0
+            if app_knob_count_stamp_holds; then
+                printf '  %-14s %s\n' "knob baseline" "${Y}$now, written by 'ndt up p4 --app'; the round started at $base -- 'ndt down' puts it back${N}"
+                return 0
+            fi
         fi
         upw="$(round_baseline_field up_wrote)"
         upat="$(round_baseline_field up_wrote_at)"
@@ -8669,6 +8726,13 @@ knob_row() {
         # and the knob on something else, somebody edited the file by hand after `ndt up`.
         if [[ -n "$upw" && "$now" == "$upw" ]]; then
             printf '  %-14s %s\n' "" "'$upby' wrote $upw at ${upat:-?} this round, but the file has changed since; only the file ndt wrote is excused, even when the number is the same"
+        # [Co-developed with claude code -- Adam] A claim taken over a live --app fabric records no
+        # up_wrote line: the --app record is then the only one that knows ndt wrote this count.
+        # Said only when the file is no longer that write; a record whose `before` is not the
+        # round's start, over the untouched file, gets no sentence about a change.
+        elif [[ "$now" == "$(sed -n 's/^wrote=//p' "$(app_knob_count_path)" 2>/dev/null | head -1)" ]] &&
+             ! { app_knob_count_holds && app_knob_count_stamp_holds; }; then
+            printf '  %-14s %s\n' "" "'ndt up p4 --app' wrote $now, but the file has changed since; only the file ndt wrote is excused, even when the count is the package's"
         elif [[ -n "$upw" ]]; then
             printf '  %-14s %s\n' "" "'$upby' wrote $upw this round; $now is neither that nor the value the round started with"
         fi

@@ -456,10 +456,15 @@ repository.
   earlier `ndt up p4 <n>` wrote in the round, once the file is no longer the one that command
   wrote, nor a number written by hand after `ndt down` has put back the count an
   `ndt up p4 --app` wrote: such a value, other than the round's starting value, reads
-  `NOT RESTORED` and `ndt status --check` fails. While an `--app` record is in force, the row still
-  compares only the file's bytes until `ndt down`. While the knob is still the file `ndt up p4`
+  `NOT RESTORED` and `ndt status --check` fails. While the knob is still the file `ndt up p4`
   wrote, the `knob baseline` row names the `ndt up` command that wrote it, not
   `ndt up p4 <current value>`. (#158)
+- `ndt status` no longer excuses a copy of the count an `ndt up p4 --app` wrote that was written
+  by hand afterwards, even byte for byte: the `knob baseline` row shows the `--app` warning only
+  while the knob is still the file that bring-up wrote, and otherwise reads `NOT RESTORED`, says
+  that `ndt up p4 --app` wrote that count and the file has changed since, and makes
+  `ndt status --check` fail. `ndt down` still puts the earlier value back over a byte-identical
+  copy. Not yet verified on a live fabric, and neither is the entry above. (#160)
 
 #### P4 proxy
 

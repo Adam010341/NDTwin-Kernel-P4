@@ -704,6 +704,141 @@ hasnt "  and no longer shows the row as 'ndt up p4 <n>'" \
 hasnt "  nor says the row names the command as it was typed" \
       "names the command as it was typed" "$GUIDE_TEXT"
 
+# ==========================================================================================
+section "18. 🔴 the --app row excuses the file 'ndt up p4 --app' wrote, not a copy of its bytes"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# The --app row used to excuse the knob whenever its bytes equalled what the package wrote, so a
+# hand-written copy of the package's count passed as the package's write. The record now carries
+# the file's stamp right after that write, as the up_wrote note does.
+APPREC="$FIX/.test_run/host_count_override.app"
+APP_ROW="4, written by 'ndt up p4 --app'; the round started at 128 -- 'ndt down' puts it back"
+APP_WRITE='knob_snapshot; NDT_APP_DIR=/srv/pkgs/four; set_host_count 4 package; up_wrote_mark; app_knob_count_note 4'
+REFUSED_8='knob_snapshot; NDT_UP_WORDS="p4 8"; set_host_count 8; up_wrote_mark; app_knob_count_forget; knob_restore "the bring-up was refused"'
+app_round() {   # claim at 128, then a 4-host --app bring-up writes the knob
+    rm -f "$BASE_FILE" "$BASE_FILE.prev"; rm -rf "$APPREC"*; knob 128
+    OUT="$(drive 'record_round_baseline')"
+    OUT="$(drive "$APP_WRITE")"
+}
+claim_over_app() {   # a 4-host --app bring-up with no round yet, then a claim: no up_wrote line
+    rm -f "$BASE_FILE" "$BASE_FILE.prev"; rm -rf "$APPREC"*; knob 128
+    OUT="$(drive "$APP_WRITE")"
+    OUT="$(drive 'record_round_baseline')"
+}
+app_round
+has   "🔴 the --app record carries the knob's stamp"     "stamp=" "$(cat "$APPREC")"
+OUT="$(run_check)"
+has   "🔴 the package's own write, untouched, is the --app row" "$APP_ROW" "$OUT"
+# The sequence: the user writes the start value back by hand, then the package's count by hand.
+sleep 0.02    # past one clock tick, so the hand writes get a later stamp than ndt's on any kernel
+knob 128
+knob 4
+OUT="$(run_check)"
+has   "🔴 a hand-written copy of the package's count is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+has   "🔴 and a --check problem"                        "$KNOB_PROBLEM" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+hasnt "🔴 and not the --app row"                         "'ndt down' puts it back" "$OUT"
+has   "  saying the --app bring-up wrote that count and the file changed since" \
+      "'ndt up p4 --app /srv/pkgs/four' wrote 4 at" "$OUT"
+# `ndt down` still goes by the bytes: it puts the round's start back over the copy, which is the
+# restore the row asks for, and loses nothing the user wrote.
+OUT="$(drive 'app_knob_count_restore')"
+check "🔴 'ndt down' puts 128 back over a byte-identical copy" "128" "$(cat "$KNOB")"
+# `cp -p` of a copy taken right after the package's write: same bytes, ndt's own mtime.
+app_round
+sleep 0.02    # past one clock tick, so the hand writes get a later stamp than ndt's on any kernel
+cp -p "$KNOB" "$FIX/knob.as-app-wrote-it"
+knob 128
+cp -p "$FIX/knob.as-app-wrote-it" "$KNOB"
+OUT="$(run_check)"
+has   "🔴 a 'cp -p' of the package's file back over it is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+rm -f "$FIX/knob.as-app-wrote-it"
+# A hand write in the same second as the package's: the record's time in seconds cannot tell them
+# apart, the stamp can. 20 ms after ndt's write; retried when the two straddle a second.
+same=""
+for try in 1 2 3; do
+    rm -f "$BASE_FILE"; rm -rf "$APPREC"*; knob 128
+    OUT="$(drive 'record_round_baseline')"
+    OUT="$(drive "$APP_WRITE"'; sleep 0.02; printf "4\n" > "$(knob_path)"')"
+    if [[ "$(stat -c %Z "$KNOB")" == "$(stat -c %Y "$APPREC")" ]]; then same=1; break; fi
+done
+check "  (the hand write landed in the same second as the record)" "1" "$same"
+OUT="$(run_check)"
+has   "🔴 a hand write in the same second is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+
+# A refused bring-up after the package's write puts that write back: it is excused again. Under a
+# claim taken over the --app fabric (claim_over_app), where the record is the only witness.
+claim_over_app
+OUT="$(drive "$REFUSED_8")"
+check "  (the refused bring-up put the 4 back)"         "4" "$(cat "$KNOB")"
+check "  (and the --app record)"                         "4" "$(sed -n 's/^wrote=//p' "$APPREC")"
+OUT="$(run_check)"
+has   "🔴 the package's write is the --app row again"   "$APP_ROW" "$OUT"
+check "🔴 and --check stays green after the rollback"   "0" "$(rc_of "$OUT")"
+# The same refusal over a hand-written copy: the record did not hold before the run, so putting
+# those bytes back must not excuse them.
+app_round
+sleep 0.02
+knob 128
+knob 4
+OUT="$(drive "$REFUSED_8")"
+check "  (the refused bring-up put the hand-written 4 back)" "4" "$(cat "$KNOB")"
+OUT="$(run_check)"
+has   "🔴 a hand-written copy put back by a rollback is still NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1 after the rollback"                     "1" "$(rc_of "$OUT")"
+hasnt "  and not the --app row"                          "'ndt down' puts it back" "$OUT"
+
+# A claim taken over a live --app fabric: no up_wrote line, the record is the only witness.
+claim_over_app
+check "  (a claim over --app starts the round at 128)"  "128" "$(sed -n 's/^host_count=//p' "$BASE_FILE")"
+check "  (and records no up_wrote line)"                "0" "$(grep -c '^up_wrote' "$BASE_FILE")"
+OUT="$(run_check)"
+has   "🔴 claim over --app, untouched: the --app row"    "$APP_ROW" "$OUT"
+check "🔴 claim over --app, untouched: --check stays green" "0" "$(rc_of "$OUT")"
+sleep 0.02
+knob 4
+OUT="$(run_check)"
+has   "🔴 claim over --app, then a hand-written 4: NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+has   "🔴 saying 'ndt up p4 --app' wrote that count and the file changed since" \
+      "'ndt up p4 --app' wrote 4, but the file has changed since" "$OUT"
+# The untouched file, under a record whose copy of the value before it is gone: NOT RESTORED (the
+# round's start cannot be put back), but nothing about the file having changed.
+claim_over_app
+rm -f "$APPREC.before"
+OUT="$(run_check)"
+has   "🔴 the untouched file with the record's before gone is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+hasnt "🔴 without saying the file has changed"            "but the file has changed since" "$OUT"
+# A record written by an older ndt: no stamp. Its file's time stands in.
+claim_over_app
+sed -i '/^stamp=/d' "$APPREC"
+OUT="$(run_check)"
+has   "🔴 an old record over the untouched file is the --app row" "$APP_ROW" "$OUT"
+check "🔴 and --check stays green under the old record" "0" "$(rc_of "$OUT")"
+touch -d "@$(( $(stat -c %Z "$KNOB") - 5 ))" "$APPREC"  # the knob changed after the record was written
+OUT="$(run_check)"
+has   "🔴 an old record over a file written later is NOT RESTORED" "4 -- this round started at 128" "$OUT"
+check "🔴 rc 1"                                         "1" "$(rc_of "$OUT")"
+rm -f "$BASE_FILE"; rm -rf "$APPREC"*
+
+has   "🔴 the guide: the --app row excuses only the file the package wrote" \
+      "That row, too, excuses only the file \`ndt up p4 --app\` wrote: a copy of the same count written by hand reads \`NOT RESTORED\`, even byte for byte" "$GUIDE_TEXT"
+has   "  and 'ndt down' still puts the earlier value back over such a copy" \
+      "\`ndt down\` still puts the value from before the package back over a byte-identical copy" "$GUIDE_TEXT"
+has   "🔴 the guide's row table: the --app warning only while the file is still the one it wrote" \
+      "is the same warning while the file is still the one \`ndt up p4 --app\` wrote" "$GUIDE_TEXT"
+hasnt "  and no longer says that row compares only the bytes" \
+      "that row compares the file's bytes, not when it was written" "$GUIDE_TEXT"
+hasnt "  nor that the file still holds the count byte for byte" \
+      "While the file still holds, byte for byte, the count" "$GUIDE_TEXT"
+CHANGES_TEXT="$(tr '\n' ' ' < "$HERE/../../CHANGELOG.md" | tr -s ' ')"
+has   "🔴 the changelog: a hand-written copy of the --app count is not excused" \
+      "\`ndt status\` no longer excuses a copy of the count an \`ndt up p4 --app\` wrote that was written by hand afterwards, even byte for byte" "$CHANGES_TEXT"
+hasnt "  and no longer says the --app row compares only bytes" \
+      "the row still compares only the file's bytes until \`ndt down\`" "$CHANGES_TEXT"
+
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
 # `echo "..."` out of every suite's SOURCE and requires it to render a count the scorer in
