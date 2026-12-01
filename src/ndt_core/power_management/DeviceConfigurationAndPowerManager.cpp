@@ -1943,6 +1943,9 @@ DeviceConfigurationAndPowerManager::fetchPowerReportInternal()
     auto graph = m_topologyAndFlowMonitor->getGraph();
     for (auto v : boost::make_iterator_range(vertices(graph)))
     {
+        // [Co-developed with claude code -- Adam] Under MININET getPowerReport() runs this on
+        // request threads: nothing outside the TESTBED branch may touch member state (the
+        // warn-once sets belong to that branch).
         const auto& props = graph[v];
         uint64_t dpid = props.dpid;
         uint64_t power_mW = 0;
@@ -2901,6 +2904,29 @@ DeviceConfigurationAndPowerManager::getTemperature()
 
 json
 DeviceConfigurationAndPowerManager::getPowerReport()
+{
+    // [Co-developed with claude code -- Adam]
+    // Served from the stored round in every mode, this read 0 mW for every switch until the
+    // status worker's second round: its first round runs the moment start() does, before the
+    // twin has seen any switch up (the topology loads with every switch down), and the next one
+    // starts about 10 s after it ends. Power changes made through the API lagged the same way.
+    //
+    // Under MININET the round has nothing to read -- the figure is the switch's synthetic one
+    // when it is up and 0 when it is not -- so the report is built here, at the request, by the
+    // same function the round runs. Its MININET path reads no device and touches none of the
+    // edge-trigger sets (only its TESTBED branch does, and only statusUpdateWorker may run that
+    // one), and it takes the graph's lock through getGraph() and no other.
+    if (m_mode == utils::DeploymentMode::MININET)
+    {
+        return fetchPowerReportInternal();
+    }
+    // Every other mode keeps the stored round as it was stored: TESTBED reads each figure from
+    // the device over SSH or SNMP, which is what the round is there to keep off this thread.
+    return storedPowerRound();
+}
+
+json
+DeviceConfigurationAndPowerManager::storedPowerRound() const
 {
     std::shared_lock<std::shared_mutex> lock(m_statusMutex);
     return m_cachedPowerReport;

@@ -32,6 +32,10 @@ add_executable(
   # synthetic value because the Energy-Saving App acts on it; these three do not, because nothing
   # acts on them and a displayed wrong number is a claim.
   test_SimulatedDeviceMetrics.cpp
+  # [Co-developed with claude code -- Adam] Under Mininet, /ndt/get_power_report read 0 mW for
+  # every switch for up to 10 s after the kernel started, and lagged power changes as long. Next
+  # to test_SyntheticPower.cpp: that one owns the figure, this one owns when it is served.
+  test_PowerReportFreshness.cpp
   test_KeyedFailureLog.cpp
   test_IpToString.cpp
   test_FlowDispatcher.cpp

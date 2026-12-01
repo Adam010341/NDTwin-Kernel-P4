@@ -121,7 +121,8 @@ class FailureRun
  * Concurrency:
  *  - Cached status JSON is protected by m_statusMutex (shared_mutex).
  *  - Cached OpenFlow tables are protected by m_openflowTablesMutex.
- *  - Public getters return snapshots from the cache.
+ *  - Public getters return snapshots from the cache, except getPowerReport() under MININET,
+ *    which builds the report at the call.
  *
  * Deployment:
  *  - TESTBED mode controls real hardware using the smart plug table and GW_IP gateway URL.
@@ -227,9 +228,14 @@ class DeviceConfigurationAndPowerManager
     bool setSwitchPowerState(const std::string& ip, const std::string& action);
 
     /**
-     * @brief Get the latest cached power report for all devices.
+     * @brief The power report: one entry per switch, `dpid`, `power_consumed` in mW, `power_path`.
      *
-     * @return JSON snapshot of the most recent power report.
+     * @details
+     * [Co-developed with claude code -- Adam]
+     * MININET mode: built at the call, by fetchPowerReportInternal(), so each entry follows the
+     * switch's state at that moment (0 when it is not up, its synthetic figure when it is).
+     * Every other mode: the status worker's last stored round, as it was stored (TESTBED reads
+     * each figure from the device; a round starts about 10 s after the previous one ends).
      */
     json getPowerReport();
     /**
@@ -1029,7 +1035,9 @@ class DeviceConfigurationAndPowerManager
      * brand path again.
      *
      * 🔴 Not thread-safe, and it does not have to be, on the same terms the missing-address set
-     * states: only statusUpdateWorker's thread calls the four reports. The two SINGLE-switch
+     * states: only statusUpdateWorker's thread runs the TESTBED branch of the four reports (under
+     * MININET getPowerReport() runs fetchPowerReportInternal() on request threads, a path that
+     * never reaches this set). The two SINGLE-switch
      * endpoints are reached from the HTTP/IntentTranslator thread instead, so they deliberately
      * do NOT touch this set -- they log unconditionally, once per request, which is what every
      * other request handler does and is not a flood.
@@ -1081,8 +1089,9 @@ class DeviceConfigurationAndPowerManager
     // Protected rather than private for the test seam the neighbouring policy helpers use (see
     // PowerProbe in test_SyntheticPower.cpp, LivenessProbe in test_OvsLiveness.cpp): a derived
     // class in a test can re-export them and drive the real function over a hand-built graph.
-    // The public accessors read m_cached*, which only statusUpdateWorker fills, so reaching the
-    // reports through them would mean starting the background thread.
+    // The public accessors read m_cached*, which only statusUpdateWorker fills (except
+    // getPowerReport() under MININET, which calls fetchPowerReportInternal() itself), so reaching
+    // the reports through them would mean starting the background thread.
     json fetchMemoryReportInternal();
     json fetchCpuReportInternal();
     json fetchTemperatureReportInternal();
@@ -1092,6 +1101,18 @@ class DeviceConfigurationAndPowerManager
     // drives "one status round" over a hand-built graph has to be able to call all four -- and
     // this was the only one it could not reach.
     json fetchPowerReportInternal();
+
+    /**
+     * @brief The status worker's last stored power round, copied under m_statusMutex.
+     *
+     * @details
+     * [Co-developed with claude code -- Adam]
+     * What getPowerReport() serves outside MININET mode. Virtual for the same reason as the read
+     * seams above: a TESTBED round reads the devices over SSH and SNMP, so a test cannot let the
+     * worker store one, and stands in a round of its own here instead. Production has exactly
+     * this one implementation.
+     */
+    virtual json storedPowerRound() const;
 
   private:
     std::shared_ptr<TopologyAndFlowMonitor> m_topologyAndFlowMonitor;
