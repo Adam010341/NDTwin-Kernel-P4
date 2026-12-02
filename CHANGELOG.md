@@ -241,7 +241,7 @@ repository.
 - `tests/shell/mutate_ndt_up_down_robust.sh` prints what the suite printed under each failed check
   it lists, and runs a behaviour-preserving control that went red once more. The `RED` line is
   printed when the first run ends; under it come both runs' failed checks and a closing line,
-  `red twice` or `red once of two runs`. Either way the control counts as a survivor. (#NNN)
+  `red twice` or `red once of two runs`. Either way the control counts as a survivor. (#168)
 
 #### Docs
 
