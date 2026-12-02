@@ -479,6 +479,12 @@ repository.
   that `ndt up p4 --app` wrote that count and the file has changed since, and makes
   `ndt status --check` fail. `ndt down` still puts the earlier value back over a byte-identical
   copy. (#160)
+- Three messages no longer say the kernel reads the controller once and never retries. When the
+  wait for the control plane times out, `tools/test_workflow/stack.sh up` says the kernel catches
+  up by itself within about a minute. When the kernel's graph differs from the model file, the
+  last step of `ndt up ovs` / `ndt up ovs4` says the kernel reads that file only at startup, and
+  so does the problem list of `ndt status --check` for a model file edited since `ndt up`; both
+  tell the user to run `ndt down`, then the same `ndt up`. (#164)
 
 #### P4 proxy
 

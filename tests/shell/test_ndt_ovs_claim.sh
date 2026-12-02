@@ -897,6 +897,39 @@ check "🔴 without a baseline the answer is still 3"          "3" "$(rc_of "$OU
 has   "  the recycled pidfile is still listed, under 'everything else'" "kernel.pid: stale pidfile (pid $DAEMON is alive" "$OUT"
 kill_fixture "$DAEMON"
 
+# =============================================================================================
+section "18. the [4/4] model check says where the kernel's graph comes from"
+# =============================================================================================
+# [Co-developed with claude code -- Adam]
+# This suite is the one that drives up_ovs through to [4/4]; here curl answers get_graph_data,
+# so the check that compares the kernel's hosts and edges with the model file runs for real. The
+# kernel builds that graph from the model file it read at startup, so the message must say that
+# and name the restart, not a control-plane read that never comes back.
+graph_json() {   # <hosts> <edges>
+    python3 -c 'import json,sys
+h, e = int(sys.argv[1]), int(sys.argv[2])
+n = [{"vertex_type": 0, "is_up": True, "is_enabled": True} for _ in range(10)]
+n += [{"vertex_type": 1} for _ in range(h)]
+print(json.dumps({"nodes": n, "edges": [{}] * e}))' "$1" "$2"
+}
+graph_drive() {   # <hosts> <edges> -- up_ovs 4 with that graph on :8000
+    drive "curl() { case \"\$*\" in *get_graph_data*) printf '%s' '$(graph_json "$1" "$2")' ;; *) return 1 ;; esac; }
+unset NDT_OWNER; up_ovs 4"
+}
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(graph_drive 4 39)"
+has   "a kernel graph short of the model is named"           "model/fabric mismatch: kernel has 4 hosts / 39 edges, topology file says 4 / 40" "$OUT"
+has   "  saying the graph comes from the model file read at startup" \
+      "the kernel builds its graph from the model file it read at startup, so it is running" "$OUT"
+has   "  and what to do about it"                            "on another file, or on this one before an edit -- run ndt down, then the same ndt up" "$OUT"
+hasnt "  not a one-time read of the control plane"           "pulls once and never retries" "$OUT"
+# The control: the same bring-up with a graph that matches reaches the ok line, so the cell above
+# is the mismatch branch speaking and not something this harness always prints.
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(graph_drive 4 40)"
+has   "control: a matching graph is ok"                      "kernel graph matches the model file: 4 hosts, 40 edges" "$OUT"
+hasnt "  and does not print the mismatch advice"             "builds its graph from the model file" "$OUT"
+
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
 (( FAIL == 0 ))
