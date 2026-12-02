@@ -377,6 +377,14 @@ m=$(mutant c2 "$GUIDE" \
 report "C2: the guide quotes the old status note" "$m" \
        "  and the user guide quotes it exactly"
 
+# C3: the note row loses its label, so the row the guide quotes cannot be found in the output at all;
+# neither the row check nor the guide-quote check may pass on an empty extraction.
+m=$(mutant c3 "$NDT" \
+    '"note" "/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py"' \
+    '"cpu note" "/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py"')
+report "C3: the note row is not found in the output" "$m" \
+       "  the note row was found in the output"
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then

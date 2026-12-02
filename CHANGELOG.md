@@ -486,8 +486,8 @@ repository.
   so does the problem list of `ndt status --check` for a model file edited since `ndt up`; both
   tell the user to run `ndt down`, then the same `ndt up`. (#164)
 - `ndt status` and `ndt check` no longer say that `/ndt/get_cpu_utilization` returns a made-up
-  constant in MININET mode. They now print that it answers `-1` (not measured) for every switch,
-  which is what the kernel returns; the user guide says the same. Before, `ndt status` printed
+  constant in MININET mode: both now say it answers `-1` (not measured), which is what the kernel
+  returns for every switch; the user guide says the same. Before, `ndt status` printed
   `fabricated in MININET mode` and `ndt check` printed `10 + hash(ip) % 50`. (#NNN)
 
 #### P4 proxy

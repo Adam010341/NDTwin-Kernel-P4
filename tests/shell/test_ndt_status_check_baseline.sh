@@ -225,7 +225,13 @@ hasnt "  nor hash-derived"                              "hash(ip)" "$OUT"
 GUIDE="${GUIDE_UNDER_TEST:-$HERE/../../doc/2026-11-05_user-guide.md}"
 CPU_NOTE="$(sed -n 's/^  note  *\(\/ndt\/get_cpu_utilization .*\)$/\1/p' <<<"$OUT")"
 check "  the note row was found in the output"          "1" "$(grep -c . <<<"$CPU_NOTE")"
-has   "  and the user guide quotes it exactly"          "\`$CPU_NOTE\`" "$(tr -s ' \n' '  ' < "$GUIDE" 2>/dev/null)"
+# An empty extraction would make the needle two backticks, which the guide contains; so the needle
+# is only built from a row that was found, and an empty one fails this check by itself.
+if [[ -n "$CPU_NOTE" ]]; then
+    has   "  and the user guide quotes it exactly"      "\`$CPU_NOTE\`" "$(tr -s ' \n' '  ' < "$GUIDE" 2>/dev/null)"
+else
+    t_bad "  and the user guide quotes it exactly"      "no note row was extracted from the output, so there is nothing to look for in the guide"
+fi
 
 section "2. zero discriminating power: a P4 fabric where ovs4 was asked for is RED"
 # The knob is set "correctly" here (4), which is what made the old check GREEN: it compared
