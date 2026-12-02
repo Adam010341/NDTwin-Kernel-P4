@@ -489,6 +489,11 @@ repository.
   constant in MININET mode: both now say it answers `-1` (not measured), which is what the kernel
   returns for every switch; the user guide says the same. Before, `ndt status` printed
   `fabricated in MININET mode` and `ndt check` printed `10 + hash(ip) % 50`. (#165)
+- `ndt up ovs`, `ndt up ovs4` and `ndt up p4` show every line of the warning
+  `tools/test_workflow/stack.sh up` prints when its wait for the control plane times out
+  (`did not converge within <N>s ...` and `starting the kernel anyway: ...`, or
+  `control plane never answered ...`); they showed none of it and then succeeded. A bring-up that
+  converges prints what it printed before. Not run on a live fabric. (#165)
 
 #### P4 proxy
 
