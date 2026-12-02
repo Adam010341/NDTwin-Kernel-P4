@@ -242,6 +242,11 @@ repository.
   it lists, and runs a behaviour-preserving control that went red once more. The `RED` line is
   printed when the first run ends; under it come both runs' failed checks and a closing line,
   `red twice` or `red once of two runs`. Either way the control counts as a survivor. (#168)
+- Both long mutation gates (`mutate_ndt_up_down_robust.sh`, `mutate_ndt_app_package.sh`) print the
+  failed checks of a red baseline, with what the suite printed under each (at most 40), before
+  they refuse; the up/down gate now runs its baseline once. `mutate_ndt_app_package.sh` runs a
+  control that went red once more, the same way the up/down gate does, and prints the detail of
+  each run under its `🔴 CONTROL` line. (#NNN)
 
 #### Docs
 

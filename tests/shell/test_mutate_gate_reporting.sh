@@ -20,7 +20,10 @@
 #   * a surviving mutant: its SURVIVED line and the detail lines of its FAILED checks; a caught
 #     mutant: its caught line and nothing else; one run each;
 #   * a control whose anchor could not be applied and a DEAD mutant are not run again;
-#   * a check's detail is cut at 6 lines, and the cut is counted.
+#   * a check's detail is cut at 6 lines, and the cut is counted;
+#   * the baseline block (lifted the same way, with its `cp` lines pointed at a fixture tree): run
+#     once; green, it prints the lines it has always printed; red (including red once and then
+#     green), it prints the FAILED checks with their detail, at most 40, and the RED line, exit 2.
 #
 # Run:  bash tests/shell/test_mutate_gate_reporting.sh
 # Env:  GATE_UNDER_TEST=<path>   (point it at another copy of the gate)
@@ -66,6 +69,10 @@ lift() { sed -n "$1" "$GATE"; }
     lift '/^report_green() {/,/^}/p'
 } > "$FIX/funcs.sh"
 lift '/^NOW_NDT=/,/^\[\[ "\$SURVIVORS" -eq 0 \]\]$/p' > "$FIX/verdict.sh"
+lift '/^echo "baseline (must be green before any mutation):"$/,/^echo$/p' > "$FIX/baseline.sh"
+mkdir -p "$FIX/repo/tools/test_workflow" "$FIX/bk"
+: > "$FIX/repo/tools/test_workflow/ports.sh"; : > "$FIX/repo/tools/test_workflow/sudo_surface.sh"
+: > "$FIX/repo/tools/test_workflow/components.env"
 
 # The stub suite. Run n plays word n of $STUB/plan:
 #   red    the named case and a second cell fail, each with detail lines naming the run
@@ -73,6 +80,7 @@ lift '/^NOW_NDT=/,/^\[\[ "\$SURVIVORS" -eq 0 \]\]$/p' > "$FIX/verdict.sh"
 #   green  every cell holds
 #   long   the named case fails with 12 detail lines; a second cell fails with 2 detail lines, an
 #          ok line, and then a line that belongs to no check
+#   many   45 cells fail, each with one detail line
 cat > "$FIX/env.sh" <<'ENVSH'
 run_against() {
     local n word
@@ -104,6 +112,10 @@ run_against() {
         printf '  ok       the next cell\n'
         printf 'a line after the ok line that belongs to no check\n'
         printf '\n3 passed, 2 failed\n'
+        return 1 ;;
+    many)
+        for i in $(seq 1 45); do printf '  FAILED   cell %s\n             expected: [0]  actual: [%s]\n' "$i" "$i"; done
+        printf '\n0 passed, 45 failed\n'
         return 1 ;;
     *)
         printf 'stub: no plan for run %s\n' "$n"
@@ -232,6 +244,57 @@ hasnt "  the seventh is not"                             "detail line 7" "$OUT"
 has   "  and the cut is counted"                         "               ... 6 more line(s) of this check left out" "$OUT"
 has   "  a check under the cap is shown whole"           "                          short detail 2" "$OUT"
 hasnt "  the next ok line ends the check"                "a line after the ok line" "$OUT"
+
+# ==============================================================================================
+section "7. the baseline"
+# ==============================================================================================
+# base_harness <plan words>: the gate's baseline block, then a marker the block must not reach when red.
+base_harness() {
+    printf '%s\n' $1 > "$STUB/plan"
+    echo 0 > "$STUB/count"; : > "$STUB/seen"; : > "$STUB/out.txt"
+    {
+        cat "$FIX/env.sh" "$FIX/funcs.sh"
+        printf 'REPO=%q; BK=%q\n' "$FIX/repo" "$FIX/bk"
+        cat "$FIX/baseline.sh"
+        echo 'echo AFTER-BASELINE'
+    } > "$FIX/run.sh"
+    STUB="$STUB" bash "$FIX/run.sh" > "$STUB/out.txt" 2>&1; RC=$?
+    OUT="$(cat "$STUB/out.txt")"
+    RUNS="$(cat "$STUB/count")"
+}
+REDLINE="  baseline is RED -- fix that first, mutations prove nothing on a red baseline"
+check "  the baseline block was lifted" "1" "$(/usr/bin/grep -c 'baseline is RED' "$FIX/baseline.sh")"
+
+# Two green runs in the plan, so a gate that runs its baseline twice prints its green lines too.
+base_harness "green green"
+check "  a green baseline is run once"                   "1" "$RUNS"
+check "  and prints the lines it has always printed" \
+      "baseline (must be green before any mutation):
+5 passed, 0 failed
+
+AFTER-BASELINE" "$OUT"
+check "  the mutations go on"                            "0" "$RC"
+
+base_harness "red"
+check "🔴 a red baseline is run once"                    "1" "$RUNS"
+check "  the gate refuses with exit 2"                   "2" "$RC"
+check "  its summary line is printed as before"          "$(printf 'baseline (must be green before any mutation):\n3 passed, 2 failed')" \
+      "$(head -2 <<<"$OUT")"
+has   "🔴 the FAILED line"                               "               FAILED   the named case" "$OUT"
+has   "🔴 with its detail"                               "                          expected: [0]  actual: [run-1]" "$OUT"
+check "  the RED line is the last line"                  "$REDLINE" "$(tail -1 <<<"$OUT")"
+hasnt "  the mutations do not start"                     "AFTER-BASELINE" "$OUT"
+
+base_harness "red green"
+check "🔴 a baseline red once is not run again"          "1" "$RUNS"
+check "🔴 and it refuses"                                "2" "$RC"
+has   "  with the RED line"                              "$REDLINE" "$OUT"
+
+base_harness "many"
+check "🔴 40 FAILED checks of 45 are printed"            "40" "$(count_re '^               FAILED   cell ' "$OUT")"
+hasnt "  not the 41st"                                   "FAILED   cell 41" "$OUT"
+has   "🔴 and the cut is counted"                        "               ... 5 more failed check(s) left out (cap 40)" "$OUT"
+check "  still exit 2"                                   "2" "$RC"
 
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
