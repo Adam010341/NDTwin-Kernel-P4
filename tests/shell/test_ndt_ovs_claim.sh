@@ -224,7 +224,14 @@ sudo() {
     [[ "$verb" == topo-start ]] && echo "{\"switches\":[]}" > "'"$FIX"'/manifest.json"
     return 0
 }
-sleep() { :; }
+# [Co-developed with claude code -- Adam] No real sleeping, with one exception: while up_ovs polls the background
+# stack.sh output ($out) for its [2/3] banner and the banner is not there yet, a tick waits 20 ms. The poll is 90
+# ticks, so a fake that is slow to start still gets about two seconds; a tick that waits for nothing gives it about
+# 0.1 s. Once the banner is there (and in every other caller) the stub returns at once.
+sleep() {
+    [[ "${FUNCNAME[1]:-}" == up_ovs && -n "${out:-}" ]] && ! grep -q 2/3 "$out" 2>/dev/null && command sleep 0.02
+    return 0
+}
 seq_read() {
     local f="$1" v rest
     [[ -f "$f" ]] || { echo "$2"; return 0; }
