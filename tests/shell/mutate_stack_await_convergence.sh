@@ -293,6 +293,21 @@ check_fires "M9: the skip is announced and then not taken" m9 \
             "🔴 it does NOT announce a wait it is not doing" \
             "  with no path poll"
 
+# --- M10: a line of the timeout warning is printed without the marker ---------------------------
+# [Co-developed with claude code -- Adam]
+# `ndt up` shows a line of this warning only when it carries STACK_RELAY_TAG. A line written with
+# plain `warn` reads the same by hand and disappears under `ndt up`, which then succeeds having
+# shown only part of the warning.
+cat > "$A/m10.old" <<'EOF'
+                relay_warn "  starting the kernel anyway: it keeps reading the control plane and picks"
+EOF
+cat > "$A/m10.new" <<'EOF'
+                warn "  starting the kernel anyway: it keeps reading the control plane and picks"
+EOF
+check_fires "M10: a timeout warning line loses the marker" m10 \
+            "🔴 OVS timed out: no warning line without the marker" \
+            "🔴 P4 timed out: no warning line without the marker"
+
 # --- the controls: two behaviour-preserving rewrites -------------------------------------------
 # 🔴 Without these the round says nothing. A harness that reported red for ANY edit would print
 # `8 caught, 0 survived` above while catching nothing at all.

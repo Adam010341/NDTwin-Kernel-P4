@@ -117,18 +117,59 @@ printf 'helper v2\n' > "$FIX/tools/test_workflow/ndtwin-lab"
 
 # The recording fake stack.sh, playing the FIFO protocol up_ovs depends on (print "[2/3]", block
 # on stdin), so the proceeding controls run the real bring-up sequencing.
+#
+# [Co-developed with claude code -- Adam]
+# With FX_CONVERGE set (timeout, silent or converged), `up` runs the REAL stack.sh's
+# await_convergence instead of printing "converged" -- sourced, with curl answering as a control
+# plane that stops short of the topology, never answers, or converges -- followed by the lines a
+# kernel start prints. So what `ndt up` relays is what stack.sh prints, marker included. The output
+# is also kept in $FIX/stack.out. FX_STACK_RC is the exit status `up` then ends with (default 0).
+export FX_REAL_STACK="$HERE/../../tools/test_workflow/stack.sh"
+[[ -r "$FX_REAL_STACK" ]] || { echo "no stack.sh at $FX_REAL_STACK"; exit 2; }
+python3 - "$FIX/converge-topo.json" <<'PY'
+import json, sys
+nodes = [{"device_name": "s%d" % i, "dpid": i, "vertex_type": 0} for i in (1, 2, 3, 4)]
+nodes += [{"device_name": "h%d" % i, "dpid": 0, "vertex_type": 1} for i in (1, 2, 3, 4)]
+json.dump({"nodes": nodes, "edges": [], "links": []}, open(sys.argv[1], "w"))
+PY
 cat > "$FIX/stack.sh" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FIX/stack.log"
+fx_converge() {   # <mode>
+    ( KERNEL_DIR="$FIX"; RUN_DIR="$FIX/.test_run"; LOG_DIR="$FIX/.test_run/logs"; PID_DIR="$FIX/.test_run/pids"
+      source "$FX_REAL_STACK" >/dev/null 2>&1
+      case "$FX_CONVERGE" in
+          converged) FX_SW='[0, 0, 0, 0]'; FX_PATHS="$(python3 -c 'print([0]*12)')" ;;
+          *)         FX_SW='[0, 0, 0]';    FX_PATHS='[]' ;;
+      esac
+      curl() {
+          [[ "$FX_CONVERGE" == silent ]] && return 0
+          case "$*" in
+              */p4/switch_state) printf '%s' '{"status":"success","switches":{},"control_plane":{"mode":"ndtwin","skipped":[]}}' ;;
+              */ryu_server/all_destination_paths) printf '{"status":"success","all_destination_paths":%s}' "$FX_PATHS" ;;
+              */v1.0/topology/switches) printf '%s' "$FX_SW" ;;
+              */v1.0/topology/links) printf '[]' ;;
+          esac
+      }
+      sleep() { command sleep 0.2; }
+      await_convergence "$1" "$FIX/converge-topo.json" 1
+      echo "[3/3] kernel"
+      info "  started kernel (pid 4242) -> $LOG_DIR/kernel.log"
+      printf '  waiting for %s on :%s ' "kernel API" 8000; echo " up"
+      echo; ok "stack up. next: $0 wait"
+    ) | tee "$FIX/stack.out"
+}
 case "$1 ${2:-}" in
     "up ovs")
         echo "[1/3] control plane (Ryu)"
         echo "[2/3] data plane (Mininet, needs sudo)"
         read -r _ || true
-        echo "converged"
-        exit 0 ;;
+        if [[ -n "${FX_CONVERGE:-}" ]]; then fx_converge ovs; else echo "converged"; fi
+        exit "${FX_STACK_RC:-0}" ;;
     "up p4")
-        echo "[1/3] data plane"; echo "started"; exit 0 ;;
+        echo "[1/3] data plane"
+        if [[ -n "${FX_CONVERGE:-}" ]]; then fx_converge p4; else echo "started"; fi
+        exit "${FX_STACK_RC:-0}" ;;
     "down"*)
         echo "stopped kernel"; echo "stopped ryu"; exit 0 ;;
 esac
@@ -929,6 +970,83 @@ reset_fix; echo "0 14" > "$FIX/mn.seq"
 OUT="$(graph_drive 4 40)"
 has   "control: a matching graph is ok"                      "kernel graph matches the model file: 4 hosts, 40 edges" "$OUT"
 hasnt "  and does not print the mismatch advice"             "builds its graph from the model file" "$OUT"
+
+# =============================================================================================
+section "19. 'ndt up' shows the whole warning when the control plane did not converge"
+# =============================================================================================
+# [Co-developed with claude code -- Adam]
+# stack.sh waits for the control plane, and when the wait times out it warns and starts the kernel
+# anyway. `ndt up` passes on only the lines of stack.sh's output it recognises; every line of that
+# warning must be among them, on both planes and in both branches (answers that stop short, no
+# answer at all), while a bring-up that converges relays exactly the lines it relayed before.
+# The fake stack.sh runs the real await_convergence (FX_CONVERGE above).
+# relayed <output> <from> <to> -- the indented lines `ndt up` printed between those two step lines.
+relayed() { awk -v a="$2" -v b="$3" 'index($0, b) { f = 0 } f && /^      / { print } index($0, a) { f = 1 }' <<<"$1"; }
+OLD_OVS_FILTER='started|converged|up$|already running|DIFFERENT command'
+OLD_P4_FILTER='started|converged|up$|waiting for|already running|DIFFERENT command'
+KLOG="$FIX/.test_run/logs/kernel.log"
+TAIL_OVS="        started kernel (pid 4242) -> $KLOG
+        waiting for kernel API on :8000  up"
+TAIL_P4="        started kernel (pid 4242) -> $KLOG
+        waiting for kernel API on :8000  up"
+WARN_SILENT="        control plane never answered; slept 1s without confirming"
+
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(FX_CONVERGE=timeout drive 'unset NDT_OWNER; up_ovs 4')"
+check "🔴 OVS, answers that stop short: the whole warning, in order, then the kernel start" \
+"        did not converge within 1s (last: 3 0 0, want: 4 0 1)
+        all-destination paths were never installed; check $FIX/.test_run/logs/ryu.log
+        starting the kernel anyway: it keeps reading the control plane and picks
+        up what is still missing within about a minute of the control plane
+        reporting it
+$TAIL_OVS" "$(relayed "$OUT" '[3/4]' '[4/4]')"
+hasnt "  and the marker itself is not shown"                 "ndt-relay" "$OUT"
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(FX_CONVERGE=silent drive 'unset NDT_OWNER; up_ovs 4')"
+check "🔴 OVS, no answer at all: the warning, then the kernel start" \
+      "$WARN_SILENT
+$TAIL_OVS" "$(relayed "$OUT" '[3/4]' '[4/4]')"
+
+reset_fix; echo "0 10" > "$FIX/bmv2.seq"
+OUT="$(FX_CONVERGE=timeout drive 'unset NDT_OWNER; up_p4 4')"
+check "🔴 P4, answers that stop short: the whole warning, in order, then the kernel start" \
+"        waiting for link discovery: want 12 destination paths
+        did not converge within 1s (last: 0 0 1, want: 12 0 1)
+        starting the kernel anyway: it keeps reading the control plane and picks
+        up what is still missing within about a minute of the control plane
+        reporting it
+$TAIL_P4" "$(relayed "$OUT" '[2/3] proxy + kernel' '[3/3] verify')"
+hasnt "  and the marker itself is not shown"                 "ndt-relay" "$OUT"
+reset_fix; echo "0 10" > "$FIX/bmv2.seq"
+OUT="$(FX_CONVERGE=silent drive 'unset NDT_OWNER; up_p4 4')"
+check "🔴 P4, no answer at all: the warning, then the kernel start" \
+"        waiting for link discovery: want 12 destination paths
+$WARN_SILENT
+$TAIL_P4" "$(relayed "$OUT" '[2/3] proxy + kernel' '[3/3] verify')"
+
+# The controls: a bring-up that converges relays, byte for byte, what the filter it had before
+# this warning was relayed picks out of the same stack.sh output -- no more, no less.
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(FX_CONVERGE=converged drive 'unset NDT_OWNER; up_ovs 4')"
+has   "control: the OVS wait converged"                      "converged after" "$(cat "$FIX/stack.out" 2>/dev/null)"
+check "  and up_ovs relays exactly what it relayed before" \
+      "$(grep -E "$OLD_OVS_FILTER" "$FIX/stack.out" 2>/dev/null | sed 's/^/      /')" "$(relayed "$OUT" '[3/4]' '[4/4]')"
+reset_fix; echo "0 10" > "$FIX/bmv2.seq"
+OUT="$(FX_CONVERGE=converged drive 'unset NDT_OWNER; up_p4 4')"
+has   "control: the P4 wait converged"                       "converged after" "$(cat "$FIX/stack.out" 2>/dev/null)"
+check "  and up_p4 relays exactly what it relayed before" \
+      "$(grep -E "$OLD_P4_FILTER" "$FIX/stack.out" 2>/dev/null | sed 's/^/      /')" "$(relayed "$OUT" '[2/3] proxy + kernel' '[3/3] verify')"
+
+# A stack.sh that timed out and then failed: `ndt up` prints its last lines as they were, and the
+# marker is not among them.
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(FX_CONVERGE=timeout FX_STACK_RC=1 drive 'unset NDT_OWNER; up_ovs 4')"
+has   "a failed OVS stack.sh: its tail still shows the warning" "  reporting it" "$OUT"
+hasnt "  without the marker"                                 "ndt-relay" "$OUT"
+reset_fix; echo "0 10" > "$FIX/bmv2.seq"
+OUT="$(FX_CONVERGE=timeout FX_STACK_RC=1 drive 'unset NDT_OWNER; up_p4 4')"
+has   "a failed P4 stack.sh: its tail still shows the warning" "  reporting it" "$OUT"
+hasnt "  without the marker"                                 "ndt-relay" "$OUT"
 
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"

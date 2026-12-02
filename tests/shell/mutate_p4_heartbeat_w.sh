@@ -1310,7 +1310,7 @@ m=$(nmutant n06 "$NDT" \
     up_started stack
     out="$(printf '"'"'\n'"'"' \
            | TOPO_P4="$topo" CONVERGE_WAIT="${CONVERGE_WAIT:-300}" NO_COLOR=1 \
-             bash "$STACK" up p4 2>&1)"
+             STACK_RELAY_TAG="$STACK_RELAY_TAG_VALUE" bash "$STACK" up p4 2>&1)"
     rc=$?' \
     '    # -- 2 + 3. proxy and kernel, via stack.sh --
     say "[2/3] proxy + kernel"
@@ -1321,7 +1321,7 @@ m=$(nmutant n06 "$NDT" \
     up_started stack
     out="$(printf '"'"'\n'"'"' \
            | TOPO_P4="$topo" CONVERGE_WAIT="${CONVERGE_WAIT:-300}" NO_COLOR=1 \
-             bash "$STACK" up p4 2>&1)"
+             STACK_RELAY_TAG="$STACK_RELAY_TAG_VALUE" bash "$STACK" up p4 2>&1)"
     rc=$?
     heartbeat_up_step "$app_pipe" "$app_mode"')
 nreport "N06: the heartbeat starts after the proxy" "$m" "🔴 before stack.sh starts the proxy"

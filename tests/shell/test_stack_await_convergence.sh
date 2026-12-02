@@ -242,6 +242,64 @@ await_convergence ovs '$TOPO' 30")"
 has   "control: a converging OVS wait says converged"    "converged after" "$OUT"
 hasnt "  and not the timeout advice"                     "starting the kernel anyway" "$OUT"
 
+# =============================================================================================
+section "7. every line of the timeout warning carries the marker \`ndt up\` passes on"
+# =============================================================================================
+# [Co-developed with claude code -- Adam]
+# `ndt up` shows only the lines of stack.sh's output it recognises. It sets STACK_RELAY_TAG, and
+# every line of the timeout warning must then start with it, so `ndt up` shows the whole warning
+# whatever its wording. A line added to the warning with plain `warn` fails the first check of
+# each cell below. Lines are compared as a terminal leaves them: what follows the last carriage
+# return, since the first warning line shares its output line with the cleared progress line.
+TAG='RELAY-TAG: '
+visible() { local l; while IFS= read -r l; do printf '%s\n' "${l##*$'\r'}"; done <<<"$1"; }
+# warned <output> -- the visible lines, without the wait's own announcements and the RC line.
+warned() { visible "$1" | /usr/bin/grep -v -e '^RC=' -e '^  waiting for ' -e '^  Ryu settles for '; }
+untagged() { /usr/bin/grep -v -- "^$TAG" <<<"$1"; }
+OVS_ANSWERS="OVS_SWITCHES='$(python3 -c 'print([0]*3)')'; OVS_LINKS='[]'"
+WARN_OVS="  did not converge within 2s (last: 3 0 0, want: 4 0 1)
+  all-destination paths were never installed; check $FIX/.test_run/logs/ryu.log
+  starting the kernel anyway: it keeps reading the control plane and picks
+  up what is still missing within about a minute of the control plane
+  reporting it"
+WARN_P4="  did not converge within 2s (last: 0 0 1, want: 12 0 1)
+  starting the kernel anyway: it keeps reading the control plane and picks
+  up what is still missing within about a minute of the control plane
+  reporting it"
+WARN_SILENT="  control plane never answered; slept 2s without confirming"
+tagged() { sed "s/^/$TAG/" <<<"$1"; }
+
+OUT="$(drive "STACK_RELAY_TAG='$TAG'; $OVS_ANSWERS
+await_convergence ovs '$TOPO' 2")"
+W="$(warned "$OUT")"
+check "🔴 OVS timed out: no warning line without the marker" "" "$(untagged "$W")"
+check "  and the five lines, in order, each after the marker" "$(tagged "$WARN_OVS")" "$W"
+OUT="$(drive "STACK_RELAY_TAG='$TAG'; SS_FILE='$SS_BASELINE'; PATHS_JSON='[]'
+await_convergence p4 '$TOPO' 2")"
+W="$(warned "$OUT")"
+check "🔴 P4 timed out: no warning line without the marker" "" "$(untagged "$W")"
+check "  and the four lines, in order, each after the marker" "$(tagged "$WARN_P4")" "$W"
+for m in ovs p4; do
+    OUT="$(drive "STACK_RELAY_TAG='$TAG'; curl() { :; }
+await_convergence $m '$TOPO' 2")"
+    W="$(warned "$OUT")"
+    check "🔴 $m never answered: no warning line without the marker" "" "$(untagged "$W")"
+    check "  and its one line, after the marker"            "$(tagged "$WARN_SILENT")" "$W"
+done
+# Run by hand, STACK_RELAY_TAG is unset and the warning reads exactly as before.
+OUT="$(drive "$OVS_ANSWERS
+await_convergence ovs '$TOPO' 2")"
+check "control: without STACK_RELAY_TAG the OVS warning has no marker" "$WARN_OVS" "$(warned "$OUT")"
+OUT="$(drive "curl() { :; }
+await_convergence p4 '$TOPO' 2")"
+check "  and neither has the never-answered line"         "$WARN_SILENT" "$(warned "$OUT")"
+# A wait that converges prints no marked line: `ndt up` then shows what it showed before.
+OUT="$(drive "STACK_RELAY_TAG='$TAG'; OVS_SWITCHES='$(python3 -c 'print([0]*4)')'; OVS_LINKS='[]'
+PATHS_JSON='$(python3 -c 'print([0]*12)')'
+await_convergence ovs '$TOPO' 30")"
+has   "control: a converging wait with the marker set says converged" "converged after" "$OUT"
+hasnt "  and prints no marked line"                      "$TAG" "$OUT"
+
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
 (( FAIL == 0 ))

@@ -84,6 +84,11 @@ count_mininet_procs() { mininet_procs_in < <(ps -eo args= 2>/dev/null); }
 ok()   { echo "${G}$*${N}"; }
 warn() { echo "${Y}$*${N}"; }
 err()  { echo "${R}$*${N}" >&2; }
+# relay_warn <text> -- warn(), for a line `ndt up` must pass on to its user. `ndt up` shows only the
+# lines of this script's output it recognises, and it sets STACK_RELAY_TAG to a marker this line
+# then starts with, so it recognises the line by the marker and not by its wording. Run by hand,
+# the marker is empty and the line is exactly warn's. [Co-developed with claude code -- Adam]
+relay_warn() { warn "${STACK_RELAY_TAG:-}$*"; }
 
 # prompt_for_mininet <script> -- Mininet needs root and drops into an interactive CLI, so it
 # cannot be started from here; ask the operator to run it in another terminal.
@@ -327,15 +332,17 @@ await_convergence() {
             # than the message that replaces it, so its tail would survive as visual garbage
             # ("converged after 2s links=32").
             printf '\r%*s\r' 44 ''
+            # Every line of this warning goes through relay_warn, so `ndt up` shows all of it.
+            # [Co-developed with claude code -- Adam]
             if (( probed == 0 )); then
-                warn "  control plane never answered; slept ${timeout}s without confirming"
+                relay_warn "  control plane never answered; slept ${timeout}s without confirming"
             else
-                warn "  did not converge within ${timeout}s (last: ${last:-none}, want: $want 1)"
-                (( paths == 0 )) && warn \
+                relay_warn "  did not converge within ${timeout}s (last: ${last:-none}, want: $want 1)"
+                (( paths == 0 )) && relay_warn \
                   "  all-destination paths were never installed; check $LOG_DIR/ryu.log"
-                warn "  starting the kernel anyway: it keeps reading the control plane and picks"
-                warn "  up what is still missing within about a minute of the control plane"
-                warn "  reporting it"
+                relay_warn "  starting the kernel anyway: it keeps reading the control plane and picks"
+                relay_warn "  up what is still missing within about a minute of the control plane"
+                relay_warn "  reporting it"
             fi
             return 0
         fi

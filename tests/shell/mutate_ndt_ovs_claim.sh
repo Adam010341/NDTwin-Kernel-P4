@@ -576,6 +576,19 @@ cat > "$A/m39.new" <<'EOF'
 EOF
 check_fires "M39: the F4 error does not say how to recover" m39 "  🔴 and how to recover"
 
+# --- M40: `ndt up` relays by wording again, and the timeout warning is not shown -------------
+# [Co-developed with claude code -- Adam]
+# stack.sh marks each line of its timeout warning; dropping the marker from the filter puts back a
+# bring-up that times out, starts the kernel, succeeds and says nothing about it.
+cat > "$A/m40.old" <<'EOF'
+    grep -E "$STACK_RELAY_TAG_VALUE|$1" | sed "s/^.*$STACK_RELAY_TAG_VALUE//; s/^/      /"
+EOF
+cat > "$A/m40.new" <<'EOF'
+    grep -E "$1" | sed 's/^/      /'
+EOF
+check_fires "M40: marked stack.sh lines are no longer relayed" m40 \
+            "🔴 OVS, answers that stop short: the whole warning, in order, then the kernel start"
+
 # =============================================================================================
 # The controls
 # =============================================================================================
