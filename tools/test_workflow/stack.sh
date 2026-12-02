@@ -1315,8 +1315,9 @@ cmd_up() {
     # 🔴 THE KERNEL HAS A FINGERPRINT TOO. Its argv names the model by PATH, so a model edited in
     # place and brought up again looked like "the same command" and the kernel kept the topology
     # it had loaded from the old bytes. `topology_sha256` is the model's content; `fabric` is the
-    # build record's `<digest>:<nonce>`, so a kernel that pulled its topology once from a fabric
-    # that has since been rebuilt is restarted and pulls it again. The first `up` after this
+    # build record's `<digest>:<nonce>`. The kernel loaded its model file once, at startup; a
+    # fabric rebuilt since changes `fabric`, so that kernel is restarted and loads the file
+    # again. The first `up` after this
     # field was added restarts a kernel that was already running.
     START_BG_IDENTITY="topology_sha256=$(sha256sum "$topo" 2>/dev/null | cut -d' ' -f1) fabric=${NDT_FABRIC_ID:-}" \
     start_bg kernel "$LOG_DIR/kernel.log" \
