@@ -238,6 +238,10 @@ repository.
 - The unit-test lane, and CI with it, only reports a mutation-gate anchor that no longer resolves:
   it prints how many cells are not ok, says the check is optional, and does not fail.
   `NDTWIN_GATE_ANCHORS=strict` makes it fail the lane, and `off` skips the check. (#163)
+- `tests/shell/mutate_ndt_up_down_robust.sh` prints what the suite printed under each failed check
+  it lists, and runs a behaviour-preserving control that went red once more: its `RED` line says
+  whether it was red on both runs or on one of the two, and either way it counts as a survivor.
+  (#NNN)
 
 #### Docs
 
