@@ -239,9 +239,9 @@ repository.
   it prints how many cells are not ok, says the check is optional, and does not fail.
   `NDTWIN_GATE_ANCHORS=strict` makes it fail the lane, and `off` skips the check. (#163)
 - `tests/shell/mutate_ndt_up_down_robust.sh` prints what the suite printed under each failed check
-  it lists, and runs a behaviour-preserving control that went red once more: its `RED` line says
-  whether it was red on both runs or on one of the two, and either way it counts as a survivor.
-  (#NNN)
+  it lists, and runs a behaviour-preserving control that went red once more. The `RED` line is
+  printed when the first run ends; under it come both runs' failed checks and a closing line,
+  `red twice` or `red once of two runs`. Either way the control counts as a survivor. (#NNN)
 
 #### Docs
 

@@ -150,11 +150,11 @@ report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
 # must leave the suite GREEN, and a red here is the suite over-fitted to the implementation's
 # text rather than to what it does.
 # [Co-developed with claude code -- Adam]
-# A red control is run once more against the same mutant directory, and its RED line says which
-# of two things was observed: red on both runs, or red on the first and green on the second. Both
-# count as a survivor. The `rerun` line between the two runs is printed when the first run ends, so
-# the RED line's own time is the second run alone. The detail of every red run is kept, under a
-# `run N of 2: exit <rc>` line. A control whose anchor could not be applied is not run again.
+# A control that goes red is a survivor, and its RED line is printed as soon as the first run
+# ends, with the first run's detail under it. The suite is then run once more against the same
+# mutant directory; the second run's detail and one closing line follow, still under the RED line:
+# `red twice: ...` or `red once of two runs: ...`. Either way it is one survivor. A control whose
+# anchor could not be applied is not run again.
 report_green() {   # $1 = mutation name, $2 = mutant dir, $3 = why it changes nothing
     local out rc err out2 rc2
     MUTATIONS=$((MUTATIONS+1))
@@ -175,17 +175,17 @@ report_green() {   # $1 = mutation name, $2 = mutant dir, $3 = why it changes no
             failed_detail <<<"$out"
             return
         fi
-        printf '  rerun    %-58s (red on its first run, exit %s; running the suite once more)\n' "$1" "$rc"
-        out2=$(run_against "$2"); rc2=$?
-        if [[ "$rc2" -ne 0 ]]; then
-            printf '  RED      %-58s (red twice: both suite runs failed)\n' "$1"
-        else
-            printf '  RED      %-58s (red once of two runs: the first failed, the second was green; a survivor)\n' "$1"
-        fi
+        printf '  RED      %-58s (red on its first run, exit %s; the suite is run once more)\n' "$1" "$rc"
         printf '             run 1 of 2: exit %s\n' "$rc"
         failed_detail <<<"$out"
+        out2=$(run_against "$2"); rc2=$?
         printf '             run 2 of 2: exit %s\n' "$rc2"
         failed_detail <<<"$out2"
+        if [[ "$rc2" -ne 0 ]]; then
+            printf '             red twice: both suite runs failed\n'
+        else
+            printf '             red once of two runs: the second was green; still a survivor\n'
+        fi
     fi
 }
 

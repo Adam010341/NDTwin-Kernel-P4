@@ -8,13 +8,14 @@
 # lifted out of the gate file by `sed` (the same way tests/shell/test_mutate_gate_dead_mutant.sh
 # does) and run against a stub `run_against` that takes milliseconds instead of the real suite. The
 # stub plays a list of runs from a plan file, one word per run, counts its calls in a file, and
-# notes how many `rerun` lines the gate had printed when each call started. What is checked:
+# notes how many RED lines and first-run detail lines the gate had printed when each call started.
+# What is checked:
 #
-#   * a control red on both runs: one RED line that says red twice, the detail lines of both runs,
-#     one survivor, exit 1, two runs;
-#   * a control red on the first run and green on the second: one RED line that says red once of
-#     two runs, the first run's FAILED and detail lines, one survivor, exit 1, two runs;
-#   * the `rerun` line is printed before the second run starts;
+#   * a control red on both runs: one RED line, the detail lines of both runs, a closing line that
+#     says red twice, one survivor, exit 1, two runs;
+#   * a control red on the first run and green on the second: one RED line, the first run's FAILED
+#     and detail lines, a closing line that says red once of two runs, one survivor, exit 1, two runs;
+#   * the RED line and the first run's detail are printed before the second run starts;
 #   * a green control: the same line as before and one run;
 #   * a surviving mutant: its SURVIVED line and the detail lines of its FAILED checks; a caught
 #     mutant: its caught line and nothing else; one run each;
@@ -70,12 +71,14 @@ lift '/^NOW_NDT=/,/^\[\[ "\$SURVIVORS" -eq 0 \]\]$/p' > "$FIX/verdict.sh"
 #   red    the named case and a second cell fail, each with detail lines naming the run
 #   other  a different cell fails, the named case holds
 #   green  every cell holds
-#   long   the named case fails with 12 detail lines
+#   long   the named case fails with 12 detail lines; a second cell fails with 2 detail lines, an
+#          ok line, and then a line that belongs to no check
 cat > "$FIX/env.sh" <<'ENVSH'
 run_against() {
     local n word
     n=$(( $(cat "$STUB/count") + 1 )); echo "$n" > "$STUB/count"
-    /usr/bin/grep -c '^  rerun ' "$STUB/out.txt" >> "$STUB/seen"
+    printf '%s/%s\n' "$(/usr/bin/grep -c '^  RED ' "$STUB/out.txt")" \
+        "$(/usr/bin/grep -c 'actual: \[run-1\]' "$STUB/out.txt")" >> "$STUB/seen"
     word="$(sed -n "${n}p" "$STUB/plan")"
     case "$word" in
     red)
@@ -97,7 +100,10 @@ run_against() {
     long)
         printf '  FAILED   the named case\n'
         for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '             detail line %s\n' "$i"; done
-        printf '  ok       the next cell\n\n4 passed, 1 failed\n'
+        printf '  FAILED   a short cell\n             short detail 1\n             short detail 2\n'
+        printf '  ok       the next cell\n'
+        printf 'a line after the ok line that belongs to no check\n'
+        printf '\n3 passed, 2 failed\n'
         return 1 ;;
     *)
         printf 'stub: no plan for run %s\n' "$n"
@@ -110,8 +116,8 @@ ENVSH
 
 NAME="M-probe: the mutation under test"
 # harness <plan words> <report fn> <mutant dir> <third argument>
-# Sets OUT (everything the gate printed), RC (its exit), RUNS (stub calls), SEEN (the `rerun`
-# lines printed when each call started, one number per call, space-separated).
+# Sets OUT (everything the gate printed), RC (its exit), RUNS (stub calls), SEEN (when each call
+# started: <RED lines>/<lines holding run 1's `actual: [run-1]`> printed so far, space-separated).
 harness() {
     printf '%s\n' $1 > "$STUB/plan"
     echo 0 > "$STUB/count"; : > "$STUB/seen"; : > "$STUB/out.txt"
@@ -138,14 +144,16 @@ section "1. a control red on both runs"
 harness "red red" report_green "$FIX/live" "renames a local"
 check "🔴 the suite was run twice"                       "2" "$RUNS"
 check "🔴 one RED result line"                           "1" "$(count_re '^  RED ' "$OUT")"
-has   "🔴 it says red twice"                             "$(line RED 'red twice: both suite runs failed')" "$OUT"
+has   "🔴 it is the first run's result"                  "$(line RED 'red on its first run, exit 1; the suite is run once more')" "$OUT"
+check "🔴 the RED line and run 1's detail were printed before the second run started" "0/0 1/1" "$SEEN"
+has   "🔴 the closing line says red twice"               "             red twice: both suite runs failed" "$OUT"
 hasnt "  the words about reading text are gone"          "the suite reading text" "$OUT"
 has   "🔴 the first run's detail line is kept"           "                          expected: [0]  actual: [run-1]" "$OUT"
 has   "🔴 and the second run's"                          "                          expected: [0]  actual: [run-2]" "$OUT"
 has   "  a detail line that is not indented is kept"     "             what the second cell saw, line two (run-2)" "$OUT"
 has   "  each run is headed with its exit code"          "             run 2 of 2: exit 1" "$OUT"
 has   "  the summary line stays"                         "             3 passed, 2 failed" "$OUT"
-hasnt "  a cell that held is not listed"                 "a cell that held" "$OUT"
+hasnt "  a cell that held is not listed"                 "another cell that held" "$OUT"
 has   "🔴 one survivor"                                  "mutation gate: 1 mutations, 1 survived, 0 dead" "$OUT"
 check "🔴 the gate exits non-zero"                       "1" "$RC"
 
@@ -155,7 +163,9 @@ section "2. a control red on the first run and green on the second"
 harness "red green" report_green "$FIX/live" "renames a local"
 check "🔴 the suite was run twice"                       "2" "$RUNS"
 check "🔴 one RED result line"                           "1" "$(count_re '^  RED ' "$OUT")"
-has   "🔴 it says red once of two runs"                  "$(line RED 'red once of two runs: the first failed, the second was green; a survivor')" "$OUT"
+has   "🔴 it is the first run's result"                  "$(line RED 'red on its first run, exit 1; the suite is run once more')" "$OUT"
+check "🔴 the RED line and run 1's detail were printed before the second run started" "0/0 1/1" "$SEEN"
+has   "🔴 the closing line says red once of two runs"    "             red once of two runs: the second was green; still a survivor" "$OUT"
 check "  no green result line"                           "0" "$(count_re '^  green ' "$OUT")"
 has   "🔴 the first run's FAILED line is kept"           "               FAILED   the named case" "$OUT"
 has   "🔴 and its detail line"                           "                          expected: [0]  actual: [run-1]" "$OUT"
@@ -163,8 +173,6 @@ has   "  the green run is shown as green"                "             run 2 of 
 has   "  with its summary line"                          "             5 passed, 0 failed" "$OUT"
 has   "🔴 one survivor"                                  "mutation gate: 1 mutations, 1 survived, 0 dead" "$OUT"
 check "🔴 the gate exits non-zero"                       "1" "$RC"
-check "🔴 the rerun line was printed before the second run started" "0 1" "$SEEN"
-has   "  and it names the first run's exit"              "$(line rerun 'red on its first run, exit 1; running the suite once more')" "$OUT"
 
 # ==============================================================================================
 section "3. a green control"
@@ -207,7 +215,7 @@ check "🔴 a control whose anchor did not apply is run once" "1" "$RUNS"
 has   "  its line"                                       "$(line RED 'anchor could not be applied, so this red is about nothing')" "$OUT"
 has   "  the applier's error"                            "             AssertionError: anchor not unique" "$OUT"
 has   "🔴 and the run's detail line"                     "                          expected: [0]  actual: [run-1]" "$OUT"
-hasnt "  no rerun line"                                  "  rerun " "$OUT"
+hasnt "  no second run"                                  "run 2 of 2" "$OUT"
 check "  one survivor, exit non-zero"                    "1" "$RC"
 
 harness "red red" report_green "$FIX/dead" "renames a local"
@@ -222,7 +230,8 @@ harness "long" report "$FIX/live" "some cell that is not there"
 has   "  the sixth detail line is shown"                 "                          detail line 6" "$OUT"
 hasnt "  the seventh is not"                             "detail line 7" "$OUT"
 has   "  and the cut is counted"                         "               ... 6 more line(s) of this check left out" "$OUT"
-hasnt "  the next ok line ends the check"                "the next cell" "$OUT"
+has   "  a check under the cap is shown whole"           "                          short detail 2" "$OUT"
+hasnt "  the next ok line ends the check"                "a line after the ok line" "$OUT"
 
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
