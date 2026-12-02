@@ -4717,6 +4717,21 @@ lab_entry_points() {
     info "  $(lab_pane_without_root)"
 }
 
+# [Co-developed with claude code -- Adam]
+# The marker stack.sh starts a line with when `ndt up` must show that line (stack.sh's
+# relay_warn). Passed to stack.sh as STACK_RELAY_TAG; stack_relay matches it. Plain characters
+# only: it is used as text in a grep -E pattern and a sed expression.
+STACK_RELAY_TAG_VALUE='ndt-relay: '
+
+# stack_relay <ERE> -- stack.sh's output on stdin. Prints, indented, the lines that match <ERE>
+# and every line stack.sh marked with STACK_RELAY_TAG_VALUE, in the order stack.sh printed them.
+# A marked line is printed from just after the marker, which also drops the progress line the
+# same output line still carries before its carriage returns. Where `ndt up` prints the tail of a
+# stack.sh that failed, it removes the marker the same way and keeps the rest of the line.
+stack_relay() {
+    grep -E "$STACK_RELAY_TAG_VALUE|$1" | sed "s/^.*$STACK_RELAY_TAG_VALUE//; s/^/      /"
+}
+
 up_p4() {
     local hosts topo binary rate n want_paths
     # [Co-developed with claude code -- Adam]
@@ -5372,11 +5387,11 @@ up_p4() {
     up_started stack
     out="$(printf '\n' \
            | TOPO_P4="$topo" CONVERGE_WAIT="${CONVERGE_WAIT:-300}" NO_COLOR=1 \
-             bash "$STACK" up p4 2>&1)"
+             STACK_RELAY_TAG="$STACK_RELAY_TAG_VALUE" bash "$STACK" up p4 2>&1)"
     rc=$?
     if (( rc != 0 )); then
         err "stack.sh up p4 exited $rc"
-        printf '%s\n' "$out" | tail -20 | sed 's/^/      /'
+        printf '%s\n' "$out" | tail -20 | sed "s/$STACK_RELAY_TAG_VALUE//; s/^/      /"
         # [Co-developed with claude code -- Adam]
         # 🔴 THE PROXY'S OWN LAST WORDS, not stack.sh's report of its silence. proxy_agent/main.py
         # raises AT IMPORT when the app package or its topology model cannot
@@ -5389,7 +5404,7 @@ up_p4() {
         rollback_up "stack.sh could not bring the proxy/kernel up over this fabric"
         return 1
     fi
-    printf '%s\n' "$out" | grep -E 'started|converged|up$|waiting for|already running|DIFFERENT command' | sed 's/^/      /'
+    printf '%s\n' "$out" | stack_relay 'started|converged|up$|waiting for|already running|DIFFERENT command'
 
     # -- verify --
     say "[3/3] verify"
@@ -6290,7 +6305,7 @@ up_ovs() {
     stack_snapshot
     up_started stack
     ( cd "$REPO" && TOPO_OVS="$ovs_topo" NDTWIN_RYU_TOPO_FILE="$ovs_topo" \
-        CONVERGE_WAIT="${CONVERGE_WAIT:-400}" NO_COLOR=1 \
+        CONVERGE_WAIT="${CONVERGE_WAIT:-400}" NO_COLOR=1 STACK_RELAY_TAG="$STACK_RELAY_TAG_VALUE" \
         bash "$STACK" up ovs > "$out" 2>&1 < "$fifo" ) &
     local stack_pid=$!
     exec 3> "$fifo"
@@ -6392,11 +6407,11 @@ up_ovs() {
     if (( rc != 0 )); then
         # The measured case, 2026-09-02 23:36: stack.sh's [3/3] refused :8000 and `ndt up`
         # returned here, leaving Ryu, the topo session and 15 processes running with no kernel.
-        err "stack.sh up ovs exited $rc"; tail -20 "$out" | sed 's/^/      /'; rm -f "$out"
+        err "stack.sh up ovs exited $rc"; tail -20 "$out" | sed "s/$STACK_RELAY_TAG_VALUE//; s/^/      /"; rm -f "$out"
         rollback_up "stack.sh could not bring the kernel up over this fabric"
         return 1
     fi
-    grep -E 'started|converged|up$|already running|DIFFERENT command' "$out" | sed 's/^/      /'
+    stack_relay 'started|converged|up$|already running|DIFFERENT command' < "$out"
     rm -f "$out"
 
     # 🔴 From here on nothing rolls back, and that is the decision rather than an omission. The

@@ -77,6 +77,8 @@ logs="$FIX/.test_run/logs"
 case "$1 ${2:-}" in
     "up p4")
         echo "[1/3] data plane"
+        # [Co-developed with claude code -- Adam] The real `stack.sh up p4` reads one line at its prompt; `ndt` feeds it through a pipe, so the fake reads it too.
+        read -r _ || true
         mkdir -p "$logs"
         if ! : > "$logs/p4_proxy.log"; then
             echo "proxy did not open :8081; see $logs/p4_proxy.log"; exit 1

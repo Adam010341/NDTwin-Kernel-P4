@@ -184,6 +184,9 @@ case "$1 ${2:-}" in
         [[ -f "$FIX/.test_run/up.inflight" ]] && sed -n "s/^phase=//p" "$FIX/.test_run/up.inflight" >> "$FIX/stack.phases"
         # [Co-developed with claude code -- Adam] Section 32: held here, where the real stack.sh waits for its components.
         [[ -n "${FX_BLOCK_STACK_UP:-}" ]] && { echo "stack up p4 blocked" 1<>"$FX_SYNC32"; read -r -t 60 _ <>"$FX_BLOCK_STACK_UP"; }
+        # [Co-developed with claude code -- Adam] The real `stack.sh up p4` reads one line at its Mininet prompt before it starts
+        # anything, and `ndt` feeds that line through a pipe: a fake that exits without reading it can end before the line is written.
+        read -r _ || true
         echo "[1/3] data plane"; echo "started"
         [[ -f "$FIX/stack.up.hook" ]] && . "$FIX/stack.up.hook"
         exit "$(rc_of stack_up)" ;;

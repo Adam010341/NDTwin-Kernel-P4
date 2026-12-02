@@ -238,6 +238,10 @@ repository.
 - The unit-test lane, and CI with it, only reports a mutation-gate anchor that no longer resolves:
   it prints how many cells are not ok, says the check is optional, and does not fail.
   `NDTWIN_GATE_ANCHORS=strict` makes it fail the lane, and `off` skips the check. (#163)
+- `tests/shell/mutate_ndt_up_down_robust.sh` prints what the suite printed under each failed check
+  it lists, and runs a behaviour-preserving control that went red once more. The `RED` line is
+  printed when the first run ends; under it come both runs' failed checks and a closing line,
+  `red twice` or `red once of two runs`. Either way the control counts as a survivor. (#168)
 
 #### Docs
 
@@ -489,6 +493,12 @@ repository.
   constant in MININET mode: both now say it answers `-1` (not measured), which is what the kernel
   returns for every switch; the user guide says the same. Before, `ndt status` printed
   `fabricated in MININET mode` and `ndt check` printed `10 + hash(ip) % 50`. (#165)
+- `ndt up` on both planes (`ndt up`, `ndt up 4`, `ndt up 128`, `ndt up ovs [4|128]`, `ndt up ovs4`,
+  `ndt up p4 [<n>]`, `ndt up p4 --app <dir>`) shows every line of the warning
+  `tools/test_workflow/stack.sh up` prints when its wait for the control plane times out
+  (`did not converge within <N>s ...` and `starting the kernel anyway: ...`, or
+  `control plane never answered ...`); it showed none of it and went on to start the kernel. A
+  bring-up that converges prints what it printed before. Not run on a live fabric. (#166)
 - Ctrl-C during `ndt up` with its output piped to a reader that outlived the signal and then
   went away (a pager quit during the rollback) no longer records a rollback that finished as
   incomplete. What the run had started was taken down and the knobs were put back, but `ndt`
