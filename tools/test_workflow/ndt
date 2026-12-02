@@ -9752,7 +9752,7 @@ cmd_status() {
         printf '  %-14s %s\n' "pipeline" "${Y}ndtwin_switch.p4 is NEWER than build/ndtwin_switch.json -- restored source, never recompiled${N}"
         problems+=("ndtwin_switch.p4 is newer than its compiled json (restored source, never recompiled)")
     fi
-    printf '  %-14s %s\n' "note" "/ndt/get_cpu_utilization is fabricated in MININET mode; use cpu_probe.py"
+    printf '  %-14s %s\n' "note" "/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py"
     echo
 
     # -- what is running --
@@ -10457,8 +10457,7 @@ PY
     check_rate_lines "$crate" "$cplane"
 
     echo
-    info 'CPU: /ndt/get_cpu_utilization returns 10 + hash(ip) % 50 in MININET mode -- a'
-    info '     constant unrelated to load, which the Web-GUI displays as if it were real.'
+    info 'CPU: /ndt/get_cpu_utilization answers -1 (not measured) for every switch in MININET mode.'
     info '     measure with:  python3 tools/test_workflow/cpu_probe.py <secs> <hz> <out.jsonl>'
     # 🔴 The rc table for this command, now that it has one:
     #   0  the ratio is inside the band, or there was too little traffic to compute one

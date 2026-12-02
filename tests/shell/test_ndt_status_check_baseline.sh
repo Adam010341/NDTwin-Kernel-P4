@@ -216,6 +216,16 @@ has   "  the kernel graph"                              "graph hosts" "$OUT"
 # The row, not the words: trunk's single failure sentence also contains "topology file", so a
 # looser assertion here was green against the code this suite exists to fail.
 has   "  and the identity of the model file"            "topology file  sha256" "$OUT"
+# [Co-developed with claude code -- Adam]
+# The note row about the CPU endpoint says what the kernel answers (-1, not measured) and no longer
+# calls it made up; the user guide quotes the row exactly as it is printed here.
+has   "the CPU note says the endpoint answers -1"       "/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py" "$OUT"
+hasnt "  and no longer calls it fabricated"             "fabricated" "$OUT"
+hasnt "  nor hash-derived"                              "hash(ip)" "$OUT"
+GUIDE="${GUIDE_UNDER_TEST:-$HERE/../../doc/2026-11-05_user-guide.md}"
+CPU_NOTE="$(sed -n 's/^  note  *\(\/ndt\/get_cpu_utilization .*\)$/\1/p' <<<"$OUT")"
+check "  the note row was found in the output"          "1" "$(grep -c . <<<"$CPU_NOTE")"
+has   "  and the user guide quotes it exactly"          "\`$CPU_NOTE\`" "$(tr -s ' \n' '  ' < "$GUIDE" 2>/dev/null)"
 
 section "2. zero discriminating power: a P4 fabric where ovs4 was asked for is RED"
 # The knob is set "correctly" here (4), which is what made the old check GREEN: it compared

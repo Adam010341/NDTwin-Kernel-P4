@@ -768,8 +768,8 @@ only once Ryu returns an IPv4 address for it, while the P4 proxy renders every h
 model with its address. If Ryu returns hosts without IPv4, the kernel's graph keeps those host links
 down and `--check` lists `N link(s) are down` although traffic flows. On the OVS plane read the
 `data plane` line of `ndt up` and the reported link count against what you expect, not the exit code
-alone. `ndt status` also prints `/ndt/get_cpu_utilization is fabricated in MININET mode`: that
-endpoint returns a constant unrelated to load in an emulated lab; measure CPU with
+alone. `ndt status` also prints `/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py`:
+the kernel does not measure switch CPU in an emulated lab and answers `-1`; measure CPU with
 `tools/test_workflow/cpu_probe.py`.
 
 `ndt check` is a separate verb, a tripwire for double counting in the telemetry: it compares the
