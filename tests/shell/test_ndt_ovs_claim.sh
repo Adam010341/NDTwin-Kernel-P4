@@ -168,6 +168,8 @@ case "$1 ${2:-}" in
         exit "${FX_STACK_RC:-0}" ;;
     "up p4")
         echo "[1/3] data plane"
+        # [Co-developed with claude code -- Adam] The real `stack.sh up p4` reads one line at its prompt; `ndt` feeds it through a pipe, so the fake reads it too.
+        read -r _ || true
         if [[ -n "${FX_CONVERGE:-}" ]]; then fx_converge p4; else echo "started"; fi
         exit "${FX_STACK_RC:-0}" ;;
     "down"*)
