@@ -162,6 +162,8 @@ fx_converge() {   # <mode>
 case "$1 ${2:-}" in
     "up ovs")
         echo "[1/3] control plane (Ryu)"
+        # [Co-developed with claude code -- Adam] FX_BANNER_LATE=<seconds>: the banner comes that much later (section 18).
+        [[ -n "${FX_BANNER_LATE:-}" ]] && command sleep "$FX_BANNER_LATE"
         echo "[2/3] data plane (Mininet, needs sudo)"
         read -r _ || true
         if [[ -n "${FX_CONVERGE:-}" ]]; then fx_converge ovs; else echo "converged"; fi
@@ -979,6 +981,14 @@ reset_fix; echo "0 14" > "$FIX/mn.seq"
 OUT="$(graph_drive 4 40)"
 has   "control: a matching graph is ok"                      "kernel graph matches the model file: 4 hosts, 40 edges" "$OUT"
 hasnt "  and does not print the mismatch advice"             "builds its graph from the model file" "$OUT"
+# [Co-developed with claude code -- Adam] The same bring-up with the fake's [2/3] banner 0.3 s late, longer than the 0.1 s that
+# up_ovs's 90-tick prompt poll lasts when every tick is a no-op. The suite's sleep stub gives that poll a real tick, so up_ovs
+# waits and comes up as above. A stub that no longer recognises the poll (a renamed caller or variable in ndt) gives up at the
+# prompt instead, and this cell goes red.
+reset_fix; echo "0 14" > "$FIX/mn.seq"
+OUT="$(FX_BANNER_LATE=0.3 graph_drive 4 40)"
+check "🔴 a banner later than the stubbed poll's 0.1 s is still waited for: rc 0, the fabric verb ran, the graph is ok" \
+      "0 yes yes" "$(rc_of "$OUT") $(grep -q ovs-topo-4host "$FIX/sudo.log" && echo yes || echo no) $(grep -qF 'kernel graph matches the model file: 4 hosts, 40 edges' <<<"$OUT" && echo yes || echo no)"
 
 # =============================================================================================
 section "19. 'ndt up' shows the whole warning when the control plane did not converge"
