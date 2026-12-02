@@ -5,8 +5,8 @@
 # [Co-developed with claude code -- Adam]
 #
 # WHAT THIS IS. Between the control plane and the kernel, stack.sh blocks until the control
-# plane reports the whole topology, because the kernel pulls topology and destination paths
-# exactly once at startup and never retries. The P4 half of that wait counts the proxy's
+# plane reports the whole topology, so the kernel's first view of the fabric is complete (it
+# keeps re-reading the control plane after that). The P4 half of that wait counts the proxy's
 # installed destination paths -- and on 2026-09-18 a fabric where the proxy INSTALLS NOTHING BY
 # DESIGN burned the whole CONVERGE_WAIT (300 s) on every single bring-up:
 #
@@ -219,6 +219,28 @@ OUT="$(drive "SS_FILE='$SS_NULL'; proxy_skipped_steps")"
 check "🔴 while 'the proxy has not said' is rc 1"        "1" "$(rc_of "$OUT")"
 OUT="$(drive "SS_FILE='$SS_NOCP'; proxy_skipped_steps")"
 check "  and so is an answer with no control_plane"      "1" "$(rc_of "$OUT")"
+
+# =============================================================================================
+section "6. a wait that times out says the kernel will catch up"
+# =============================================================================================
+# [Co-developed with claude code -- Adam]
+# The kernel keeps polling the control plane after it starts (the topology at least every 30 s,
+# the destination paths every 60 s), so the line printed when this wait gives up must say it
+# catches up by itself -- not that its graph stays incomplete.
+OUT="$(drive "OVS_SWITCHES='$(python3 -c 'print([0]*3)')'; OVS_LINKS='[]'
+await_convergence ovs '$TOPO' 2")"
+check "a timed-out wait still returns 0 and starts the kernel" "0" "$(rc_of "$OUT")"
+has   "  it says it did not converge"                    "did not converge within 2s" "$OUT"
+has   "  and that the kernel is started anyway"          "starting the kernel anyway: it keeps reading the control plane and picks" "$OUT"
+has   "  catching up within about a minute"              "up what is still missing within about a minute of the control plane" "$OUT"
+hasnt "  not that the graph stays incomplete"            "never retries" "$OUT"
+# The control: the same OVS call converging prints none of it, so the lines above are the
+# timeout branch speaking.
+OUT="$(drive "OVS_SWITCHES='$(python3 -c 'print([0]*4)')'; OVS_LINKS='[]'
+PATHS_JSON='$(python3 -c 'print([0]*12)')'
+await_convergence ovs '$TOPO' 30")"
+has   "control: a converging OVS wait says converged"    "converged after" "$OUT"
+hasnt "  and not the timeout advice"                     "starting the kernel anyway" "$OUT"
 
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"

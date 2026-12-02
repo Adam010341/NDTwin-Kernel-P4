@@ -146,10 +146,10 @@ m=$(mutant m4 "$NDT" \
 report "M4: a failed fabric reading becomes a host count of 0" "$m" \
        "  named as not compared, not as agreement"
 
-# The model file can be edited under a running kernel and nothing says so. The kernel pulls its
-# topology once and never retries, so this is invisible in every other field.
+# The model file can be edited under a running kernel and nothing says so. The kernel reads
+# that file once, at startup, so this is invisible in every other field.
 m=$(mutant m5 "$NDT" \
-    '            UP_TARGET_PROBLEMS+=("topology file: $topo has been edited since the ndt up that loaded it; the kernel pulls once and never retries")
+    '            UP_TARGET_PROBLEMS+=("topology file: $topo has been edited since the ndt up that loaded it; the kernel read it once, at startup, and does not see the edit until it is restarted: ndt down, then the same ndt up")
             bad=1' \
     '            :')
 report "M5: a model file edited since up is not reported" "$m" \

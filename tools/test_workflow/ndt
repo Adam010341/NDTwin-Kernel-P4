@@ -6425,23 +6425,19 @@ print(sum(1 for n in t["nodes"] if n.get("vertex_type")==1), len(t["edges"]))' "
         err "kernel: $total switches, $up up, $enabled enabled (want $SWITCHES)"
         rc=1
     fi
-    # Asserted, not just printed. Ryu's link count is not monotonic during discovery --
-    # measured 2026-08-20: links went 32 -> 31 -> 29 -> 32 while converging, and stack.sh's
-    # gate releases on the first exact match. The kernel then pulls the topology once and
-    # never retries, so a pull landing in a dip leaves it permanently short of edges with
-    # nothing logged. Comparing against the file is what would catch that.
-    # Named for what it compares. It reads the kernel's graph against the topology FILE, and
-    # both sides come from TOPO_OVS -- so for host count it is close to tautological, and
-    # calling it "model matches fabric" claimed a guarantee it does not give. What it does give
-    # is real and is the reason it exists (see above): a kernel that pulled during a link-count
-    # dip shows fewer edges than the file declares. The fabric itself is checked by the host
-    # count above. [Co-developed with claude code -- Adam]
+    # Asserted, not just printed. The kernel builds its switches, hosts and edges from the model
+    # file it read at startup; polling the control plane only marks them up or down. So this
+    # compares the model the kernel loaded with $ovs_topo as it is now, and a difference means
+    # the kernel on :8000 loaded other bytes: another file, or this one before an edit.
+    # Named for what it compares, not "model matches fabric": the fabric itself is checked by
+    # the host count above. [Co-developed with claude code -- Adam]
     if [[ "$hosts" == "$want_hosts" && "$edges" == "$want_edges" ]]; then
         ok "kernel graph matches the model file: $hosts hosts, $edges edges"
     else
         err "model/fabric mismatch: kernel has $hosts hosts / $edges edges," \
             "topology file says $want_hosts / $want_edges"
-        err "the kernel pulls once and never retries -- restart it rather than trusting this"
+        err "the kernel builds its graph from the model file it read at startup, so it is running"
+        err "on another file, or on this one before an edit -- run ndt down, then the same ndt up"
         rc=1
     fi
 
@@ -9388,7 +9384,8 @@ print(len(d.get("switches",{})) + len(d.get("hosts",{})))' "$f" 2>/dev/null)"
     fi
 
     # 5. is the model file still the file that was loaded? An edit under a running kernel is
-    #    invisible in every count above, because the kernel pulled once at startup.
+    #    invisible in every count above: the kernel read the model file once, at startup, and
+    #    the model counts were recorded then too. [Co-developed with claude code -- Adam]
     local path="$REPO/$topo" now
     # [Co-developed with claude code -- Adam]
     # Where the kernel keeps the names an operator set, derived the same way the kernel
@@ -9407,7 +9404,7 @@ print(len(d.get("switches",{})) + len(d.get("hosts",{})))' "$f" 2>/dev/null)"
             printf '  %-14s %-22s %s\n' "topology file" "sha256 ${sum:0:12}" "== recorded   ok"
         else
             printf '  %-14s %-22s %s\n' "topology file" "${R}sha256 ${now:0:12}${N}" "${R}!= ${sum:0:12}   CHANGED SINCE up${N}"
-            UP_TARGET_PROBLEMS+=("topology file: $topo has been edited since the ndt up that loaded it; the kernel pulls once and never retries")
+            UP_TARGET_PROBLEMS+=("topology file: $topo has been edited since the ndt up that loaded it; the kernel read it once, at startup, and does not see the edit until it is restarted: ndt down, then the same ndt up")
             bad=1
         fi
     fi

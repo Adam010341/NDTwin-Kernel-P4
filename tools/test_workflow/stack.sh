@@ -246,9 +246,11 @@ print(",".join(sorted(str(s) for s in skipped)))' 2>/dev/null)" && { printf '%s'
 # await_convergence <mode> <topo> <timeout>
 #
 # Polls the control plane until it reports the whole topology *and* has installed the
-# all-destination paths, rather than sleeping a fixed 60s. The kernel pulls topology and
-# destination paths exactly once at startup with no retry, so what matters is not elapsed time
-# but that discovery has actually finished.
+# all-destination paths, rather than sleeping a fixed 60s, so that the kernel's first view of
+# the fabric is already complete. The kernel keeps re-reading both after it starts (the topology
+# at least every 30 s, the destination paths every 60 s), so a kernel started early catches up by
+# itself, but until then it shows what was missing as down and has no path for those host pairs.
+# [Co-developed with claude code -- Adam]
 #
 # Both conditions are required because they are different events with very different timings:
 # link discovery is LLDP between switches (seconds), while path installation sits behind the
@@ -331,8 +333,9 @@ await_convergence() {
                 warn "  did not converge within ${timeout}s (last: ${last:-none}, want: $want 1)"
                 (( paths == 0 )) && warn \
                   "  all-destination paths were never installed; check $LOG_DIR/ryu.log"
-                warn "  the kernel pulls once and never retries, so its graph will stay"
-                warn "  incomplete -- starting it anyway so the state can be inspected"
+                warn "  starting the kernel anyway: it keeps reading the control plane and picks"
+                warn "  up what is still missing within about a minute of the control plane"
+                warn "  reporting it"
             fi
             return 0
         fi
@@ -1282,10 +1285,11 @@ cmd_up() {
             return 1; }
     fi
 
-    # The kernel must come last, and not immediately: TopologyAndFlowMonitor::run() pulls
-    # /v1.0/topology/* and the destination paths exactly once and then exits, so whatever the
-    # controller knows at that moment is all the kernel ever learns. The user manual requires
-    # at least 60s after Mininet for LLDP discovery to converge first.
+    # The kernel comes last, and only once the control plane has converged, so its first view is
+    # complete. It keeps polling /v1.0/topology/* and the destination paths afterwards (see
+    # await_convergence); its switches, hosts and links themselves come from $topo, read once at
+    # startup. The user manual requires at least 60s after Mininet for LLDP discovery to
+    # converge first. [Co-developed with claude code -- Adam]
     # https://ndtwin.org/docs/ndtwin-user-manual/ndtwin-kernel/operate-an-emulated-software-network/native-linux-excution-environment/
     await_convergence "$mode" "$topo" "$CONVERGE_WAIT" || return 1
 

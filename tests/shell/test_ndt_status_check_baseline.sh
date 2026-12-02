@@ -303,6 +303,11 @@ p=sys.argv[1]; t=json.load(open(p)); t['edges'].append({'src':0,'dst':9}); json.
 OUT="$(run_check)"
 check "the model file edited under a running kernel is red" "1" "$(rc_of "$OUT")"
 has   "  and it says the file changed, naming it"       "topology file: $OVS4 has been edited since the ndt up that loaded it" "$OUT"
+# [Co-developed with claude code -- Adam] The model file is the one input the kernel reads only
+# at startup, so the row says that and names the restart that loads the edit.
+has   "  that the kernel read it only at startup"       "the kernel read it once, at startup, and does not see the edit until it is restarted" "$OUT"
+has   "  and how to load the edit"                      "restarted: ndt down, then the same ndt up" "$OUT"
+hasnt "  not that the kernel never re-reads anything"   "pulls once and never retries" "$OUT"
 mv -f "$FIX/$OVS4.bak" "$FIX/$OVS4"
 
 section "6. 🔴 the other direction: it is not simply always red"
