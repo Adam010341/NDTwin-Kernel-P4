@@ -489,14 +489,16 @@ repository.
   constant in MININET mode: both now say it answers `-1` (not measured), which is what the kernel
   returns for every switch; the user guide says the same. Before, `ndt status` printed
   `fabricated in MININET mode` and `ndt check` printed `10 + hash(ip) % 50`. (#165)
-- Ctrl-C during `ndt up` with its output piped to a reader that outlived the signal and then went
-  away (a pager quit during the rollback) no longer turns a rollback that finished into an
-  incomplete one. The knobs and the fabric were rolled back, but `.test_run/up.target` was kept,
-  the claim note said `the rollback is INCOMPLETE -- read 'ndt status'`, and
-  `.test_run/up.unfinished` was written, so `ndt status` said an `ndt up` was not verified and
-  `ndt status --check` failed until an `ndt down` or a verified `ndt up`. A line that cannot be written no longer counts as a failed step: the record, the
-  note and the exit code are the ones a rollback with a live reader leaves. Not run on a live
-  fabric. (#NNN)
+- Ctrl-C during `ndt up` with its output piped to a reader that outlived the signal and then
+  went away (a pager quit during the rollback) no longer records a rollback that finished as
+  incomplete. When the reader went away before the rollback put back a file that was there
+  before and that this run had changed, `.test_run/up.unfinished` was written, so `ndt status`
+  said an `ndt up` was not verified and `ndt status --check` failed until an `ndt down` or a
+  verified `ndt up`. When that file was the app-package or telemetry knob, `.test_run/up.target`
+  was also kept and the claim note said `the rollback is INCOMPLETE -- read 'ndt status'`; when
+  it was `.test_run/up.target`, that file and the note were put back. A line that cannot be
+  written no longer counts as a failed step: the record and the note are the ones a rollback
+  with a live reader leaves. Not run on a live fabric. (#NNN)
 
 #### P4 proxy
 
