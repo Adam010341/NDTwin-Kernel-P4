@@ -246,7 +246,7 @@ repository.
   failed checks of a red baseline, with what the suite printed under each (at most 40), before
   they refuse; the up/down gate now runs its baseline once. `mutate_ndt_app_package.sh` runs a
   control that went red once more, the same way the up/down gate does, and prints the detail of
-  each run under its `🔴 CONTROL` line. (#NNN)
+  each run under its `🔴 CONTROL` line. (#171)
 
 #### Docs
 
