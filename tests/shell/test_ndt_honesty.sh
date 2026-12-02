@@ -683,6 +683,13 @@ has   "  and the rc says where to read the verdict"      "read the ratio block a
 has   "  while the rate context still prints under it"   "sample rate" "$OUT"
 hasnt "🔴 it is not reported as the check failing to run" "nothing to check" "$OUT"
 check "  an ok verdict is still rc 0"                    "0" "$(rc_of "$(check_run 0)")"
+# [Co-developed with claude code -- Adam]
+# The CPU line of `ndt check` says what the kernel answers, not that the value is made up.
+CPUOUT="$(check_run 0)"
+has   "the CPU line says the endpoint answers -1"        "CPU: /ndt/get_cpu_utilization answers -1 (not measured) for every switch in MININET mode." "$CPUOUT"
+has   "  and still says how to measure it"               "python3 tools/test_workflow/cpu_probe.py <secs> <hz> <out.jsonl>" "$CPUOUT"
+hasnt "  and no longer calls the value made up"          "hash(ip)" "$CPUOUT"
+hasnt "  nor says it is displayed as if real"            "as if it were real" "$CPUOUT"
 check "  and 'could not read the twin' is rc 1"          "1" "$(rc_of "$(check_run 1)")"
 # The source half of the same statement: the block exits 4 on the verdict it printed. A text
 # check, said out loud, because the condition lives inside a python heredoc that needs the lab.

@@ -48,7 +48,8 @@ BASE_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 SURVIVORS=0
 MUTATIONS=0
 
-run_against() { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$TEST" 2>&1; }
+GUIDE="$REPO/doc/2026-11-05_user-guide.md"   # the copy beside each mutant ndt; the suite reads the note quoted in it
+run_against() { NDT_UNDER_TEST="$1/ndt" GUIDE_UNDER_TEST="$1/$(basename "$GUIDE")" timeout 600 bash "$TEST" 2>&1; }
 
 report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
     local out rc
@@ -79,6 +80,7 @@ mutant() {   # $1 = label, $2 = file to mutate, $3 = the anchor, $4 = its replac
     cp "$REPO/tools/test_workflow/ports.sh" "$d/ports.sh"
     cp "$REPO/tools/test_workflow/sudo_surface.sh" "$d/sudo_surface.sh"
     cp "$REPO/tools/test_workflow/components.env" "$d/components.env"
+    cp "$GUIDE" "$d/$(basename "$GUIDE")"
     python3 - "$d/$(basename "$file")" "$old" "$new" <<'PY'
 import sys
 p, a, b = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -95,6 +97,7 @@ cp "$NDT" "$base/ndt"; chmod +x "$base/ndt"
 cp "$REPO/tools/test_workflow/ports.sh" "$base/ports.sh"
 cp "$REPO/tools/test_workflow/sudo_surface.sh" "$base/sudo_surface.sh"
 cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
+cp "$GUIDE" "$base/$(basename "$GUIDE")"
 run_against "$base" | tail -1
 run_against "$base" >/dev/null 2>&1 || { echo "  baseline is RED -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
 echo
@@ -355,6 +358,32 @@ m=$(mutant t3 "$NDT" \
     '        1) tsess="unknown (ndtwin-lab status failed)" ;;')
 report "T3 (control): a session that is not listed is printed as unknown too" "$m" \
        "control: a session that is not listed is printed as absent"
+
+# --- the CPU note (the older wording put back) ---------------------------------------------------
+
+# [Co-developed with claude code -- Adam]
+# C1: the note row calls the CPU endpoint's MININET answer fabricated again, when the kernel answers
+# -1 (not measured).
+m=$(mutant c1 "$NDT" \
+    '"/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py"' \
+    '"/ndt/get_cpu_utilization is fabricated in MININET mode; use cpu_probe.py"')
+report "C1: the status note calls the CPU answer fabricated again" "$m" \
+       "the CPU note says the endpoint answers -1"
+
+# C2: the user guide quotes a note that `ndt status` no longer prints.
+m=$(mutant c2 "$GUIDE" \
+    '`/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py`' \
+    '`/ndt/get_cpu_utilization is fabricated in MININET mode`')
+report "C2: the guide quotes the old status note" "$m" \
+       "  and the user guide quotes it exactly"
+
+# C3: the note row loses its label, so the row the guide quotes cannot be found in the output at all;
+# neither the row check nor the guide-quote check may pass on an empty extraction.
+m=$(mutant c3 "$NDT" \
+    '"note" "/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py"' \
+    '"cpu note" "/ndt/get_cpu_utilization answers -1 (not measured) in MININET mode; use cpu_probe.py"')
+report "C3: the note row is not found in the output" "$m" \
+       "  the note row was found in the output"
 
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)

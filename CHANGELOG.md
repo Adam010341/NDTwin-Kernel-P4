@@ -485,6 +485,10 @@ repository.
   last step of `ndt up ovs` / `ndt up ovs4` says the kernel reads that file only at startup, and
   so does the problem list of `ndt status --check` for a model file edited since `ndt up`; both
   tell the user to run `ndt down`, then the same `ndt up`. (#164)
+- `ndt status` and `ndt check` no longer say that `/ndt/get_cpu_utilization` returns a made-up
+  constant in MININET mode: both now say it answers `-1` (not measured), which is what the kernel
+  returns for every switch; the user guide says the same. Before, `ndt status` printed
+  `fabricated in MININET mode` and `ndt check` printed `10 + hash(ip) % 50`. (#165)
 
 #### P4 proxy
 
