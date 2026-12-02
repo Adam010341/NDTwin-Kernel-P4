@@ -101,6 +101,27 @@ syntax_ok() {   # $1 = mutant dir; prints the error when it is not
     return 0
 }
 
+# [Co-developed with claude code -- Adam]
+# The FAILED lines of one suite run (its output on stdin), each followed by what the suite printed
+# under it, and the `N passed, M failed` line; every line indented under the result line above it.
+# The suite's check helpers (t_bad, through check/has/hasnt) print one detail line under a FAILED
+# line, and that line holds the value the check read, which can itself span lines. So a check's
+# detail is every line after its FAILED line up to the next `ok`/`FAILED`/`skip` line, a blank line
+# or the summary line, at most 6 lines; a cut says how many lines were left out.
+failed_detail() {
+    awk -v cap=6 '
+        function close_check() {
+            if (left > 0) printf "  ... %d more line(s) of this check left out\n", left
+            inside = 0; shown = 0; left = 0
+        }
+        /^  FAILED/                  { close_check(); print; inside = 1; next }
+        /passed, /                   { close_check(); print; next }
+        /^  (ok|skip|SKIP) / || /^$/ { close_check(); next }
+        inside                       { if (shown < cap) { print; shown++ } else left++ }
+        END                          { close_check() }
+    ' | sed 's/^/             /'
+}
+
 report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
     local out rc err
     MUTATIONS=$((MUTATIONS+1))
@@ -121,15 +142,21 @@ report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
         else
             printf '  SURVIVED %-58s (%s stayed green -- that case proves nothing)\n' "$1" "$3"
         fi
-        grep -E '^  FAILED|passed, ' <<<"$out" | sed 's/^/             /'
+        failed_detail <<<"$out"
     fi
 }
 
 # The W* direction. Same accounting, opposite expectation: an edit that changes no behaviour
 # must leave the suite GREEN, and a red here is the suite over-fitted to the implementation's
 # text rather than to what it does.
+# [Co-developed with claude code -- Adam]
+# A control that goes red is a survivor, and its RED line is printed as soon as the first run
+# ends, with the first run's detail under it. The suite is then run once more against the same
+# mutant directory; the second run's detail and one closing line follow, still under the RED line:
+# `red twice: ...` or `red once of two runs: ...`. Either way it is one survivor. A control whose
+# anchor could not be applied is not run again.
 report_green() {   # $1 = mutation name, $2 = mutant dir, $3 = why it changes nothing
-    local out rc err
+    local out rc err out2 rc2
     MUTATIONS=$((MUTATIONS+1))
     if ! err="$(syntax_ok "$2")" || [[ -n "$err" ]]; then
         DEAD=$((DEAD+1))
@@ -145,10 +172,20 @@ report_green() {   # $1 = mutation name, $2 = mutant dir, $3 = why it changes no
         if [[ -f "$2/.unapplied" ]]; then
             printf '  RED      %-58s (anchor could not be applied, so this red is about nothing)\n' "$1"
             sed 's/^/             /' "$2/.apply.err"
-        else
-            printf '  RED      %-58s (behaviour is unchanged, so this is the suite reading text)\n' "$1"
+            failed_detail <<<"$out"
+            return
         fi
-        grep -E '^  FAILED|passed, ' <<<"$out" | sed 's/^/             /'
+        printf '  RED      %-58s (red on its first run, exit %s; the suite is run once more)\n' "$1" "$rc"
+        printf '             run 1 of 2: exit %s\n' "$rc"
+        failed_detail <<<"$out"
+        out2=$(run_against "$2"); rc2=$?
+        printf '             run 2 of 2: exit %s\n' "$rc2"
+        failed_detail <<<"$out2"
+        if [[ "$rc2" -ne 0 ]]; then
+            printf '             red twice: both suite runs failed\n'
+        else
+            printf '             red once of two runs: the second was green; still a survivor\n'
+        fi
     fi
 }
 
