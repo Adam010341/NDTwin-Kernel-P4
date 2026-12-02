@@ -168,6 +168,8 @@ case "$1 ${2:-}" in
         # [Co-developed with claude code -- Adam] Section 33t: what the real stack.sh does before it prints the banner: start and register
         # Ryu. stack.pre.hook is sourced in this shell, so a component it starts with `setsid ... &` is this stack.sh's own child.
         [[ -f "$FIX/stack.pre.hook" ]] && . "$FIX/stack.pre.hook"
+        # [Co-developed with claude code -- Adam] FX_BANNER_LATE=<seconds>: the banner comes that much later (section 2).
+        [[ -n "${FX_BANNER_LATE:-}" ]] && command sleep "$FX_BANNER_LATE"
         echo "[2/3] data plane (Mininet, needs sudo)"
         [[ -f "$FIX/stack_ovs_no_prompt" ]] && { sleep 0.05; exit 9; }
         [[ -f "$FIX/stack.up.hook" ]] && . "$FIX/stack.up.hook"
@@ -301,7 +303,14 @@ sudo() {
     [[ -f "'"$FIX"'/rc.$verb" ]] && return "$(cat "'"$FIX"'/rc.$verb")"
     return 0
 }
-sleep() { :; }
+# [Co-developed with claude code -- Adam] No real sleeping, with one exception: while up_ovs polls the background
+# stack.sh output ($out) for its [2/3] banner and the banner is not there yet, a tick waits 20 ms. The poll is 90
+# ticks, so a fake that is slow to start still gets about two seconds; a tick that waits for nothing gives it about
+# 0.1 s. Once the banner is there (and in every other caller) the stub returns at once.
+sleep() {
+    [[ "${FUNCNAME[1]:-}" == up_ovs && -n "${out:-}" ]] && ! grep -q 2/3 "$out" 2>/dev/null && command sleep 0.02
+    return 0
+}
 # Counters. A SEQUENCE file answers successive readings with successive values and then repeats
 # the last one, which is the whole of the verify-race defect: the sweep has signalled the processes, the
 # table has not caught up yet, and the next reading is different from this one. It is also how a
@@ -456,6 +465,14 @@ has   "  and takes the control plane down through stack.sh" "down" "$STACKLOG"
 # a baseline to compare the leftovers with.
 hasnt "  a complete rollback does not keep the record"     "kept .test_run/up.target" "$OUT"
 check "🔴 it puts the record back: none was there before" "no" "$( [[ -f "$FIX/.test_run/up.target" ]] && echo yes || echo no )"
+# [Co-developed with claude code -- Adam] The same bring-up with the fake's [2/3] banner 0.3 s late, longer than the 0.1 s that
+# up_ovs's 90-tick prompt poll lasts when every tick is a no-op. The suite's sleep stub gives that poll a real tick, so up_ovs
+# waits, runs the fabric verb and fails where the cell above fails, at the kernel step. A stub that no longer recognises the
+# poll (a renamed caller or variable in ndt) gives up at the prompt instead, and this cell goes red.
+reset_fix; rc_for stack_up 1; echo "0 14 0" > "$FIX/mn.seq"
+OUT="$(FX_BANNER_LATE=0.3 drive 'up_ovs 4')"
+check "🔴 a banner later than the stubbed poll's 0.1 s is still waited for: the fabric verb runs, the kernel step fails" \
+      "yes yes" "$(grep -q ovs-topo-4host "$FIX/sudo.log" && echo yes || echo no) $(grep -qF 'stack.sh up ovs exited 1' <<<"$OUT" && echo yes || echo no)"
 reset_fix; rc_for stack_up 1; rc_for cleanup 1; echo "0 14 0" > "$FIX/mn.seq"
 OUT="$(drive 'up_ovs 4')"
 has   "🔴 an INCOMPLETE rollback keeps .test_run/up.target on purpose" "kept .test_run/up.target" "$OUT"
