@@ -167,6 +167,9 @@ if [[ -e "$STACK_FAIL" ]]; then
     exit 1
 fi
 echo "[2/3] data plane (Mininet, needs sudo)"
+# [Co-developed with claude code -- Adam] The real `stack.sh up` reads one line at its Mininet prompt; `ndt` feeds it (through a pipe for p4,
+# once it has seen [2/3] for ovs), so the fake reads it on `up` and only there: no other verb has a stdin that anyone feeds.
+[[ "${1:-}" == up ]] && { read -r _ || true; }
 echo "started p4_proxy"
 echo "started kernel"
 exit 0
