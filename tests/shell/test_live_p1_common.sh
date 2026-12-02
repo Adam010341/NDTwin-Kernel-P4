@@ -44,6 +44,19 @@ COMMON="${COMMON_UNDER_TEST:-$LIVE/_common.sh}"
 [[ -r "$COMMON" ]] || { echo "  FAILED   no _common.sh at $COMMON"; echo "Ran 1 checks, 1 failed"; exit 1; }
 
 PASS=0; FAIL=0
+
+# [Co-developed with claude code -- Adam] Premise: the helpers below call the proxy's interpreter by
+# path. Without it dozens of checks fail under names that have nothing to do with Python, so one
+# check names the cause, and its sentence is printed again just before the summary line.
+PROXY_PY="$REAL_REPO/p4_proxy/venv/bin/python"
+PROXY_PY_NOTE=""
+if [[ -f "$PROXY_PY" && -x "$PROXY_PY" ]]; then
+    PASS=$((PASS+1)); printf '  ok       premise: the proxy interpreter %s exists\n' "$PROXY_PY"
+else
+    FAIL=$((FAIL+1))
+    PROXY_PY_NOTE="  FAILED   premise: the proxy interpreter $PROXY_PY is missing (create p4_proxy/venv: see section 2 of doc/2026-11-05_user-guide.md); failures that call it follow from this"
+    printf '%s\n' "$PROXY_PY_NOTE"
+fi
 check() {   # <name> <expected> <actual>
     if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); printf '  ok       %s\n' "$1"
     else FAIL=$((FAIL+1)); printf '  FAILED   %s\n             expected: [%s]\n             actual:   [%s]\n' "$1" "$2" "$3"; fi
@@ -1303,5 +1316,6 @@ check "🔴 and no cell reached the shared stubs either (no flow was attempted)"
       "$(sort "$FIX/stub_lab.log" 2>/dev/null | uniq -c | sed 's/^ *//' | paste -sd';' -)"
 
 printf '\n'
+if [[ -n "$PROXY_PY_NOTE" ]]; then printf '%s\n' "$PROXY_PY_NOTE"; fi
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
 (( FAIL == 0 ))
