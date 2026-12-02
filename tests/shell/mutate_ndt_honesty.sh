@@ -780,6 +780,18 @@ m=$(mutant md12 "$NDT" \
 report 'MD12: the help drops what the old word covered' "$m" \
        '  the help says which two things the word meant'
 
+# --- the CPU line of `ndt check` (the older wording put back) ------------------------------------
+
+# [Co-developed with claude code -- Adam]
+# MD13: `ndt check` calls the CPU endpoint's MININET answer a made-up constant again, when the kernel
+# answers -1 (not measured).
+m=$(mutant md13 "$NDT" \
+    "    info 'CPU: /ndt/get_cpu_utilization answers -1 (not measured) for every switch in MININET mode.'" \
+    "    info 'CPU: /ndt/get_cpu_utilization returns 10 + hash(ip) % 50 in MININET mode -- a'
+    info '     constant unrelated to load, which the Web-GUI displays as if it were real.'")
+report 'MD13: check calls the CPU answer a made-up constant again' "$m" \
+       'the CPU line says the endpoint answers -1'
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
