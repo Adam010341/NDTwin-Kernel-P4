@@ -125,12 +125,44 @@ run_test() {
     PATH="$SHIM_DIR:$PATH" NDT_UNDER_TEST="$1" timeout 600 bash "$TEST" 2>&1
 }
 
+# [Co-developed with claude code -- Adam]
+# The FAILED lines of one suite run (its output on stdin), each followed by what the suite printed
+# under it, and the `Ran N checks, M failed` line; every line indented 13 spaces. The suite's
+# `check` prints two detail lines under a FAILED line (expected, actual), `has`/`hasnt` one, and
+# `tel_check` adds what the cell read, the knob file and the bring-up's output; a value read can
+# itself span lines. So a check's detail is every line after its FAILED line up to the next `ok` or
+# `FAILED` line, a blank line or the summary line, at most 20 lines; a cut says how many lines were
+# left out. With an argument N, only the first N FAILED checks are printed, and one line before the
+# summary line (or at the end) says how many more were left out.
+failed_detail() {   # [<max FAILED checks>]
+    awk -v cap=20 -v maxf="${1:-0}" '
+        function close_check() {
+            if (left > 0) printf "  ... %d more line(s) of this check left out\n", left
+            inside = 0; shown = 0; left = 0
+        }
+        function say_dropped() {
+            if (dropped > 0) printf "  ... %d more failed check(s) left out (cap %d)\n", dropped, maxf
+            dropped = 0
+        }
+        /^  FAILED/ {
+            close_check()
+            if (maxf > 0 && nf >= maxf) { dropped++; next }
+            nf++; print; inside = 1; next
+        }
+        /^Ran [0-9]+ checks/         { close_check(); say_dropped(); print; next }
+        /^  (ok|skip|SKIP) / || /^$/ { close_check(); next }
+        inside                       { if (shown < cap) { print; shown++ } else left++ }
+        END                          { close_check(); say_dropped() }
+    ' | sed 's/^/             /'
+}
+
 echo "baseline (must be green before any mutation):"
 BASE_OUT="$(run_test "$NDT")"; BASE_RC=$?
 BASE_RAN="$(/usr/bin/grep -oE 'Ran [0-9]+ checks' <<<"$BASE_OUT" | tail -1)"
 tail -1 <<<"$BASE_OUT" | sed 's/^/  /'
 (( BASE_RC == 97 )) && { echo "refused: the baseline run could have reached the real sudo -- nothing was run"; exit 4; }
-[[ $BASE_RC -eq 0 ]] || { echo "refused: baseline is not green -- mutations would prove nothing"; exit 2; }
+# [Co-developed with claude code -- Adam] A red baseline's first 40 FAILED checks, with their detail, come before the refusal.
+[[ $BASE_RC -eq 0 ]] || { failed_detail 40 <<<"$BASE_OUT"; echo "refused: baseline is not green -- mutations would prove nothing"; exit 2; }
 echo
 
 CAUGHT=0; SURVIVED=0; CONTROLS=0; CONTROLS_RED=0
@@ -188,13 +220,22 @@ check_fires() {   # <label> <name> <check text that MUST go red> [<more check te
         # read as the named check that stayed green. The line that names
         # that check is the `still green:` one above; this one is context, and context that
         # shows passing cells as failures is worse than no context.
-        /usr/bin/grep '^  FAILED' <<<"$out" | head -3 | sed 's/^/             /'
+        # [Co-developed with claude code -- Adam] failed_detail anchors the same way; the first 3
+        # FAILED checks are printed, each with its detail.
+        failed_detail 3 <<<"$out"
         SURVIVED=$((SURVIVED+1))
     fi
 }
 
+# [Co-developed with claude code -- Adam]
+# A control that goes red counts once in CONTROLS_RED, and its `🔴 CONTROL` line is printed as soon
+# as the first run ends, with the first run's FAILED checks and their detail under it. The suite is
+# then run once more on the same mutant; the second run's checks and one closing line follow, still
+# under that line: `red twice: ...` or `red once of two runs: ...`, or, when the second run's `sudo`
+# did not resolve to the shim (exit 97), a line saying it was not started. A first run that exits 97
+# is not run again. A control whose anchor is not unique, or which does not parse, is not run.
 check_control() {   # <label> <name> -- a behaviour-preserving edit; the suite must stay GREEN
-    local label="$1" name="$2" d out rc
+    local label="$1" name="$2" d out rc out2 rc2
     CONTROLS=$((CONTROLS+1))
     d="$(mutant "$name")"
     if [[ "$d" == ANCHOR:* ]]; then
@@ -208,6 +249,23 @@ check_control() {   # <label> <name> -- a behaviour-preserving edit; the suite m
     out="$(run_test "$d")"; rc=$?
     if [[ $rc -eq 0 ]]; then
         printf '  control  %-56s (stayed green, as it must)\n' "$label"
+    elif [[ $rc -ne 97 ]]; then
+        CONTROLS_RED=$((CONTROLS_RED+1))
+        printf '  🔴 CONTROL %-53s (went RED on its first run, exit %s; the suite is run once more)\n' "$label" "$rc"
+        printf '             run 1 of 2: exit %s\n' "$rc"
+        failed_detail 40 <<<"$out"
+        out2="$(run_test "$d")"; rc2=$?
+        printf '             run 2 of 2: exit %s\n' "$rc2"
+        if [[ $rc2 -eq 97 ]]; then
+            printf '             the second run was not started: sudo did not resolve to the shim\n'
+        else
+            failed_detail 40 <<<"$out2"
+            if [[ $rc2 -ne 0 ]]; then
+                printf '             red twice: both suite runs failed\n'
+            else
+                printf '             red once of two runs: the second was green; still a red control\n'
+            fi
+        fi
     else
         printf '  🔴 CONTROL %-53s (went RED -- this harness reddens for any edit)\n' "$label"
         # 🔴 `^  FAILED`, ANCHORED. A bare `grep FAILED` also matches cells that PASSED and
