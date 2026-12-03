@@ -287,6 +287,43 @@ apps_on_terminal() { [[ -t 0 && -t 1 ]]; }
 apps_on_terminal() { false; }
 PAIR
 
+# [Co-developed with claude code -- Adam]
+# The bound on a number's length gone, so a number of twenty digits is read as a place and wraps
+# round to one: `18446744073709551617 te` starts energy.
+CASES+=(picker-number-unbounded)
+write_case picker-number-unbounded "picker: energy is not started" <<'PAIR'
+            if [[ "$w" =~ ^0*([1-9][0-9]{0,8})$ ]] && (( BASH_REMATCH[1] <= ${#known[@]} )); then
+@@@TO@@@
+            if [[ "$w" =~ ^0*([1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] <= ${#known[@]} )); then
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The named form reading a number as a place too, so `ndt apps 3` starts nsr.
+CASES+=(names-read-numbers)
+write_case names-read-numbers "and nothing is started (nsr is place 3)" <<'PAIR'
+        if [[ "$how" == picker && "$w" =~ ^[0-9]+$ ]]; then
+@@@TO@@@
+        if [[ "$w" =~ ^[0-9]+$ ]]; then
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# A number that names no app ending the list, so the selections after it are never tried.
+CASES+=(picker-bad-number-stops)
+write_case picker-bad-number-stops "picker: te is still started after 9" <<'PAIR'
+                failed+=( "$w" ); continue
+@@@TO@@@
+                failed+=( "$w" ); break
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# Leading zeros not accepted, so `05` names no app.
+CASES+=(picker-no-leading-zeros)
+write_case picker-no-leading-zeros "picker: 05 starts te (place 5)" <<'PAIR'
+            if [[ "$w" =~ ^0*([1-9][0-9]{0,8})$ ]] && (( BASH_REMATCH[1] <= ${#known[@]} )); then
+@@@TO@@@
+            if [[ "$w" =~ ^([1-9][0-9]{0,8})$ ]] && (( BASH_REMATCH[1] <= ${#known[@]} )); then
+PAIR
+
 # The control. A comment-only edit must NOT turn the suite red; if it does, this gate is
 # measuring "the file changed" rather than "the behaviour changed" and every catch above is
 # uninterpretable.

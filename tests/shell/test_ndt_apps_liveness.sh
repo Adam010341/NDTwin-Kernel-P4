@@ -745,6 +745,44 @@ rm -f "$(run_marker up)"
 kill_fixture "$UPFIX"
 SPAWN_RC=()
 
+# [Co-developed with claude code -- Adam]
+# A number is a place in the list only when it is short enough to be one. This one is not, and
+# naming it fails the way `9` does while the app after it is still started. The sudo call log
+# says whether energy (place 1) was started: it has an `energy-start` in it if it was.
+SPAWN_RC=()
+: > "$SUDO_LOG"
+picker_run "18446744073709551617 te"
+check "picker 18446744073709551617 te, too long to be a place -> rc 1" 1 "$rc"
+check "  picker: one err line quotes the long number"   1 "$(nlines "'18446744073709551617'" "$out")"
+check "  picker: te is still started after it"         "te" "$(spawned)"
+check "  picker: energy is not started"                no "$(has "energy-start" "$(sudo_calls)")"
+check "  picker: the closing line names the long number" "1 of 2 app(s) did not start: 18446744073709551617" "$(closing "$out")"
+
+# The named form takes names only: a number given to it names no app, whatever place it holds.
+SPAWN_RC=()
+apps_run 3
+check "apps 3 (a number, not a name) -> rc 1"     1 "$rc"
+check "  the number is said to be no app"         yes "$(has "unknown app: 3" "$out")"
+check "  and nothing is started (nsr is place 3)" "" "$(spawned)"
+
+# A reply of blanks and tabs holds no word.
+SPAWN_RC=()
+picker_run $'\t \t'
+check "picker, a reply of blanks and tabs -> rc 0" 0 "$rc"
+check "  picker: says nothing was selected (blanks)" yes "$(has "nothing selected" "$out")"
+check "  picker: and starts nothing (blanks)"     "" "$(spawned)"
+
+# Leading zeros do not change a place: 05 is 5, and 00 is no place.
+SPAWN_RC=()
+picker_run "05"
+check "picker 05 -> rc 0"                         0 "$rc"
+check "  picker: 05 starts te (place 5)"          "te" "$(spawned)"
+picker_run "00"
+check "picker 00 -> rc 1"                         1 "$rc"
+check "  picker: one err line quotes the token 00" 1 "$(nlines "'00'" "$out")"
+check "  picker: and 00 starts nothing"           "" "$(spawned)"
+SPAWN_RC=()
+
 # --- 8. this suite does not become the thing it tests --------------------------------
 # [Co-developed with claude code -- Adam] The reaper cleanup_fixtures() ends with is put to eighteen
 # checks (it and kill_group_if_leader) first, in a shell of its own (lib_reap_own_children.sh): until 2026-10-03 this suite
