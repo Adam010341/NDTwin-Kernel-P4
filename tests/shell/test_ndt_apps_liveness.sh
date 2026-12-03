@@ -72,7 +72,7 @@ has() { case "$2" in *"$1"*) echo yes ;; *) echo no ;; esac; }
 source "$NDT" || { echo "  FAILED   could not source $NDT"; echo "Ran 1 checks, 1 failed"; exit 1; }
 
 # [Co-developed with claude code -- Adam] The reaper cleanup_fixtures() uses is shared with
-# test_ndt_helper_apps_window.sh, and so are its checks (reap_own_children_selftest, section 7).
+# test_ndt_helper_apps_window.sh, and so are its checks (reap_own_children_selftest, section 8).
 # Sourced after ndt, so that a function of ndt's can never shadow one of the lib's. (The line does
 # not use HERE, so it does not matter that ndt rebinds it.)
 source "${REAP_OWN_CHILDREN_LIB_UNDER_TEST:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_reap_own_children.sh}" \
@@ -532,7 +532,83 @@ check "app_spawn without APP_STDIN behaves as before" "EOF/EOF" "$(answers)"
 check "the te branch requests mode 2"             yes \
       "$(has "APP_STDIN=\$'2\\n5\\n' app_spawn te" "$(grep -F 'app_spawn te ' "$NDT")")"
 
-# --- 7. this suite does not become the thing it tests --------------------------------
+# --- 7. `ndt apps <name>...`: a start that failed shows in the exit status ------------
+#
+# [Co-developed with claude code -- Adam]
+# The command answers 0 only when app_start answered 0 for every named app; every name is still
+# tried, in order, and with more than one name one closing line says which did not start.
+# Driven through cmd_apps and the real app_start; only app_spawn (the launcher) is replaced,
+# so each app's outcome is set per name and every launch is written to a file (the calls run
+# inside `$( )`, so a variable set by the stub would never reach this shell). After section 6,
+# which needs the real app_spawn.
+echo "apps <name>... (one failed start is not hidden by the next one)"
+
+APPS_FIX="$TMPROOT/NDT-TEST-FIXTURE-apps"
+mkdir -p "$APPS_FIX"
+: > "$APPS_FIX/network_state_recorder.py"
+: > "$APPS_FIX/Traffic-engineering-App.py"
+printf '#!/bin/sh\nexit 0\n' > "$APPS_FIX/network_traffic_visualizer.sh"
+chmod +x "$APPS_FIX/network_traffic_visualizer.sh"
+# components.env assigns these with `:=`, so the values set here are the ones app_start reads.
+NSR_DIR="$APPS_FIX"; TE_APP_DIR="$APPS_FIX"; VISUALIZER_DIR="$APPS_FIX"
+SPAWN_LOG="$TMPROOT/spawn_calls"
+declare -A SPAWN_RC=()
+app_spawn() {
+    echo "$1" >> "$SPAWN_LOG"
+    if (( ${SPAWN_RC[$1]:-0} == 0 )); then ok "$1 started (fixture)"; return 0; fi
+    err "$1 exited immediately (fixture)"; return 1
+}
+spawned() { tr '\n' ' ' < "$SPAWN_LOG" | sed 's/ $//'; }
+closing() { printf '%s\n' "$1" | grep -o '[0-9]* of [0-9]* app(s) did not start:.*'; }
+apps_run() {   # apps_run <name>... -- sets out and rc from `cmd_apps <name>...`
+    rm -f "$PIDDIR"/app_*.pid
+    SNAPSHOT_LINES=""; LAB_SESSIONS=""
+    : > "$SPAWN_LOG"
+    out="$(export DISPLAY=:0; cmd_apps "$@" 2>&1)"; rc=$?
+}
+
+SPAWN_RC=([nsr]=1)
+apps_run nsr te
+check "apps nsr te, nsr does not start -> rc 1"   1 "$rc"
+check "  te is still started after it"            "nsr te" "$(spawned)"
+check "  the closing line names nsr only"         "1 of 2 app(s) did not start: nsr" "$(closing "$out")"
+
+SPAWN_RC=([te]=1)
+apps_run nsr te
+check "apps nsr te, te does not start -> rc 1"    1 "$rc"
+check "  both were tried"                         "nsr te" "$(spawned)"
+check "  the closing line names te only"          "1 of 2 app(s) did not start: te" "$(closing "$out")"
+
+SPAWN_RC=()
+apps_run nsr te
+check "apps nsr te, both start -> rc 0"           0 "$rc"
+check "  both were started"                       "nsr te" "$(spawned)"
+check "  and there is no closing line"            "" "$(closing "$out")"
+
+SPAWN_RC=([nsr]=1)
+apps_run nsr
+check "apps nsr, nsr does not start -> rc 1"      1 "$rc"
+check "  one name, no closing line"               "" "$(closing "$out")"
+check "  its own failure line is there"           yes "$(has "nsr exited immediately" "$out")"
+
+SPAWN_RC=()
+apps_run nosuchapp te
+check "apps nosuchapp te -> rc 1"                 1 "$rc"
+check "  te is still started"                     "te" "$(spawned)"
+check "  the closing line names the unknown name" "1 of 2 app(s) did not start: nosuchapp" "$(closing "$out")"
+
+SPAWN_RC=([viz]=1)
+apps_run viz
+check "apps viz, the launcher fails -> rc 1"      1 "$rc"
+check "  no maven hint after a failed start"      no "$(has "maven" "$out")"
+
+SPAWN_RC=()
+apps_run viz
+check "apps viz, it starts -> rc 0"               0 "$rc"
+check "  the maven hint is printed"               yes "$(has "first run builds with maven" "$out")"
+SPAWN_RC=()
+
+# --- 8. this suite does not become the thing it tests --------------------------------
 # [Co-developed with claude code -- Adam] The reaper cleanup_fixtures() ends with is put to eighteen
 # checks (it and kill_group_if_leader) first, in a shell of its own (lib_reap_own_children.sh): until 2026-10-03 this suite
 # carried a copy that nothing here ever held to anything.

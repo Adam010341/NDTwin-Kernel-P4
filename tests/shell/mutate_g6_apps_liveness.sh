@@ -129,6 +129,76 @@ write_case aggregate-or-rc1 "nothing was running -> rc 2" <<'PAIR'
             (( n_fail + n_noop > 0 )) && return 1
 PAIR
 
+# [Co-developed with claude code -- Adam]
+# `ndt apps <name>...` answering with the last app's status only, so a failed start followed by a
+# good one reads as success.
+CASES+=(apps-last-status)
+write_case apps-last-status "apps nsr te, nsr does not start -> rc 1" <<'PAIR'
+            for a in "$@"; do app_start "$a" || failed+=( "$a" ); done
+            (( ${#failed[@]} == 0 )) && return 0
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+            return 1
+@@@TO@@@
+            for a in "$@"; do app_start "$a"; done
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The viz branch ending in the hint's status, so a viz that did not start answers 0.
+CASES+=(viz-hint-status)
+write_case viz-hint-status "apps viz, the launcher fails -> rc 1" <<'PAIR'
+            app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh || return 1
+@@@TO@@@
+            app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The closing line naming every app it was given, not the ones that did not start.
+CASES+=(apps-closing-names-all)
+write_case apps-closing-names-all "the closing line names nsr only" <<'PAIR'
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+@@@TO@@@
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: $*"
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The closing line printed for a single name too, so `ndt apps nsr` that fails says "1 of 1
+# app(s) did not start: nsr" on top of its own failure line.
+CASES+=(apps-closing-on-one-name)
+write_case apps-closing-on-one-name "one name, no closing line" <<'PAIR'
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+@@@TO@@@
+            err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The loop leaving at the first name that did not start, so the names after it are never tried.
+CASES+=(apps-stop-at-first-failure)
+write_case apps-stop-at-first-failure "te is still started after it" <<'PAIR'
+            for a in "$@"; do app_start "$a" || failed+=( "$a" ); done
+@@@TO@@@
+            for a in "$@"; do app_start "$a" || { failed+=( "$a" ); break; }; done
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The early `return 0` gone, so every start, including one where all names came up, answers 1.
+CASES+=(apps-never-zero)
+write_case apps-never-zero "apps nsr te, both start -> rc 0" <<'PAIR'
+            (( ${#failed[@]} == 0 )) && return 0
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+@@@TO@@@
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The viz branch without the maven hint, so a viz that started prints nothing about its slow first run.
+CASES+=(viz-no-hint)
+write_case viz-no-hint "the maven hint is printed" <<'PAIR'
+            app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh || return 1
+            info "first run builds with maven and is slow" ;;
+@@@TO@@@
+            app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh || return 1 ;;
+PAIR
+
 # The control. A comment-only edit must NOT turn the suite red; if it does, this gate is
 # measuring "the file changed" rather than "the behaviour changed" and every catch above is
 # uninterpretable.
