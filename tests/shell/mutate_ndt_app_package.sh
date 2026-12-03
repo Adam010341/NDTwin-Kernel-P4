@@ -233,9 +233,11 @@ check_fires() {   # <label> <name> <check text that MUST go red> [<more check te
 # then run once more on the same mutant; the second run's checks and one closing line follow, still
 # under that line: `red twice: ...` or `red once of two runs: ...`, or, when the second run's `sudo`
 # did not resolve to the shim (exit 97), a line saying it was not started. A first run that exits 97
-# is not run again. A control whose anchor is not unique, or which does not parse, is not run.
+# is not run again. A control that exits 0 stays green only when its last `Ran N checks` line equals
+# the baseline's, the comparison check_fires makes; otherwise it is a red control and is not run again.
+# A control whose anchor is not unique, or which does not parse, is not run.
 check_control() {   # <label> <name> -- a behaviour-preserving edit; the suite must stay GREEN
-    local label="$1" name="$2" d out rc out2 rc2
+    local label="$1" name="$2" d out rc out2 rc2 ran
     CONTROLS=$((CONTROLS+1))
     d="$(mutant "$name")"
     if [[ "$d" == ANCHOR:* ]]; then
@@ -247,8 +249,12 @@ check_control() {   # <label> <name> -- a behaviour-preserving edit; the suite m
         CONTROLS_RED=$((CONTROLS_RED+1)); return
     fi
     out="$(run_test "$d")"; rc=$?
-    if [[ $rc -eq 0 ]]; then
+    ran="$(/usr/bin/grep -oE 'Ran [0-9]+ checks' <<<"$out" | tail -1)"
+    if [[ $rc -eq 0 && "$ran" == "$BASE_RAN" ]]; then
         printf '  control  %-56s (stayed green, as it must)\n' "$label"
+    elif [[ $rc -eq 0 ]]; then
+        printf '  🔴 CONTROL %-53s (the run did not finish: "%s" vs baseline "%s")\n' "$label" "$ran" "$BASE_RAN"
+        CONTROLS_RED=$((CONTROLS_RED+1))
     elif [[ $rc -ne 97 ]]; then
         CONTROLS_RED=$((CONTROLS_RED+1))
         printf '  🔴 CONTROL %-53s (went RED on its first run, exit %s; the suite is run once more)\n' "$label" "$rc"
@@ -267,14 +273,7 @@ check_control() {   # <label> <name> -- a behaviour-preserving edit; the suite m
             fi
         fi
     else
-        printf '  🔴 CONTROL %-53s (went RED -- this harness reddens for any edit)\n' "$label"
-        # 🔴 `^  FAILED`, ANCHORED. A bare `grep FAILED` also matches cells that PASSED and
-        # merely have the word in their label -- "🔴 a FAILED pre-flight leaves the telemetry
-        # knob alone" is one, and on 2026-09-19 it was printed under a SURVIVED verdict and
-        # read as the named check that stayed green. The line that names
-        # that check is the `still green:` one above; this one is context, and context that
-        # shows passing cells as failures is worse than no context.
-        /usr/bin/grep '^  FAILED' <<<"$out" | head -3 | sed 's/^/             /'
+        printf '  🔴 CONTROL %-53s (its run was not started: sudo did not resolve to the shim)\n' "$label"
         CONTROLS_RED=$((CONTROLS_RED+1))
     fi
 }

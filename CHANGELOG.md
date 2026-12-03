@@ -247,6 +247,9 @@ repository.
   they refuse; the up/down gate now runs its baseline once. `mutate_ndt_app_package.sh` runs a
   control that went red once more, the same way the up/down gate does, and prints the detail of
   each run under its `🔴 CONTROL` line. (#171)
+- In the long mutation gates' logs, a capped list of failed checks prints its `left out` line once,
+  directly before the summary line. An app-package control whose run ends early with status 0 is a
+  red control, not a green one, and a control whose run was not started says so. (#NNN)
 
 #### Docs
 

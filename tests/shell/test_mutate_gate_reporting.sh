@@ -296,6 +296,33 @@ hasnt "  not the 41st"                                   "FAILED   cell 41" "$OU
 has   "🔴 and the cut is counted"                        "               ... 5 more failed check(s) left out (cap 40)" "$OUT"
 check "  still exit 2"                                   "2" "$RC"
 
+# ==============================================================================================
+section "8. a capped list ends only at the summary line"
+# ==============================================================================================
+# A check whose name contains `passed, ` is not the summary line: its `ok` line closes nothing and
+# prints nothing, and the "left out" line is printed once, directly before the real summary.
+cap_input() {
+    local i
+    for i in 1 2 3; do printf '  FAILED   check %s\n             detail %s\n' "$i" "$i"; done
+    printf '  ok       🔴 the plane is passed, not looked up\n'
+    for i in 4 5; do printf '  FAILED   check %s\n             detail %s\n' "$i" "$i"; done
+    printf '\n7 passed, 5 failed\n'
+}
+OUT="$(cap_input | bash -c 'source "$1"; failed_detail 2' _ "$FIX/funcs.sh")"
+check "🔴 the whole capped output" \
+"               FAILED   check 1
+                          detail 1
+               FAILED   check 2
+                          detail 2
+               ... 3 more failed check(s) left out (cap 2)
+             7 passed, 5 failed" "$OUT"
+hasnt "🔴 an ok line with a comma after the word passed is not printed" "the plane is passed" "$OUT"
+check "🔴 the left-out line is printed once"             "1" "$(count_re 'failed check\(s\) left out' "$OUT")"
+check "🔴 it counts all three dropped checks"            "1" "$(count_re '\.\.\. 3 more failed check\(s\) left out \(cap 2\)$' "$OUT")"
+check "  the line before the summary is the left-out line" \
+      "               ... 3 more failed check(s) left out (cap 2)" "$(tail -2 <<<"$OUT" | head -1)"
+check "  the summary line is last"                       "             7 passed, 5 failed" "$(tail -1 <<<"$OUT")"
+
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
 (( FAIL == 0 ))
