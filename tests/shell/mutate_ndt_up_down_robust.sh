@@ -3265,8 +3265,8 @@ report "M255: a stale marker is named and left in place" "$m" \
 # `ndt apps <name>` and `ndt ntg <mode>` stop looking at the markers.
 m=$(mutant m256 "$NDT" \
     '            run_check_only "start an app" up down || return 1
-            local a; for a in "$@"; do app_start "$a"; done' \
-    '            local a; for a in "$@"; do app_start "$a"; done')
+            # [Co-developed with claude code -- Adam]' \
+    '            # [Co-developed with claude code -- Adam]')
 report "M256: an app is started under a running bring-up" "$m" \
        "🔴 31i 'ndt apps <name>' under a live bring-up is refused with 1"
 
