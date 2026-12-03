@@ -134,12 +134,14 @@ PAIR
 # good one reads as success.
 CASES+=(apps-last-status)
 write_case apps-last-status "apps nsr te, nsr does not start -> rc 1" <<'PAIR'
-            for a in "$@"; do app_start "$a" || failed+=( "$a" ); done
-            (( ${#failed[@]} == 0 )) && return 0
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
-            return 1
+        app_start "$a" || failed+=( "$a" )
+    done
+    (( ${#failed[@]} == 0 )) && return 0
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    return 1
 @@@TO@@@
-            for a in "$@"; do app_start "$a"; done
+        app_start "$a"
+    done
 PAIR
 
 # [Co-developed with claude code -- Adam]
@@ -155,9 +157,9 @@ PAIR
 # The closing line naming every app it was given, not the ones that did not start.
 CASES+=(apps-closing-names-all)
 write_case apps-closing-names-all "the closing line names nsr only" <<'PAIR'
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
 @@@TO@@@
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: $*"
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: $*"
 PAIR
 
 # [Co-developed with claude code -- Adam]
@@ -165,28 +167,28 @@ PAIR
 # app(s) did not start: nsr" on top of its own failure line.
 CASES+=(apps-closing-on-one-name)
 write_case apps-closing-on-one-name "one name, no closing line" <<'PAIR'
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
 @@@TO@@@
-            err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
 PAIR
 
 # [Co-developed with claude code -- Adam]
 # The loop leaving at the first name that did not start, so the names after it are never tried.
 CASES+=(apps-stop-at-first-failure)
 write_case apps-stop-at-first-failure "te is still started after it" <<'PAIR'
-            for a in "$@"; do app_start "$a" || failed+=( "$a" ); done
+        app_start "$a" || failed+=( "$a" )
 @@@TO@@@
-            for a in "$@"; do app_start "$a" || { failed+=( "$a" ); break; }; done
+        app_start "$a" || { failed+=( "$a" ); break; }
 PAIR
 
 # [Co-developed with claude code -- Adam]
 # The early `return 0` gone, so every start, including one where all names came up, answers 1.
 CASES+=(apps-never-zero)
 write_case apps-never-zero "apps nsr te, both start -> rc 0" <<'PAIR'
-            (( ${#failed[@]} == 0 )) && return 0
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    (( ${#failed[@]} == 0 )) && return 0
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
 @@@TO@@@
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
 PAIR
 
 # [Co-developed with claude code -- Adam]
@@ -197,6 +199,92 @@ write_case viz-no-hint "the maven hint is printed" <<'PAIR'
             info "first run builds with maven and is slow" ;;
 @@@TO@@@
             app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh || return 1 ;;
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The picker starting what was selected in a loop of its own, so it answers with the last
+# selection's status only.
+CASES+=(picker-last-status)
+write_case picker-last-status "🔴 picker nsr te, nsr does not start -> rc 1" <<'PAIR'
+            apps_start_each picker "${sel[@]}"
+@@@TO@@@
+            for a in "${sel[@]}"; do app_start "$a"; done
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The picker leaving at the first selection that did not start, so the ones after it are never tried.
+CASES+=(picker-stop-at-first-failure)
+write_case picker-stop-at-first-failure "picker: te is still started after it" <<'PAIR'
+            apps_start_each picker "${sel[@]}"
+@@@TO@@@
+            for a in "${sel[@]}"; do app_start "$a" || return 1; done
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# A number that names no app dropped without a word and not counted, so `9 te` answers 0.
+CASES+=(picker-number-silent)
+write_case picker-number-silent "🔴 picker 9 te, 9 names no app -> rc 1" <<'PAIR'
+                err "no app is numbered '$w' (the list runs from 1 to ${#known[@]})"
+                failed+=( "$w" ); continue
+@@@TO@@@
+                continue
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# A number that names no app counted, but not said.
+CASES+=(picker-number-unsaid)
+write_case picker-number-unsaid "🔴 picker: one err line quotes the token 9" <<'PAIR'
+                err "no app is numbered '$w' (the list runs from 1 to ${#known[@]})"
+                failed+=( "$w" ); continue
+@@@TO@@@
+                failed+=( "$w" ); continue
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The numbers read one place off, so 5 is past the end and 3 is viz.
+CASES+=(picker-number-off-by-one)
+write_case picker-number-off-by-one "picker: 5 is te and 3 is nsr, in that order" <<'PAIR'
+                a="${known[BASH_REMATCH[1] - 1]}"
+@@@TO@@@
+                a="${known[BASH_REMATCH[1]]}"
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The reply expanded as a pattern, so `*` in a directory holding a file named te starts te.
+CASES+=(picker-reply-globbed)
+write_case picker-reply-globbed "🔴 picker *: nothing is started" <<'PAIR'
+            read -ra sel <<<"$reply"
+@@@TO@@@
+            sel=( $reply )
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The picker's own refusal gone, so it starts apps under a live bring-up. (The named form's
+# refusal is mutated by M256 in tests/shell/mutate_ndt_up_down_robust.sh.)
+CASES+=(picker-no-refusal)
+write_case picker-no-refusal "picker under a live bring-up -> rc 1" <<'PAIR'
+            # teardown: refused (rc 1, the only refusal this verb's table has). A check, no marker.
+            run_check_only "start an app" up down || return 1
+@@@TO@@@
+            # teardown: refused (rc 1, the only refusal this verb's table has). A check, no marker.
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The terminal check answering yes everywhere, so a piped `ndt apps` reads its stdin as a reply.
+CASES+=(picker-terminal-always)
+write_case picker-terminal-always "the picker is not offered" <<'PAIR'
+apps_on_terminal() { [[ -t 0 && -t 1 ]]; }
+@@@TO@@@
+apps_on_terminal() { return 0; }
+PAIR
+
+# [Co-developed with claude code -- Adam]
+# The terminal check answering no everywhere, so the picker is never offered.
+CASES+=(picker-terminal-never)
+write_case picker-terminal-never "the terminal check answers yes on a pty" <<'PAIR'
+apps_on_terminal() { [[ -t 0 && -t 1 ]]; }
+@@@TO@@@
+apps_on_terminal() { false; }
 PAIR
 
 # The control. A comment-only edit must NOT turn the suite red; if it does, this gate is

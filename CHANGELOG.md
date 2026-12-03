@@ -521,6 +521,13 @@ repository.
   still tries every name in order, prints the maven hint only after viz started, and when more
   than one was named and some did not start ends with a line such as
   `1 of 2 app(s) did not start: nsr`. Not run on a live fabric. (#175)
+- The picker of a bare `ndt apps` on a terminal now answers as `ndt apps <names>` does for what
+  was selected. Selecting `nsr te` exited 0 when `nsr` failed and `te` started; a number that
+  names no app (`0`, or one past the end of the list) was dropped without a word; and `*` was
+  expanded against the files of the current directory. It now exits 1 when any selected app
+  did not start, says `no app is numbered '9'` for a number that names no app and counts it as
+  not started, takes `*` as a word, and with more than one selection ends with the same
+  closing line as the named form. Not run on a live fabric. (#NNN)
 
 #### P4 proxy
 

@@ -928,7 +928,9 @@ its pidfile names, and for `energy` and `sim`, a live process in the helper's tm
 alive any other way is not started a second time and counts as not started. For `nsr`, `viz` and `te`,
 started means the process was still alive one second after launch. When the start is not refused, every
 name is tried in the order given, and if more than one was named and some did not start, the last line
-names them. Not yet verified on a live fabric.
+names them. The picker of a bare `ndt apps` answers the same way for what was selected, and a number in
+its reply that names no app is said so, counts as not started, and does not stop the others. Not yet
+verified on a live fabric.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
 was nothing to stop. Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app

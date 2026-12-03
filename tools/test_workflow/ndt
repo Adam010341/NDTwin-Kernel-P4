@@ -13558,6 +13558,37 @@ apps_trim() {
 # terminal, by redefining it after sourcing this file; it reads nothing from the environment.
 apps_on_terminal() { [[ -t 0 && -t 1 ]]; }
 
+# apps_start_each <names|picker> <word>... -- start the apps the words name, and answer for all of
+# them. `ndt apps <names>` and the picker both end here, so they answer alike.
+#
+# [Co-developed with claude code -- Adam]
+# Every word is tried, in the order given, and the answer is 1 when any of them did not start:
+# app_start answered 1 (it answers 0 for one it started and for one app_probe calls running), or,
+# from the picker, the word is a number that names no app, which is said in one line. With
+# `names` every word is an app name; with `picker` a number from 1 to the count of $APP_NAMES is
+# the app at that place in the list. With more than one word, the last line says which did not
+# start, a number that names no app included.
+apps_start_each() {
+    local how="$1" w a failed=() known=()
+    shift
+    read -ra known <<<"$APP_NAMES"
+    for w in "$@"; do
+        a="$w"
+        if [[ "$how" == picker && "$w" =~ ^[0-9]+$ ]]; then
+            if [[ "$w" =~ ^0*([1-9][0-9]{0,8})$ ]] && (( BASH_REMATCH[1] <= ${#known[@]} )); then
+                a="${known[BASH_REMATCH[1] - 1]}"
+            else
+                err "no app is numbered '$w' (the list runs from 1 to ${#known[@]})"
+                failed+=( "$w" ); continue
+            fi
+        fi
+        app_start "$a" || failed+=( "$a" )
+    done
+    (( ${#failed[@]} == 0 )) && return 0
+    (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+    return 1
+}
+
 cmd_apps() {
     local sub="${1:-}"
     case "$sub" in
@@ -13574,21 +13605,16 @@ cmd_apps() {
             echo "  which to start? (names or numbers, space separated; empty = none)"
             local i=1 a
             for a in $APP_NAMES; do printf '    %d) %-7s %s\n' "$i" "$a" "$(app_label "$a")"; i=$(( i + 1 )); done
-            local reply; read -r -p "  > " reply || return 0
-            [[ -z "${reply// }" ]] && { info "nothing selected"; return 0; }
-            local sel=() tok
-            for tok in $reply; do
-                if [[ "$tok" =~ ^[0-9]+$ ]]; then
-                    sel+=( "$(echo $APP_NAMES | cut -d' ' -f"$tok")" )
-                else
-                    sel+=( "$tok" )
-                fi
-            done
+            local reply sel=(); read -r -p "  > " reply || return 0
+            # [Co-developed with claude code -- Adam]
+            # Split into words and never expanded as a pattern: a `*` typed here is the word `*`.
+            read -ra sel <<<"$reply"
+            (( ${#sel[@]} == 0 )) && { info "nothing selected"; return 0; }
             # [Co-developed with claude code -- Adam]
             # An app started under a live bring-up or teardown talks to a half-built stack, or outlives the
             # teardown: refused (rc 1, the only refusal this verb's table has). A check, no marker.
             run_check_only "start an app" up down || return 1
-            for a in "${sel[@]}"; do [[ -n "$a" ]] && app_start "$a"; done
+            apps_start_each picker "${sel[@]}"
             ;;
         stop)
             shift
@@ -13698,15 +13724,7 @@ cmd_apps() {
             apps_trim $ttargets ;;
         *)
             run_check_only "start an app" up down || return 1
-            # [Co-developed with claude code -- Adam]
-            # Every named app is tried, in the order given, and the answer is 1 when app_start
-            # answered 1 for any of them (it answers 0 for one it started and for one app_probe
-            # calls running). With more than one name, the last line says which did not start.
-            local a failed=()
-            for a in "$@"; do app_start "$a" || failed+=( "$a" ); done
-            (( ${#failed[@]} == 0 )) && return 0
-            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
-            return 1
+            apps_start_each names "$@"
             ;;
     esac
 }
@@ -15210,7 +15228,9 @@ usage: ndt <command>
                     way is not started a second time and counts as not started. When
                     the start is not refused, every name is tried, in order; if more
                     than one was named and some did not start, the last line names
-                    them
+                    them. The picker answers the same way for what was selected; a
+                    number in its reply that names no app is said so, counts as not
+                    started, and does not stop the others
                   ndt apps orphans  -- is anything of an app's still running,
                     and is anything of an app's still on the NETWORK?
                     exit 0 neither; 1 untracked PROCESSES are running; 2 a
