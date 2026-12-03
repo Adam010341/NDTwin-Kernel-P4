@@ -535,7 +535,7 @@ check "the te branch requests mode 2"             yes \
 # --- 7. `ndt apps <name>...`: a start that failed shows in the exit status ------------
 #
 # [Co-developed with claude code -- Adam]
-# The command answers 0 only when every named app is running afterwards; every name is still
+# The command answers 0 only when app_start answered 0 for every named app; every name is still
 # tried, in order, and with more than one name one closing line says which did not start.
 # Driven through cmd_apps and the real app_start; only app_spawn (the launcher) is replaced,
 # so each app's outcome is set per name and every launch is written to a file (the calls run
