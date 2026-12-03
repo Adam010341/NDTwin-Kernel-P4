@@ -922,11 +922,13 @@ read its API. `ndt down` stops apps first. Starting an app is refused (rc 1) whi
 a teardown outlives it. Their logs are `.test_run/logs/app_<name>.log`; `ndt apps`
 prints each log's size and suggests `trim` when it is large.
 
-`ndt apps <names>` exits 0 when every app it names was started or was already running under its pidfile,
-and 1 when at least one was not. An app found running with no pidfile naming it is not started a second
-time and counts as not started. For `nsr`, `viz` and `te`, started means the process was still alive one
-second after launch. When the start is not refused, every name is tried in the order given, and if more
-than one was named and some did not start, the last line names them.
+`ndt apps <names>` exits 0 when every app it names was started or was already running as `ndt` tracks it,
+and 1 when at least one was not. Already running means, for `nsr`, `viz` and `te`, exactly the one process
+its pidfile names, and for `energy` and `sim`, a live process in the helper's tmux session; an app found
+alive any other way is not started a second time and counts as not started. For `nsr`, `viz` and `te`,
+started means the process was still alive one second after launch. When the start is not refused, every
+name is tried in the order given, and if more than one was named and some did not start, the last line
+names them.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
 was nothing to stop. Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
