@@ -13550,6 +13550,14 @@ apps_trim() {
     return "$rc"
 }
 
+# apps_on_terminal -- rc 0 when stdin and stdout are both a terminal, the only case in which a bare
+# `ndt apps` offers its picker.
+#
+# [Co-developed with claude code -- Adam]
+# A function of its own so that tests/shell/test_ndt_apps_liveness.sh can drive the picker without a
+# terminal, by redefining it after sourcing this file; it reads nothing from the environment.
+apps_on_terminal() { [[ -t 0 && -t 1 ]]; }
+
 cmd_apps() {
     local sub="${1:-}"
     case "$sub" in
@@ -13557,7 +13565,7 @@ cmd_apps() {
             apps_status
             [[ "$sub" == status ]] && return 0
             # Only offer the picker on a terminal; piped or scripted, status is the answer.
-            [[ -t 0 && -t 1 ]] || return 0
+            apps_on_terminal || return 0
             echo
             if ! port_open 8000; then
                 warn "the kernel is not up (:8000 closed) -- every app below reads its API."

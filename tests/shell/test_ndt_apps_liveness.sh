@@ -608,6 +608,143 @@ check "apps viz, it starts -> rc 0"               0 "$rc"
 check "  the maven hint is printed"               yes "$(has "first run builds with maven" "$out")"
 SPAWN_RC=()
 
+# --- 7b. the picker (a bare `ndt apps` on a terminal) answers like `ndt apps <names>` ---
+#
+# [Co-developed with claude code -- Adam]
+# The picker is offered only when apps_on_terminal answers yes. That function is checked for real
+# first -- yes on a pseudo-terminal made with python3's pty module, no off one -- and is then
+# replaced here, so the rest of this section types its reply on stdin through the real cmd_apps
+# and the real app_start, with app_spawn replaced as in section 7. A cell marked 🔴 is one the
+# picker got wrong before it shared the named form's loop; the others are controls.
+echo "the picker (what was selected answers as 'ndt apps <names>' does)"
+
+# on_pty <ndt> -- in a child bash whose stdin and stdout are a pty, source <ndt> and ask
+# apps_on_terminal; prints ON-A-TERMINAL or NOT-ON-A-TERMINAL (or nothing, if the child never ran).
+on_pty() {
+    python3 - "$1" <<'PY'
+import os, pty, select, signal, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", "--norc", "--noprofile", "-c",
+                       'source "$1" >/dev/null 2>&1; '
+                       'if apps_on_terminal; then echo ON-A-TERMINAL; else echo NOT-ON-A-TERMINAL; fi',
+                       "on_pty", sys.argv[1]])
+buf, deadline = b"", time.time() + 60
+while time.time() < deadline:
+    ready, _, _ = select.select([fd], [], [], 0.5)
+    if not ready:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+if time.time() >= deadline:
+    os.kill(pid, signal.SIGKILL)
+os.waitpid(pid, 0)
+for word in (b"NOT-ON-A-TERMINAL", b"ON-A-TERMINAL"):
+    if word in buf:
+        print(word.decode())
+        break
+PY
+}
+check "the terminal check answers yes on a pty"   ON-A-TERMINAL "$(on_pty "$NDT")"
+check "  and no with stdin and stdout not a terminal" no "$(yn apps_on_terminal </dev/null)"
+
+port_open() { return 1; }   # the kernel is not up; no socket is opened by this section
+PICKER_CWD="$TMPROOT"
+picker_run() {   # picker_run <reply>|--eof -- sets out and rc from a bare `cmd_apps` given that reply
+    rm -f "$PIDDIR"/app_*.pid
+    SNAPSHOT_LINES=""; LAB_SESSIONS=""
+    : > "$SPAWN_LOG"
+    if [[ "$1" == --eof ]]; then
+        out="$(cd "$PICKER_CWD" && export DISPLAY=:0 && cmd_apps 2>&1 </dev/null)"; rc=$?
+    else
+        out="$(cd "$PICKER_CWD" && export DISPLAY=:0 && cmd_apps 2>&1 <<<"$1")"; rc=$?
+    fi
+}
+nlines() { printf '%s\n' "$2" | grep -cF -- "$1"; }
+
+# Not on a terminal: the status table and nothing else, whatever is waiting on stdin.
+SPAWN_RC=()
+picker_run "nsr te"
+check "not on a terminal -> rc 0"                 0 "$rc"
+check "  the picker is not offered"               no "$(has "which to start?" "$out")"
+check "  and nothing is started"                  "" "$(spawned)"
+
+apps_on_terminal() { return 0; }
+
+SPAWN_RC=([nsr]=1)
+picker_run "nsr te"
+check "🔴 picker nsr te, nsr does not start -> rc 1" 1 "$rc"
+check "  picker: te is still started after it"    "nsr te" "$(spawned)"
+check "🔴 picker: the closing line names nsr only"   "1 of 2 app(s) did not start: nsr" "$(closing "$out")"
+check "  picker: the kernel-not-up warning is printed" yes "$(has "the kernel is not up" "$out")"
+
+SPAWN_RC=()
+picker_run "nsr te"
+check "picker nsr te, both start -> rc 0"         0 "$rc"
+check "  picker: both were started"               "nsr te" "$(spawned)"
+check "  picker: and there is no closing line"    "" "$(closing "$out")"
+
+SPAWN_RC=([nsr]=1)
+picker_run "nsr"
+check "picker nsr, nsr does not start -> rc 1"    1 "$rc"
+check "  picker: one selection, no closing line"  "" "$(closing "$out")"
+check "  picker: its own failure line is there"   yes "$(has "nsr exited immediately" "$out")"
+
+SPAWN_RC=()
+picker_run "9 te"
+check "🔴 picker 9 te, 9 names no app -> rc 1"       1 "$rc"
+check "  picker: te is still started after 9"     "te" "$(spawned)"
+check "🔴 picker: one err line quotes the token 9"   1 "$(nlines "'9'" "$out")"
+check "🔴 picker: the closing line names 9"          "1 of 2 app(s) did not start: 9" "$(closing "$out")"
+
+picker_run "0"
+check "picker 0 -> rc 1"                          1 "$rc"
+check "🔴 picker: one err line quotes the token 0"   1 "$(nlines "'0'" "$out")"
+check "  picker: and nothing is started"          "" "$(spawned)"
+
+# The numbers are positions in $APP_NAMES (energy sim nsr viz te), taken in the order typed.
+picker_run "5 3"
+check "picker 5 3 -> rc 0"                        0 "$rc"
+check "  picker: 5 is te and 3 is nsr, in that order" "te nsr" "$(spawned)"
+
+# A reply is a list of words, not a pattern: `*` in a directory holding a file named te is the
+# name `*`, which names no app, as `ndt apps '*'` would have it.
+PICKER_CWD="$TMPROOT/NDT-TEST-FIXTURE-glob"
+mkdir -p "$PICKER_CWD"
+: > "$PICKER_CWD/te"
+picker_run "*"
+check "🔴 picker *: nothing is started"              "" "$(spawned)"
+check "🔴 picker *: rc 1"                           1 "$rc"
+check "🔴 picker *: said to be no app"               yes "$(has "unknown app: *" "$out")"
+PICKER_CWD="$TMPROOT"
+
+picker_run ""
+check "picker, empty reply -> rc 0"               0 "$rc"
+check "  picker: says nothing was selected"       yes "$(has "nothing selected" "$out")"
+check "  picker: and starts nothing"              "" "$(spawned)"
+
+picker_run --eof
+check "picker, end of file at the prompt -> rc 0" 0 "$rc"
+check "  picker: and starts nothing"              "" "$(spawned)"
+
+# Under a live bring-up of this checkout: refused before anything is started. The marker names a
+# fixture, a live process that is not this shell, with its real start time.
+spawn_fixture "$TE_ARGV"; UPFIX="$FIXTURE_PID"
+printf 'pid=%s\nat=2026-12-04T00:00:00+0000\nby=NDT-TEST-FIXTURE\nstart=%s\npgid=%s\nverb=up\nargv=ndt up\nphase=[2/3]\n' \
+    "$UPFIX" "$(proc_start_ticks "$UPFIX")" "$UPFIX" > "$(run_marker up)"
+picker_run "nsr te"
+check "picker under a live bring-up -> rc 1"      1 "$rc"
+check "  picker: it says why"                     yes "$(has "refusing to start an app: an 'ndt up'" "$out")"
+check "  picker: and starts nothing"              "" "$(spawned)"
+rm -f "$(run_marker up)"
+kill_fixture "$UPFIX"
+SPAWN_RC=()
+
 # --- 8. this suite does not become the thing it tests --------------------------------
 # [Co-developed with claude code -- Adam] The reaper cleanup_fixtures() ends with is put to eighteen
 # checks (it and kill_group_if_leader) first, in a shell of its own (lib_reap_own_children.sh): until 2026-10-03 this suite
