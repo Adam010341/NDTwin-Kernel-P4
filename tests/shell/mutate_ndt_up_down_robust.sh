@@ -125,7 +125,7 @@ failed_detail() {   # [<max FAILED checks>]
             if (maxf > 0 && nf >= maxf) { dropped++; next }
             nf++; print; inside = 1; next
         }
-        /passed, /                   { close_check(); say_dropped(); print; next }
+        /^[0-9]+ passed, [0-9]+ failed$/ { close_check(); say_dropped(); print; next }
         /^  (ok|skip|SKIP) / || /^$/ { close_check(); next }
         inside                       { if (shown < cap) { print; shown++ } else left++ }
         END                          { close_check(); say_dropped() }
