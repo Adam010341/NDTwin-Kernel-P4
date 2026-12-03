@@ -206,6 +206,92 @@ using the lab with `ndt claim` and read `ndt status` before you start a verb fro
 
 Failure direction: optimistic.
 
+### G-66 The telemetry source of a P4 bring-up stays in force after `ndt down` and `ndt clean`
+
+**What you see.** After `ndt up p4 ... --telemetry cooperative` (or `link` or `none`), or `ndt up p4
+--app` of a package that declares a `telemetry.source` other than `auto`, followed by `ndt down` and
+`ndt clean`, the file `p4_proxy/mininet/telemetry_override` still holds that word. `ndt status`
+prints it on its `telemetry` row, `<word>   (p4_proxy/mininet/telemetry_override)`, where before the
+bring-up it printed `(p4_proxy/mininet/telemetry_override absent -- auto, then the package)`, and its
+`code` row counts the file among the uncommitted changes. `ndt status --check` does not fail on it
+and lists no problem for it: only the printed rows differ. So the third test of "Deciding that a lab
+was restored" in the user guide (section 4.10: `ndt status --check` agrees with the state at the
+start of your work) does not hold on that row, although every `ndt` verb that tears down or checks
+has passed.
+
+**When.** After any `ndt up p4` that settled on a word other than `auto`, until the next `ndt up p4`.
+That bring-up works the word out again (`--telemetry`, else the package's declaration, else `auto`)
+and writes it, removing the file for `auto` (it prints `telemetry    auto   (cleared
+p4_proxy/mininet/telemetry_override -- an absent knob IS auto)`), so the old word never decides a
+fabric that `ndt up p4` builds. A P4 topology or proxy started by hand reads the file and uses the old
+word. `ndt up ovs` does not touch the file.
+
+**Why.** `ndt` is the file's only writer, and only `ndt up p4` writes it (`telemetry_knob_apply`,
+called from `up_p4` in `tools/test_workflow/ndt`). `cmd_down` does not touch it, and `cmd_clean`
+clears the app-package knob (`app_knob_clear`) but not this one. Only a bring-up that does not finish
+puts it back to what it held before: one rolled back after a failure (`rollback_up`, which calls
+`refusal_put_back` on it) and one refused after its writes (`refusal_unwind`). The comment above
+`telemetry_knob_path` records the choice: `ndt down` does not clear it, and every `ndt up p4` applies
+the word it resolved. The `telemetry` row adds a problem only for a word that is not a telemetry
+source or for a link emitter that is dead or unreadable (`telemetry_rows`).
+
+**What to do.** If the file was absent when your work started, remove it once the lab is down, from
+the checkout's root: `rm -f p4_proxy/mininet/telemetry_override`. An absent file means `auto`, which
+is how `telemetry_knob_apply` itself clears it, and `ndt status` then prints the `absent` form again.
+If it held a word then, write that word back instead.
+
+### G-67 (if `NDTWIN_P4_TOPO_FILE` is set) `ndt up p4 <n>` builds the fabric before that variable's model is checked
+
+**What you see.** With `NDTWIN_P4_TOPO_FILE` exported and naming a model whose host count is not the
+one being built, `ndt up p4 <n>` is not refused at the start. `[1/3]` builds the fabric from the
+`setting/` model of `<n>` hosts; at `[2/3]` the P4 proxy refuses to start, and `ndt up` prints the
+last lines of the proxy's log (`.test_run/logs/p4_proxy.log`), which end in a `TopologyModelError`
+that says `NDTWIN_P4_TOPO_FILE=<file> declares <m> hosts but this run wants <n> ...`; the bring-up
+then rolls back. The same mismatch in `NDT_TOPO` is refused before anything is built (rc 5; user
+guide, section 4.4).
+
+**When.** `ndt up p4` without `--app`, from a shell that exports `NDTWIN_P4_TOPO_FILE`. With `--app`,
+a value that names another file than the package's model is refused before anything is built.
+
+**Why.** `ndt` compares `NDTWIN_P4_TOPO_FILE` with the model only for an app package (`up_p4` in
+`tools/test_workflow/ndt`: the `for tv in NDT_TOPO NDTWIN_P4_TOPO_FILE` loop, inside the `--app`
+block). The topology is started through the lab helper under sudo, whose reset environment does not
+carry the variable, so it picks its model by host count (`fabric_model` in
+`p4_proxy/mininet/p4_testbed_topo.py`, and the comment on the model choice in the same file). The
+proxy is started by `tools/test_workflow/stack.sh` with the caller's environment and loads its model
+at start (`load_fabric_model` in `p4_proxy/proxy_agent/main.py`), where `topo_from_json.model_path`
+(`p4_proxy/mininet/topo_from_json.py`) refuses a model whose host count differs. When `stack.sh`
+fails, `up_p4` prints the proxy log's last 10 lines (`proxy_log_tail`) and calls `rollback_up`.
+
+**What to do.** `unset NDTWIN_P4_TOPO_FILE` before `ndt up`. To hand the kernel a model file of your
+own on P4, use `NDT_TOPO`, which may name only a file that describes the same network as the model
+the fabric is built from and is checked before anything is built (user guide, section 4.4).
+
+### G-68 (if NTG's hosts file is not valid YAML) `ndt up p4` is not refused, and the fabric stops seconds after it is built
+
+**What you see.** When the hosts file NTG reads its mode from (the file `ndt ntg` names) has a mode
+line `ndt` can read but is not valid YAML elsewhere, `ndt ntg` still reports the mode and `ndt up p4`
+is not refused. NTG fails to load the file when the topology hands it the fabric; the topology tries
+five times in all, a second apart, and then stops every switch, a few seconds after the fabric was
+built. NTG's error is printed in the topology pane, which goes away with the topology session (G-39);
+it is not in `.test_run/logs/topo.log`, which stops copying the topology's output while NTG runs and
+then records the teardown.
+
+**When.** A hosts file whose `Mininet_Testbed` mode line is one plain `mode: <word>` line with a word
+NTG knows, while some other part of the file does not parse (an unclosed bracket, say).
+
+**Why.** `ndt` reads NTG's hosts file line by line and not as YAML (`p4_proxy/mininet/ntg_config.py`,
+its docstring: it is "a line reader, not a YAML loader"), and `ndt up p4` refuses only a mode NTG does
+not know or a hosts file that is not there (`ntg_up_refusal` in `tools/test_workflow/ndt`). NTG
+itself hands its config to nornir, whose inventory opens the hosts file (the same docstring), and
+loads it as YAML when NTG starts, outside the error handling of NTG's command loop, so a file that
+does not parse makes NTG's start raise (read in NTG's `network_traffic_generator.py`). The
+topology calls NTG five times in all, a second apart, and then returns, which tears the fabric down
+(`_ntg_loop` and `main` in `p4_proxy/mininet/ntg_bmv2_topo.py`).
+
+**What to do.** After editing NTG's hosts file, check that it loads as YAML before `ndt up p4`. If a
+P4 bring-up loses its switches a few seconds after `[1/3]`, check that file first.
+
 ---
 
 ## The northbound API
@@ -376,6 +462,68 @@ the gap between the two limits is there because the value moves with the switche
 
 Failure direction: misleading both ways: too high when only some links are busy, and 0.0 cannot tell
 an idle network from one with no readings.
+
+### F-18 After a switch is powered off, its host links, and on some fabrics all its links, read up for one to two topology polls
+
+**What you see.** After `POST /ndt/set_switches_power_state?ip=<switch>&action=off` succeeds, the
+switch's node in `get_graph_data` reads `admin_state` `"off"` and `reachable` `false` at once, but
+its edges keep `is_up` `true` for a while. Which edges, and for how long, depends on the fabric:
+
+- Its edges to its hosts, and the hosts reached only through it, on every fabric: until the twin has
+  found the switch unusable on two topology polls in a row. The polls are about 5 seconds apart for
+  the first 90 seconds after the kernel starts and about 30 seconds apart after that, so these go
+  down about 5 to 10 seconds after the power-off early on and about 30 to 60 seconds after it later,
+  with `down_reason` `"switch-unreachable"`. A switch powered on again before the second of those
+  polls never shows them down.
+- Its edges to other switches on a P4 fabric where every switch runs NDTwin's own pipeline and the
+  control plane is not `external` (every `ndt up p4 <n>` fabric): the P4 proxy's link watchdog
+  reports them down once no LLDP beacon has crossed them for 15 seconds. The switches send a beacon
+  every 5 seconds and the watchdog looks every 5 seconds, so, read from the code and not measured,
+  that is about 10 to 20 seconds after the power-off, whatever the polls; the edges then read
+  `down_reason` `"declared"`. A switch that stays off that long shows them down even if it is powered
+  on before the second poll.
+- Its edges to other switches on a P4 fabric where some switch runs a package's own program, or the
+  control plane is `external`: the same two-poll rule as its host edges.
+- Its edges to other switches on OVS: the two-poll rule, but the controller's own link report may
+  come first; this entry does not give that report's timing.
+
+**When.** Every power-off through the API. The two-poll rule also applies to a switch that becomes
+unusable for any other reason.
+
+**Why.** The power-off marks the switch only (`TopologyAndFlowMonitor::setVertexPoweredOffByCommand`).
+What it carries is taken down by `TopologyAndFlowMonitor::reconcileDerivedLiveness`, the derivation
+that fixed `doc/FIXED-ISSUES.md` F-14 and F-16. It runs once per topology poll (from
+`TopologyAndFlowMonitor::updateGraph`) and acts only once the switch has been unusable for
+`kMissesBeforeIsolating` (2) polls in a row (`include/ndt_core/collection/TopologyAndFlowMonitor.hpp`,
+with the reason for two in its comment: a power cycle or a bmv2 restart must not take its hosts down
+and up again for a moment). The wait between polls is `kWhileConverging` (5 s) for `kConvergingFor`
+(90 s) after the topology thread starts, then `kOnceConverged` (30 s), counted from the end of the
+previous poll (`TopologyAndFlowMonitor::runLoop`), so each poll's own duration adds to the bounds.
+Nothing else takes a host edge down: `/ndt/link_failure_detected` refuses one
+(`HttpSession::handleLinkFailure`, `namesTwoSwitches`). The other reporters cover links between
+switches only:
+
+- On NDTwin's own pipeline the P4 proxy runs a link watchdog (`check_link_beacons` in
+  `p4_proxy/proxy_agent/topology_manager.py`, with `LLDP_BEACON_INTERVAL_S` 5,
+  `LINK_BEACON_TIMEOUT_S` three times that and `LINK_WATCHDOG_INTERVAL_S` equal to it), started by
+  `startup` in `p4_proxy/proxy_agent/main.py` only when no switch runs a package's own program and
+  the control plane is not `external`. It posts each silent link to `/ndt/link_failure_detected`,
+  which takes both directions down at once (`HttpSession::handleLinkFailure`). An edge that is both
+  declared and derived down reads `"declared"` (`doc/2026-01-02_ndt_api.md`, the `down_reason` row).
+- On a package's own program, the link heartbeat `ndt up p4 --app` may start does not see a
+  power-off: its frames go from a veth to its peer and are read there, independently of the switch
+  (the heartbeat section of `tools/test_workflow/ndtwin-lab`), and the power-off only stops the bmv2
+  process (`cmd_off` in `tools/p4_power_helper.py`).
+- On OVS, `intelligent_router.py` forwards the controller's link-delete events to
+  `/ndt/link_failure_detected` (`on_link_delete`); when the controller raises them after the power-off
+  deletes the bridge is not in this repository's code.
+
+**What to do.** Treat an edge as down when either end is a switch whose `admin_state` is `"off"` or
+whose `reachable` is `false`, instead of reading the edge's `is_up` alone; the P4 energy-saving
+example does this (`read_topology` in `examples/p4_energy_saving/energy_saving.py`). To see the twin's
+own edge state after a power-off, wait two poll intervals (up to about 60 seconds).
+
+Failure direction: optimistic.
 
 ### G-16 Powering off a switch whose `power_path` is `none` is accepted, and the power report never shows a measured saving
 
