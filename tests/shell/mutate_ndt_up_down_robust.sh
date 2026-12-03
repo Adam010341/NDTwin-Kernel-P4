@@ -108,17 +108,27 @@ syntax_ok() {   # $1 = mutant dir; prints the error when it is not
 # line, and that line holds the value the check read, which can itself span lines. So a check's
 # detail is every line after its FAILED line up to the next `ok`/`FAILED`/`skip` line, a blank line
 # or the summary line, at most 6 lines; a cut says how many lines were left out.
-failed_detail() {
-    awk -v cap=6 '
+# [Co-developed with claude code -- Adam] With an argument N, only the first N FAILED checks are
+# printed; one line before the summary line (or at the end) says how many more were left out.
+failed_detail() {   # [<max FAILED checks>]
+    awk -v cap=6 -v maxf="${1:-0}" '
         function close_check() {
             if (left > 0) printf "  ... %d more line(s) of this check left out\n", left
             inside = 0; shown = 0; left = 0
         }
-        /^  FAILED/                  { close_check(); print; inside = 1; next }
-        /passed, /                   { close_check(); print; next }
+        function say_dropped() {
+            if (dropped > 0) printf "  ... %d more failed check(s) left out (cap %d)\n", dropped, maxf
+            dropped = 0
+        }
+        /^  FAILED/ {
+            close_check()
+            if (maxf > 0 && nf >= maxf) { dropped++; next }
+            nf++; print; inside = 1; next
+        }
+        /passed, /                   { close_check(); say_dropped(); print; next }
         /^  (ok|skip|SKIP) / || /^$/ { close_check(); next }
         inside                       { if (shown < cap) { print; shown++ } else left++ }
-        END                          { close_check() }
+        END                          { close_check(); say_dropped() }
     ' | sed 's/^/             /'
 }
 
@@ -233,8 +243,15 @@ cp "$REPO/tools/test_workflow/sudo_surface.sh" "$base/sudo_surface.sh"
 cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
 cp "$NTGCFG" "$base/ntg_config.py"
 cp "$TOPOMOD" "$base/topo_from_json.py"
-run_against "$base" | tail -1
-run_against "$base" >/dev/null 2>&1 || { echo "  baseline is RED -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
+# [Co-developed with claude code -- Adam] One baseline run, judged on its exit status. Its last line
+# (the suite's summary) is printed; when it is red, its first 40 FAILED checks with their detail
+# follow, and then the refusal.
+BASE_OUT=$(run_against "$base"); BASE_RC=$?
+tail -1 <<<"$BASE_OUT"
+if [[ "$BASE_RC" -ne 0 ]]; then
+    failed_detail 40 <<<"$BASE_OUT"
+    echo "  baseline is RED -- fix that first, mutations prove nothing on a red baseline"; exit 2
+fi
 echo
 
 # --- rollback, first half: the refusal moves back to before the machine is touched ----------------

@@ -175,6 +175,17 @@ has   "  the verdict is gated on DEAD"                   'if [[ "$DEAD" -gt 0 ]]
 # =============================================================================================
 section "5. 🔴 mutate_drive_exercise.sh answers about ITSELF, not about its subject"
 # =============================================================================================
+# [Co-developed with claude code -- Adam] Premise: the cells below delegate to the proxy's
+# interpreter by path. Without it they fail with detail lines about a missing file, so one check
+# names the cause, and its sentence is printed again just before each summary line.
+PROXY_PY_NOTE=""
+if [[ -f "$REAL_PY" && -x "$REAL_PY" ]]; then
+    PASS=$((PASS+1)); printf '  ok       premise: the proxy interpreter %s exists\n' "$REAL_PY"
+else
+    FAIL=$((FAIL+1))
+    PROXY_PY_NOTE="  FAILED   premise: the proxy interpreter $REAL_PY is missing (create p4_proxy/venv: see section 2 of doc/2026-11-05_user-guide.md); failures that call it follow from this"
+    printf '%s\n' "$PROXY_PY_NOTE"
+fi
 # Two separate defects, one symptom.
 #
 #   * first: PREP/DRIVER were RELATIVE, so run from another checkout the gate read THAT
@@ -274,6 +285,7 @@ fi
 
 if [[ "$SELFTEST_INNER" == 1 ]]; then
     printf '\n'
+    if [[ -n "$PROXY_PY_NOTE" ]]; then printf '%s\n' "$PROXY_PY_NOTE"; fi
     echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
     (( FAIL == 0 )); exit
 fi
@@ -296,5 +308,6 @@ check "🔴 a gate whose shape moved makes THIS suite red, not green" "1" "$RC"
 has   "  and it is visible as a failure, not as silence" "FAILED" "$OUT"
 
 printf '\n'
+if [[ -n "$PROXY_PY_NOTE" ]]; then printf '%s\n' "$PROXY_PY_NOTE"; fi
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
 (( FAIL == 0 ))

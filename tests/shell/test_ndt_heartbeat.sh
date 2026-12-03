@@ -124,6 +124,9 @@ cat > "$FIX/stack.sh" <<'FAKE'
 #!/usr/bin/env bash
 printf 'stack %s\n' "$*" >> "$EVENTS"
 if [[ -e "$STACK_FAIL" ]]; then echo "  proxy did not open :8081"; exit 1; fi
+# [Co-developed with claude code -- Adam] The real `stack.sh up p4` reads one line at its Mininet prompt, and `ndt` feeds it through a pipe;
+# only `up` reads it, since no other verb has a stdin that anyone feeds.
+[[ "${1:-}" == up ]] && { read -r _ || true; }
 echo "started p4_proxy"
 echo "started kernel"
 exit 0
