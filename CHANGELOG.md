@@ -519,8 +519,8 @@ repository.
   `te` started, and `ndt apps viz` exited 0 when viz did not start, after printing the maven hint.
   It now exits 1 when any named app was neither started nor already running as `ndt` tracks it,
   still tries every name in order, prints the maven hint only after viz started, and when more
-  than one was named and some did not start ends with a line such as `1 of 2 app(s) did not
-  start: nsr`. Not run on a live fabric. (#NNN)
+  than one was named and some did not start ends with a line such as
+  `1 of 2 app(s) did not start: nsr`. Not run on a live fabric. (#175)
 
 #### P4 proxy
 
