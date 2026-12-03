@@ -4860,7 +4860,7 @@ section "32. an INT, TERM or HUP to 'ndt up' rolls back what it started, and say
 #
 # 🔴 THE EXIT CODE DISCRIMINATES LESS THAN IT LOOKS. A bash killed by SIGINT reports 130 to its parent too, so what is
 # red against a ndt with no handler is the rollback's lines, sudo.log, stack.log and the files.
-SYNC32="$FIX/p32.sync"; GO32="$FIX/p32.go"; PID32="$FIX/p32.pid"; OUT32="$FIX/p32.out"
+SYNC32="$FIX/p32.sync"; GO32="$FIX/p32.go"; PID32="$FIX/p32.pid"; OUT32="$FIX/p32.out"; READER32="$FIX/p32.reader"; RC32="$FIX/p32.rc"
 P32=""; L32=""
 # alive32 <pid> -- running and not a zombie (kill -0 answers for a zombie that has not been waited for)
 alive32() { local l r; read -r l 2>/dev/null < "/proc/$1/stat" || { echo no; return; }; r="${l##*) }"; [[ "${r%% *}" == Z ]] && echo no || echo yes; }
@@ -4877,7 +4877,14 @@ $STUBS
 export FX_SYNC32='$SYNC32' FX_GO32='$GO32'
 $1
 echo \"RC=\$?\""
-    if [[ -n "${PIPE32:-}" ]]; then
+    rm -f "$READER32" "$READER32.told" "$READER32.log" "$RC32"
+    if [[ "${PIPE32:-}" == hold ]]; then
+        # [Co-developed with claude code -- Adam] PIPE32=hold: the reader ignores INT (as a pager does) and writes its pid to
+        # READER32; the shell's own exit code goes to RC32 (the launcher's is the pipeline's).
+        ( setsid env --default-signal=INT,TERM,HUP bash -c '{ bash -c "$1" 2>&1; echo "$?" > "$3"; } | bash -c "trap \"\" INT; echo \$\$ > \"\$0\"; exec cat" "$4" > "$2"' \
+              _ "$body" "$OUT32" "$RC32" "$READER32" < /dev/null > /dev/null 2>&1
+          echo "exit $?" 1<>"$SYNC32" ) &
+    elif [[ -n "${PIPE32:-}" ]]; then
         ( setsid env --default-signal=INT,TERM,HUP bash -c 'bash -c "$1" 2>&1 | cat > "$2"' _ "$body" "$OUT32" < /dev/null > /dev/null 2>&1
           echo "exit $?" 1<>"$SYNC32" ) &
     else
@@ -4895,10 +4902,12 @@ sig32() {   # sig32 <INT|TERM|HUP> -- the signal to the whole process group of t
     [[ -n "${PG32:-$P32}" ]] && kill -"$1" -- "-${PG32:-$P32}" 2>/dev/null
 }
 end32() {   # end32 -- close the sync FIFO; a shell that is still there is killed by its exact pid
-    local p="$P32" o=""; PG32=""
+    local p="$P32" o="" r=""; PG32=""
     [[ -s "$FIX/ovs32.pid" ]] && o="$(cat "$FIX/ovs32.pid")"
+    [[ -s "$READER32" ]] && r="$(cat "$READER32")"
     [[ -n "$p" && "$(alive32 "$p")" == yes ]] && kill -KILL "$p" 2>/dev/null
     [[ -n "$o" && "$(alive32 "$o")" == yes ]] && kill -KILL "$o" 2>/dev/null
+    [[ -n "$r" && "$(alive32 "$r")" == yes ]] && kill -KILL "$r" 2>/dev/null
     exec 7>&-; rm -f "$SYNC32" "$GO32" "$PID32"
     return 0
 }
@@ -4914,6 +4923,27 @@ SIG32_CODE='export NDT_OWNER='"$NDT33"' FX_BLOCK_STACK_UP='"'$GO32'"' NDT_TELEME
 '"$APP33"'
 NDT_APP_DIR='"$(printf '%q' "$PKG_Y")"'; cmd_up up_p4'
 sudoseq32() { grep -oE ' (topo-start|topo-stop|cleanup)$' "$FIX/sudo.log" | tr -d ' ' | paste -sd' '; }
+# [Co-developed with claude code -- Adam]
+# hold32_at <function> -- shell code for a PIPE32=hold cell: the first time the rollback calls <function>, the reader of the
+# output is sent TERM by its exact pid, and <function> runs only once that reader has exited (a bounded wait on its
+# /proc entry, never a sleep). The reader is gone after the handler's output check and before <function>, on every run.
+# READER32.log says what the reader was when the rollback reached <function>, and what it was when <function> began.
+hold32_at() {
+    printf '%s\n' 'eval "held32_$(declare -f '"$1"')"' \
+'reader32_state() { local l r; read -r l 2>/dev/null < "/proc/$1/stat" || { echo gone; return 0; }; r="${l##*) }"; [[ "${r%% *}" == Z ]] && echo gone || echo alive; }' \
+"$1"'() {
+    if (( ${UP_ROLLING_BACK:-0} )) && [[ -s "'"$READER32"'" && ! -e "'"$READER32"'.told" ]]; then
+        local r i; r="$(cat "'"$READER32"'")"; : > "'"$READER32"'.told"
+        echo "at rollback: $(reader32_state "$r")" >> "'"$READER32"'.log"
+        kill -TERM "$r" 2>/dev/null
+        for (( i = 0; i < 200; i++ )); do [[ "$(reader32_state "$r")" == gone ]] && break; read -r -t 0.05 _ <>"$FX_GO32"; done
+        echo "before '"$1"': $(reader32_state "$r")" >> "'"$READER32"'.log"
+    fi
+    held32_'"$1"' "$@"
+}'
+}
+# wait_reader32 -- the reader's pid, once it has written it (5 s at most)
+wait_reader32() { local i; for (( i = 0; i < 100; i++ )); do [[ -s "$READER32" ]] && break; read -r -t 0.05 _ <>"$GO32" || true; done; cat "$READER32" 2>/dev/null; }
 
 # 32a. INT at [2/3], while stack.sh is bringing the proxy and the kernel up: everything is rolled back and put back
 reset_fix; set33; clr31; BEFORE32="$(five32)"
@@ -5244,6 +5274,46 @@ sig32 INT; read32
 for _w32 in $(seq 1 60); do [[ -e "$DM" ]] || break; read -r -t 0.5 -u 7 _ || true; done
 has   "🔴 32k the note says the teardown was interrupted although the reader of its output was gone" "interrupted at [1/3]" "$(note33)"
 check "🔴 32k and its marker is released"                                   "absent" "$([[ -e "$DM" ]] && echo present || echo absent)"
+end32; unset33
+
+# [Co-developed with claude code -- Adam]
+# 32j2. the reader outlives the INT (a pager) and goes away once the handler is past its output check, before the first
+# put-back: every line after that is lost (EPIPE), and the rollback is still complete -- the files, the note and the marker
+# as they were, no unfinished record, the same exit code as with a live reader.
+reset_fix; set33; clr31; rm -f "$FIX/.test_run/up.unfinished"; BEFORE32="$(five32)"
+PIPE32=hold start32 "$(hold32_at knob_restore)
+$SIG32_CODE"
+read32; check "  32j2 the bring-up reached stack.sh, its output going through a reader of the same group" "stack up p4 blocked" "$L32"
+learn32; PG32="$(pgid32 "$P32")"; premise32 32j2
+RD32="$(wait_reader32)"
+check "🔴 32j2 the reader ignores INT, so it outlives the signal (the cell is not vacuous)" "set" "$(sigbit32 "${RD32:-0}" SigIgn 2)"
+sig32 INT; read32
+for _w32 in $(seq 1 60); do [[ -e "$UM" ]] || break; read -r -t 0.5 -u 7 _ || true; done
+check "🔴 32j2 the reader was alive when the rollback reached knob_restore, past the output check, and gone before it ran" "at rollback: alive|before knob_restore: gone" "$(paste -sd'|' "$READER32.log" 2>/dev/null)"
+check "🔴 32j2 the rollback ran: topo-start, topo-stop, cleanup"            "topo-start topo-stop cleanup" "$(sudoseq32)"
+check "🔴 32j2 and the files, the note and the marker are as they were"     "$BEFORE32" "$(five32)"
+hasnt "🔴 32j2 the note does not call the rollback INCOMPLETE"              "INCOMPLETE" "$(note33)"
+check "🔴 32j2 no unfinished record is left"                                "absent" "$([[ -e "$FIX/.test_run/up.unfinished" ]] && echo present || echo absent)"
+check "🔴 32j2 the shell under test exits 130, as with a live reader"       "130" "$(cat "$RC32" 2>/dev/null)"
+end32; unset33
+
+# 32j3. the same with the reader gone just after the rollback has decided it is complete, before it puts back up.target
+# and the note.
+reset_fix; set33; clr31; rm -f "$FIX/.test_run/up.unfinished"; BEFORE32="$(five32)"
+PIPE32=hold start32 "$(hold32_at rollback_record_back)
+$SIG32_CODE"
+read32; check "  32j3 the bring-up reached stack.sh, its output going through a reader of the same group" "stack up p4 blocked" "$L32"
+learn32; PG32="$(pgid32 "$P32")"; premise32 32j3
+RD32="$(wait_reader32)"
+check "🔴 32j3 the reader ignores INT, so it outlives the signal (the cell is not vacuous)" "set" "$(sigbit32 "${RD32:-0}" SigIgn 2)"
+sig32 INT; read32
+for _w32 in $(seq 1 60); do [[ -e "$UM" ]] || break; read -r -t 0.5 -u 7 _ || true; done
+check "🔴 32j3 the reader was alive when the rollback reached rollback_record_back, and gone before it ran" "at rollback: alive|before rollback_record_back: gone" "$(paste -sd'|' "$READER32.log" 2>/dev/null)"
+check "🔴 32j3 the rollback ran: topo-start, topo-stop, cleanup"            "topo-start topo-stop cleanup" "$(sudoseq32)"
+check "🔴 32j3 and the files, the note and the marker are as they were"     "$BEFORE32" "$(five32)"
+hasnt "🔴 32j3 the note does not call the rollback INCOMPLETE"              "INCOMPLETE" "$(note33)"
+check "🔴 32j3 no unfinished record is left"                                "absent" "$([[ -e "$FIX/.test_run/up.unfinished" ]] && echo present || echo absent)"
+check "🔴 32j3 the shell under test exits 130, as with a live reader"       "130" "$(cat "$RC32" 2>/dev/null)"
 end32; unset33
 
 # 32l. INT while the old fabric's session is being stopped (the rebuild's replace window): the fabric stage runs and

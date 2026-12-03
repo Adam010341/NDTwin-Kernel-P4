@@ -4936,6 +4936,23 @@ d, pats = sys.argv[1], sys.argv[2:]')
 report "M395: the OVS sizes are listed from the P4 models" "$m" \
        "  and the OVS sizes"
 
+# [Co-developed with claude code -- Adam]
+# M396: warn returns echo's status again. With the reader of the output gone after the handler's output check, the
+# put-back of a knob that worked ends in a warn that fails, and the rollback records itself as INCOMPLETE.
+m=$(mutant m396 "$NDT" \
+    'warn() { echo "${Y}  !!${N}  $*"; return 0; }' \
+    'warn() { echo "${Y}  !!${N}  $*"; }')
+report "M396: a lost warn line turns a put-back that worked into a failed one" "$m" \
+       "🔴 32j2 and the files, the note and the marker are as they were"
+
+# M397: the same fault, seen when the reader goes after the rollback has decided it is complete: the put-back of
+# up.target fails on its line, and the rollback leaves an unfinished record over a machine it put back.
+m=$(mutant m397 "$NDT" \
+    'warn() { echo "${Y}  !!${N}  $*"; return 0; }' \
+    'warn() { echo "${Y}  !!${N}  $*"; }')
+report "M397: a lost warn line after the rollback is complete leaves an unfinished record" "$m" \
+       "🔴 32j3 no unfinished record is left"
+
 
 
 echo

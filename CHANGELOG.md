@@ -504,6 +504,13 @@ repository.
   (`did not converge within <N>s ...` and `starting the kernel anyway: ...`, or
   `control plane never answered ...`); it showed none of it and went on to start the kernel. A
   bring-up that converges prints what it printed before. Not run on a live fabric. (#166)
+- Ctrl-C during `ndt up` with its output piped to a reader that outlived the signal and then
+  went away (a pager quit during the rollback) no longer records a rollback that finished as
+  incomplete. What the run had started was taken down and the knobs were put back, but `ndt`
+  could leave `.test_run/up.unfinished`, so that `ndt status` said an `ndt up` was not verified
+  and `ndt status --check` failed, and it could also keep `.test_run/up.target` and write a
+  claim note saying `the rollback is INCOMPLETE -- read 'ndt status'`. A line that cannot be
+  written no longer counts as a failed step. Not run on a live fabric. (#173)
 
 #### P4 proxy
 

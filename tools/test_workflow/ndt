@@ -104,11 +104,15 @@ if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
 else
     R=''; G=''; Y=''; B=''; D=''; N=''
 fi
+# Every print helper returns 0. A function that ends in a print returns that print's status, and a print fails when
+# the reader of ndt's output has gone (a signal handler ignores SIGPIPE, so the write fails with EPIPE instead of
+# ending the process): a step that did its work must not read as failed because the line about it was lost.
+# [Co-developed with claude code -- Adam]
 say()  { echo "${B}$*${N}"; [[ "${1:-}" =~ ^\[[0-9]+/[0-9]+\] ]] && run_phase_self "${BASH_REMATCH[0]}"; return 0; }
-info() { echo "${D}  $*${N}"; }
-ok()   { echo "${G}  ok${N}  $*"; }
-warn() { echo "${Y}  !!${N}  $*"; }
-err()  { echo "${R}  XX${N}  $*" >&2; }
+info() { echo "${D}  $*${N}"; return 0; }
+ok()   { echo "${G}  ok${N}  $*"; return 0; }
+warn() { echo "${Y}  !!${N}  $*"; return 0; }
+err()  { echo "${R}  XX${N}  $*" >&2; return 0; }
 
 # --- counters ---------------------------------------------------------------------
 # Deliberately not pgrep, and deliberately not awk: see trap notes 1 and 2 in the header.
@@ -7248,8 +7252,9 @@ proc_descendants() {
 
 # sig_output_check -- first thing a signal handler does. A Ctrl-C also ends the `tee` or pager ndt's output goes to, and the
 # first line written after that is a SIGPIPE, which would end the handler before it had rolled anything back. SIGPIPE is
-# ignored from here, and an output that cannot be written is sent to /dev/null: a function that ends in a print returns the
-# print's status, so a lost line would otherwise turn into a failed step.
+# ignored from here, and an output that cannot be written now is sent to /dev/null. A reader that goes away after this
+# check makes the later prints fail with EPIPE; the print helpers return 0 (see info), so no step reads that as its own
+# failure. [Co-developed with claude code -- Adam]
 sig_output_check() {
     trap '' PIPE
     echo 2>/dev/null || exec >/dev/null
