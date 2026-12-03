@@ -129,6 +129,35 @@ write_case aggregate-or-rc1 "nothing was running -> rc 2" <<'PAIR'
             (( n_fail + n_noop > 0 )) && return 1
 PAIR
 
+# [Co-developed with claude code -- Adam]
+# `ndt apps <name>...` answering with the last app's status only, so a failed start followed by a
+# good one reads as success.
+CASES+=(apps-last-status)
+write_case apps-last-status "apps nsr te, nsr does not start -> rc 1" <<'PAIR'
+            for a in "$@"; do app_start "$a" || failed+=( "$a" ); done
+            (( ${#failed[@]} == 0 )) && return 0
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+            return 1
+@@@TO@@@
+            for a in "$@"; do app_start "$a"; done
+PAIR
+
+# The viz branch ending in the hint's status, so a viz that did not start answers 0.
+CASES+=(viz-hint-status)
+write_case viz-hint-status "apps viz, the launcher fails -> rc 1" <<'PAIR'
+            app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh || return 1
+@@@TO@@@
+            app_spawn viz "$VISUALIZER_DIR" ./network_traffic_visualizer.sh
+PAIR
+
+# The closing line naming every app it was given, not the ones that did not start.
+CASES+=(apps-closing-names-all)
+write_case apps-closing-names-all "the closing line names nsr only" <<'PAIR'
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: ${failed[*]}"
+@@@TO@@@
+            (( $# > 1 )) && err "${#failed[@]} of $# app(s) did not start: $*"
+PAIR
+
 # The control. A comment-only edit must NOT turn the suite red; if it does, this gate is
 # measuring "the file changed" rather than "the behaviour changed" and every catch above is
 # uninterpretable.

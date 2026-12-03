@@ -511,6 +511,12 @@ repository.
   and `ndt status --check` failed, and it could also keep `.test_run/up.target` and write a
   claim note saying `the rollback is INCOMPLETE -- read 'ndt status'`. A line that cannot be
   written no longer counts as a failed step. Not run on a live fabric. (#173)
+- `ndt apps <names>` no longer exits 0 when an app it was asked to start did not start. It
+  answered with the last app's status only, so `ndt apps nsr te` exited 0 when `nsr` failed and
+  `te` started, and `ndt apps viz` exited 0 when viz did not start, after printing the maven hint.
+  It now exits 1 when any named app is not running afterwards, still tries every name in order,
+  prints the maven hint only after viz started, and with more than one name ends with a line such
+  as `1 of 2 app(s) did not start: nsr`. Not run on a live fabric. (#NNN)
 
 #### P4 proxy
 
