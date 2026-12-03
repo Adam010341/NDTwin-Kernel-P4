@@ -528,7 +528,7 @@ repository.
   when any selected app did not start, says `no app is numbered '9'` for a number that names no
   app and counts it as not started, takes such a word as it was typed, and when more than one
   was selected and some did not start ends with the same closing line as the named form. Not
-  run on a live fabric. (#NNN)
+  run on a live fabric. (#176)
 
 #### P4 proxy
 
