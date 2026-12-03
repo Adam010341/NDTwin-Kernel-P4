@@ -510,7 +510,7 @@ repository.
   could leave `.test_run/up.unfinished`, so that `ndt status` said an `ndt up` was not verified
   and `ndt status --check` failed, and it could also keep `.test_run/up.target` and write a
   claim note saying `the rollback is INCOMPLETE -- read 'ndt status'`. A line that cannot be
-  written no longer counts as a failed step. Not run on a live fabric. (#NNN)
+  written no longer counts as a failed step. Not run on a live fabric. (#173)
 
 #### P4 proxy
 
