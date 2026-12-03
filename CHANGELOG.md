@@ -280,6 +280,14 @@ repository.
 - The troubleshooting row for flows without paths and the test-workflow README no longer say the
   kernel reads the controller once at start. It re-reads the topology and the destination paths
   for its whole run, so what the controller reports late shows up by itself. (#162)
+- The guides say what a refused `ndt up p4 --app` has written (no knob file, bring-up record or
+  claim note; an exercise is already converted into its package), which tutorials modules an
+  external controller imports, and what `ndt check` prints under its 1 Mbit/s floor; the energy
+  example says how to tell a run that turned a switch off from one that did nothing (both exit 0)
+  and from a failure. `doc/KNOWN-ISSUES.md` adds the telemetry knob that outlives a teardown
+  (G-66), `NDTWIN_P4_TOPO_FILE` checked only at `[2/3]` when `--app` is not given (G-67), an NTG
+  hosts file that is not valid YAML (G-68), and a powered-off switch's host links, and on some
+  fabrics all its links, reading up for one to two topology polls (F-18). (#177)
 
 ### Fixed
 

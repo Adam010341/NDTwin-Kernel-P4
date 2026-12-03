@@ -134,6 +134,23 @@ seconds ago the switch it leads to last sampled a packet (`-1` for never).
    left no summary (a missing grant, an older helper, a stream that `ndt down` killed). It exits 0
    when every stream lost nothing, 1 when one lost packets, and 4 when one was not measured.
 
+**Did it act?** The exit status of a one-shot run does not tell a run that turned a switch off from
+one that did nothing: both exit 0. Read the last lines, which both apps print alike. A run turns a
+switch off only when the average link usage is at or below `--max-avg-usage` and a switch with no
+host passes every check above (its switch links `live` or `idle` and none above `--max-link-util`,
+every host still reaching every other without it, every route holding after the rewrites); with
+`--every`, also only when no power-on was sent or tried in the last `--stay-on` seconds. Then it
+prints `turning off s<N> (<W> W)`, one line per rewritten entry, and last
+`s<N> (<address>) power state ...` with the state it read back, which is off. With `--dry-run` it
+prints the same `turning off` and rewrite lines, then `dry run`, and exits 0 without writing or
+powering off anything. A one-shot run that turned nothing off ends with `no switch can be turned off`
+(after an `s<N> stays on: ...` line for each switch it rejected) or `average link usage <x> is above
+<limit>`, and exits 0. A failure exits 1 and ends with `error: ...` or with the step that did not
+take, for example `write failed ...`, `power-off of s<N> ... may have taken effect ...`, or (only
+`energy_saving.py`) a `power state` line whose state is not off. One failure comes after the switch
+is off: when releasing `routing_lock` fails, the run prints the `power state` line (off), then
+`error: ...`, and exits 1 with the switch off. Exit 3 means another app holds `routing_lock`.
+
 On `basic`'s pod topology (h1 and h2 on s1, h3 and h4 on s2, s3 and s4 each joined to s1 and s2)
 it usually picks s4 (the kernel's power figure for it is higher: 74.0 W against 49.1 W, synthetic
 and fixed per switch under Mininet, in the fake kernel and in a live one), and picks s3 when s4's

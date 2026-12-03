@@ -563,8 +563,9 @@ ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-1
 - `ndt up p4 --telemetry {auto|none|cooperative|link}` chooses where a bmv2 switch's sFlow samples
   come from. `--app` and `--telemetry` are P4 flags: on the OVS plane they are usage errors (rc 2),
   not ignored arguments. With `--app`, the word is also given to the package's pre-flight: a program
-  that cannot do `cooperative` is refused there (rc 5, nothing started or written), not after the
-  fabric is built.
+  that cannot do `cooperative` is refused there (rc 5: nothing is started, and no knob file,
+  `.test_run/up.target` or claim note is written; an exercise has already been converted into its
+  package under `.test_run/packages/generated/`), not after the fabric is built.
 - `--force` goes past somebody else's claim or a measurement in flight, and is written down (4.2).
 
 Progress is printed as numbered steps. P4: `[1/3] bmv2 fabric`, `[2/3] proxy + kernel`,
@@ -778,7 +779,11 @@ the transmit side (`tx_bytes` of the sending interface); host-facing ports are n
 host's link that the twin reads low or high does not show in the ratio. rc 0 inside the +/-50% band
 or when there was too little traffic (under 1 Mbit/s) to compute a ratio, so read the ratio block,
 not the code; rc 1 when the kernel is not up, a declared measurement was refused, or the twin could
-not be read; rc 4 when double counting was printed.
+not be read; rc 4 when double counting was printed. The 1 Mbit/s floor applies to what
+`/proc/net/dev` counts sent on all the compared links together, over the window. Under it,
+`ndt check` still prints the `twin  (integrated)` and `/proc/net/dev` rates, then
+`under 1 Mbit/s crossing the fabric; the ratio is not meaningful yet.` in place of a ratio and a
+verdict.
 
 Under the `excluded` line, `ndt check` prints one line for each host-facing interface that sent more
 than 1 MB during the window (at most four): what it sent according to `/proc/net/dev` (MB, Mbit/s
