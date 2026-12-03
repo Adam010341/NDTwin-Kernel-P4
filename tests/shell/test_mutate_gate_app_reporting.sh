@@ -18,8 +18,11 @@
 #   * a control red on both runs, and red then green: one `🔴 CONTROL` line, printed with run 1's
 #     detail before the second run starts, run 2's lines, the closing line, CONTROLS_RED + 1, two runs;
 #   * a control whose second run was not started (exit 97): a line that says so;
-#   * a green control, a control whose first run exits 97, a control whose anchor is not unique and
-#     one that does not parse: the lines as before, and no second run;
+#   * a green control: the line as before and one run; a control that exits 0 on a run with a
+#     different `Ran N checks` count (or none): a `🔴 CONTROL` line that says the run did not finish,
+#     CONTROLS_RED + 1, one run; a control whose first run exits 97: a line that says it was not
+#     started, CONTROLS_RED + 1, one run; a control whose anchor is not unique and one that does
+#     not parse: the lines as before, and no second run;
 #   * a check_fires survivor red on other checks: the first 3 FAILED checks with their detail.
 #
 # Run:  bash tests/shell/test_mutate_gate_app_reporting.sh
@@ -69,6 +72,8 @@ lift '/^echo "baseline (must be green before any mutation):"$/,/^echo$/p' > "$FI
 #   r97    the run was not started (run_test's refusal)
 #   many   45 checks fail, each with one detail line
 #   five   5 checks fail, the named one not among them; 7 checks, 5 failed
+#   short  exit 0, but the run ended early: 2 checks
+#   noran  exit 0 and no `Ran N checks` line
 cat > "$FIX/env.sh" <<'ENVSH'
 run_test() {
     local n word i
@@ -93,6 +98,12 @@ run_test() {
         for i in $(seq 1 45); do printf '  FAILED   check %s\n             no match for: [x%s]\n' "$i" "$i"; done
         printf '\nRan 45 checks, 45 failed\n'
         return 1 ;;
+    short)
+        printf '  ok       a check that held\n\nRan 2 checks, 0 failed\n'
+        return 0 ;;
+    noran)
+        printf '  ok       a check that held\n'
+        return 0 ;;
     five)
         printf '  ok       the named check\n'
         for i in 1 2 3 4 5; do printf '  FAILED   other check %s\n             unexpected: [y%s]\n' "$i" "$i"; done
@@ -125,7 +136,7 @@ run_plan() {
     SEEN="$(tr '\n' ' ' < "$STUB/seen" | sed 's/ $//')"
 }
 baseline() { run_plan "$1" "$(cat "$FIX/baseline.sh"; echo 'echo AFTER-BASELINE')"; }
-control()  { run_plan "$1" "check_control \"$LABEL\" $2; echo \"COUNTS controls=\$CONTROLS red=\$CONTROLS_RED\""; }
+control()  { run_plan "$1" "BASE_RAN='Ran 3 checks'; check_control \"$LABEL\" $2; echo \"COUNTS controls=\$CONTROLS red=\$CONTROLS_RED\""; }
 cline()    { printf '  🔴 CONTROL %-53s (%s)' "$LABEL" "$1"; }
 
 check "  the gate's three functions were lifted" "3" \
@@ -207,9 +218,24 @@ check "  with the line it has always printed" \
 COUNTS controls=1 red=0" "$OUT"
 
 control "r97 r97" live
-check "  a control whose first run exits 97 is run once" "1" "$RUNS"
-has   "  with the line it has always printed"            "$(cline 'went RED -- this harness reddens for any edit')" "$OUT"
+check "🔴 a control whose first run exits 97 is run once" "1" "$RUNS"
+check "🔴 its one CONTROL line says the run was not started" \
+      "$(cline 'its run was not started: sudo did not resolve to the shim')" "$(/usr/bin/grep '^  🔴 CONTROL ' <<<"$OUT")"
+hasnt "🔴 the old words about any edit are not printed"   "reddens for any edit" "$OUT"
 has   "  and counted red once"                           "COUNTS controls=1 red=1" "$OUT"
+
+control "short" live
+check "🔴 a control that exits 0 on a short run is run once" "1" "$RUNS"
+check "🔴 it is a red CONTROL line, not green" \
+      "$(cline 'the run did not finish: "Ran 2 checks" vs baseline "Ran 3 checks"')" "$(/usr/bin/grep '^  🔴 CONTROL ' <<<"$OUT")"
+hasnt "🔴 it does not say it stayed green"                "stayed green" "$OUT"
+has   "🔴 and counted red once"                           "COUNTS controls=1 red=1" "$OUT"
+
+control "noran" live
+check "  a control that exits 0 with no count is run once" "1" "$RUNS"
+check "🔴 its line shows the missing count" \
+      "$(cline 'the run did not finish: "" vs baseline "Ran 3 checks"')" "$(/usr/bin/grep '^  🔴 CONTROL ' <<<"$OUT")"
+has   "🔴 counted red once"                               "COUNTS controls=1 red=1" "$OUT"
 
 control "red red" anchor
 check "🔴 an anchor that is not unique: not run"         "0" "$RUNS"
