@@ -55,16 +55,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Acquire::http::Timeout is apt's connect/idle timeout (https downloads inherit it), not a limit
-      # on one file or on the whole install; Acquire::Retries=3 is written out so it does not depend
-      # on the image's default. The step limit is above the longest apt stall seen (11 minutes), so a
-      # slow mirror still finishes, and -q (not -qq) on update and install prints the Hit/Get/Setting up
-      # lines that show which step a stalled run was waiting on.
+      # tools/ci/apt_install.sh holds the apt options and what they mean, and retries update and
+      # install as one unit, because an update that exits 0 can leave an incomplete index. The step
+      # limit is above the longest apt stall seen (11 minutes), so a slow mirror still finishes.
       - name: Install dependencies
         timeout-minutes: 15
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -q ${{ env.APT_PACKAGES }}
+        run: bash tools/ci/apt_install.sh ${{ env.APT_PACKAGES }}
 
       # [Co-developed with claude code -- Adam]
       # googletest comes from github.com, and FetchContent does not retry an HTTP error, so one
@@ -209,9 +205,7 @@ jobs:
 
       - name: Install dependencies
         timeout-minutes: 15
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -q ${{ env.APT_PACKAGES }}
+        run: bash tools/ci/apt_install.sh ${{ env.APT_PACKAGES }}
 
       # [Co-developed with claude code -- Adam]
       # googletest comes from github.com, and FetchContent does not retry an HTTP error, so one
@@ -276,9 +270,7 @@ jobs:
 
       - name: Install dependencies
         timeout-minutes: 15
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -q ${{ env.APT_PACKAGES }}
+        run: bash tools/ci/apt_install.sh ${{ env.APT_PACKAGES }}
 
       # [Co-developed with claude code -- Adam]
       # googletest comes from github.com, and FetchContent does not retry an HTTP error, so one
@@ -352,9 +344,7 @@ jobs:
 
       - name: Install dependencies
         timeout-minutes: 15
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -q ${{ env.APT_PACKAGES }} util-linux
+        run: bash tools/ci/apt_install.sh ${{ env.APT_PACKAGES }} util-linux
 
       # [Co-developed with claude code -- Adam]
       # googletest comes from github.com, and FetchContent does not retry an HTTP error, so one
@@ -424,9 +414,7 @@ jobs:
 
       - name: Install dependencies
         timeout-minutes: 15
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -q ${{ env.APT_PACKAGES }} clang
+        run: bash tools/ci/apt_install.sh ${{ env.APT_PACKAGES }} clang
 
       # [Co-developed with claude code -- Adam]
       # googletest comes from github.com, and FetchContent does not retry an HTTP error, so one
