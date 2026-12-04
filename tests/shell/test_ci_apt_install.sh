@@ -23,13 +23,24 @@ check() {
     else FAIL=$((FAIL+1)); printf '  FAILED   %s\n             expected: %s\n             actual:   %s\n' "$1" "$2" "$3"; fi
 }
 
-T="$(mktemp -d "${TMPDIR:-/tmp}/ci-apt-install-XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/ci-apt-install-XXXXXX")" && [[ -d "$T" ]] \
+    || { echo "mktemp -d failed (TMPDIR unwritable?)"; exit 2; }
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
 
+# The stub sudo runs a command only if it is a fake in this directory: a bare name is looked up
+# here and nowhere else, and a name with a slash in it is refused. An `exec "$@"` handed an
+# absolute path would reach the real binary.
 cat >"$T/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
-exec "$@"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cmd="${1:-}"
+if [[ -z "$cmd" || "$cmd" == */* || ! -x "$here/$cmd" ]]; then
+  echo "sudo: a password is required" >&2
+  exit 1
+fi
+shift
+exec "$here/$cmd" "$@"
 STUB
 # apt-get stub: appends "<subcommand> <argv...>" to $APT_LOG; the exit status of the n-th call of a
 # subcommand is the n-th word of $APT_PLAN_<SUBCOMMAND> (the last word repeats; no plan means 0).
@@ -64,6 +75,12 @@ run_case() {
     log="$(cat "$APT_LOG")"
 }
 nerr() { if [[ -z "$err" ]]; then echo 0; else printf '%s\n' "$err" | wc -l; fi; }
+
+echo "the stub sudo reaches only the fakes beside it"
+rc=0; "$T/bin/sudo" /bin/true >/dev/null 2>&1 || rc=$?
+check "an absolute path is refused"                1 "$rc"
+rc=0; "$T/bin/sudo" true >/dev/null 2>&1 || rc=$?
+check "a name with no fake beside it is refused"   1 "$rc"
 
 echo "both commands green on the first attempt"
 run_case "0" "0" cmake ninja-build libssh-dev

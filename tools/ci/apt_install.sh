@@ -3,8 +3,8 @@
 #
 # Install apt packages for CI, retrying `apt-get update` and `apt-get install` as one unit.
 #
-# An `update` that exits 0 can still leave an incomplete package index (a mirror that answered for
-# only some of the sources), and the `install` after it then fails with "Unable to locate package".
+# An `update` that exits 0 can still leave an incomplete package index (some sources could
+# not be fetched), and the `install` after it then fails with "Unable to locate package".
 # Retrying the download inside apt does not help in that case, so this script runs the pair again
 # from the `update`. The options and what they mean: Acquire::Retries=3 is written out so it does
 # not depend on the image's default; Acquire::http::Timeout=30 is apt's connect/idle timeout
@@ -15,10 +15,12 @@
 #   apt_install.sh PACKAGE...
 #
 # One attempt is `sudo apt-get update` followed by `sudo apt-get install -y PACKAGE...`; it
-# succeeds only when both exit 0. There are up to three attempts. After a failed attempt (other
-# than the last) one line on stderr says which attempt failed, at which command and with what exit
-# status, and the script waits before the next one. The waits, in seconds, come from
-# APT_INSTALL_WAITS (default "10 30"); the number of attempts is the number of waits plus one.
+# succeeds only when both exit 0. With the default waits there are three attempts. After a failed
+# attempt (other than the last) one line on stderr says which attempt failed, at which command and
+# with what exit status, and the script waits before the next one; after the last failed attempt
+# one "giving up" line says the same. The waits, in seconds, come from APT_INSTALL_WAITS; the
+# default "10 30" applies only when the variable is unset, and a variable that is set but empty
+# means no waits, so one attempt. The number of attempts is the number of waits plus one.
 #
 # Exit status: 0 when an attempt succeeded; the exit status of the command that failed last when
 # every attempt failed; 2 for a usage error (no package named, or a wait that is not a whole

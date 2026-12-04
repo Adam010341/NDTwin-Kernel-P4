@@ -250,9 +250,10 @@ repository.
 - In the long mutation gates' logs, a capped list of failed checks prints its `left out` line once,
   directly before the summary line. An app-package control whose run ends early with status 0 is a
   red control, not a green one, and a control whose run was not started says so. (#174)
-- CI installs its apt packages through `tools/ci/apt_install.sh`, which runs `apt-get update` and
-  `apt-get install` again, up to three times, when either one fails. This covers an `update` that
-  exits 0 with an incomplete package index, after which `install` cannot find the packages. (#NNN)
+- CI installs its apt packages through `tools/ci/apt_install.sh`, which tries `apt-get update` then
+  `apt-get install` up to three times in all, starting again from `update` when either fails. This
+  covers an `update` that exits 0 with an incomplete package index, after which `install` cannot
+  find the packages. (#178)
 
 #### Docs
 
