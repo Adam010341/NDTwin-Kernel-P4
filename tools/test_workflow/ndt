@@ -12838,12 +12838,14 @@ residue_report() {
     local plane blind_said="" elog rpid
     local -a live=()
     # [Co-developed with claude code -- Adam]
-    # A rule that cannot be dated is listed under EVERY window (on P4 that is the whole table,
-    # once per app), so its count is taken over distinct rules, not added up per window. A rule
-    # is its listed line (dpid, table, priority, match, actions, why it has no age), numbered
-    # among identical lines of the same window so that one window's count is its line count.
-    local -a w_undated=()
-    local -A undated_seen=() w_occ=()
+    # A rule is listed under every window it can fall in -- an undatable one under all of them
+    # (on P4 that is the whole table, once per app), a dated one under each window that covers
+    # its install time -- so both counts are taken over distinct rules, not added up per window.
+    # A rule is its listed line (dpid, table, priority, match, actions, and its age or why it
+    # has none; nothing in it depends on the window), numbered among identical lines of the same
+    # window so that one window's count is its line count.
+    local -a w_undated=() w_dated=()
+    local -A undated_seen=() dated_seen=() w_occ=()
     RESIDUE_RULES=0; RESIDUE_LOCKS=0; RESIDUE_UNDATABLE=0; RESIDUE_BLIND=0
     RESIDUE_UNKNOWABLE=0; RESIDUE_UNKNOWABLE_APPS=""
     RESIDUE_EMPTY_TABLE=0; RESIDUE_TABLE_ROWS=""
@@ -13085,6 +13087,7 @@ residue_report() {
         fi
         if [[ -z "$entries" ]]; then continue; fi
         n_rules=0; n_unk=0; w_undated=(); w_occ=()
+        w_dated=()
         while IFS= read -r line; do
             [[ -z "$line" ]] && continue
             if [[ "$line" == UNREADABLE ]]; then
@@ -13109,6 +13112,8 @@ residue_report() {
                 n_unk=$(( n_unk + 1 ))
                 w_occ[$line]=$(( ${w_occ[$line]:-0} + 1 ))
                 w_undated+=("${w_occ[$line]} $line") ;;
+            *)  w_occ[$line]=$(( ${w_occ[$line]:-0} + 1 ))
+                w_dated+=("${w_occ[$line]} $line") ;;
             esac
             n_rules=$(( n_rules + 1 ))
         done < <(printf '%s' "$entries" | residue_rule_lines "$started" "$now" "$plane" "$wend")
@@ -13120,7 +13125,8 @@ residue_report() {
             err "      rule has no owner and its cookie is 0 everywhere, so anything installed"
             err "      in that window is listed, whoever installed it. an UNKNOWN one is not a"
             err "      finding at all: it is a rule this tool could not place."
-            RESIDUE_RULES=$(( RESIDUE_RULES + n_rules - n_unk ))
+            for line in ${w_dated[@]+"${w_dated[@]}"}; do dated_seen[$line]=1; done
+            RESIDUE_RULES=${#dated_seen[@]}
             for line in ${w_undated[@]+"${w_undated[@]}"}; do undated_seen[$line]=1; done
             RESIDUE_UNDATABLE=${#undated_seen[@]}
         fi

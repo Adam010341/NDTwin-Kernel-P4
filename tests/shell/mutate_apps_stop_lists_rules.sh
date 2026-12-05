@@ -484,6 +484,37 @@ m=$(mutant m39 "$NDT" \
 report "M39: --check's row counts undatable rules once per window" "$m" \
        "🔴 two windows over the same 2 rows: still 2" row
 
+# --- a dated rule is counted once, not once per window that covers it ----------------------
+# [Co-developed with claude code -- Adam]
+# Two apps whose windows overlap list the same dated rule under both, so a count added up per
+# window prints twice as many rules as the table holds.
+m=$(mutant m40 "$NDT" \
+    '            RESIDUE_RULES=${#dated_seen[@]}' \
+    '            RESIDUE_RULES=$(( RESIDUE_RULES + n_rules - n_unk ))')
+report "M40: dated rules are counted once per window again" "$m" \
+       "🔴 two windows over one dated rule: the tally says 1, not 2"
+
+# (narrowing) Dated rows that print identically in one reading collapse into one rule.
+m=$(mutant m41 "$NDT" \
+    '                w_dated+=("${w_occ[$line]} $line") ;;' \
+    '                w_dated+=("$line") ;;')
+report "M41: identical dated rows of one table are counted as one" "$m" \
+       "  two windows over two identical dated rows and one other: 3"
+
+# Only the last window's dated rules are counted, which agrees with the union whenever every
+# window lists the same rows.
+m=$(mutant m42 "$NDT" \
+    '        w_dated=()' \
+    '        w_dated=(); dated_seen=()')
+report "M42: only the last window's dated rules are counted" "$m" \
+       "🔴 windows listing dated {A,B} and {B,C} count 3, not 4"
+
+m=$(mutant m43 "$NDT" \
+    '            RESIDUE_RULES=${#dated_seen[@]}' \
+    '            RESIDUE_RULES=$(( RESIDUE_RULES + n_rules - n_unk ))')
+report "M43: --check's row counts dated rules once per window" "$m" \
+       "🔴 two windows over the same dated rule: still 1" row
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
