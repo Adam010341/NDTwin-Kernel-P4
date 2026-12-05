@@ -47,7 +47,9 @@ BASE_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 SURVIVORS=0
 MUTATIONS=0
 
-run_sh() { NDT_UNDER_TEST="$1/ndt" timeout 900 bash "$1/$(basename "$SH_TEST")" 2>&1; }
+# The suite runs from a copy in $BK, so the verdict reader it calls is named here.
+run_sh() { NDT_UNDER_TEST="$1/ndt" ORPHANS_VERDICT_UNDER_TEST="$REPO/tools/test_workflow/orphans_verdict.sh" \
+           timeout 900 bash "$1/$(basename "$SH_TEST")" 2>&1; }
 reds()   { grep -E '^  FAILED ' <<<"$1" | sed 's/^  FAILED *//' | paste -sd'|'; }
 
 report() {   # $1 = mutation name, $2 = mutant dir, $3 = the case(s) that must fail, '|'-separated
