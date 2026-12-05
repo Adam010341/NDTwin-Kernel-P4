@@ -12,7 +12,7 @@ Some entries end with a failure direction, which says how the symptom misleads:
 - **pessimistic**: it says broken, absent or idle when it is not;
 - **silent**: nothing in the reply, the logs or the status output shows that anything went wrong.
 
-Code locations (`path:line`) are given for `main` at commit `ada902504`; lines move as the code
+Code locations (`path:line`) are given for `main` at commit `bf7971370`; lines move as the code
 changes, so search for the quoted names if a line has drifted. An entry whose title starts with "if"
 applies only when that condition holds; the others occur in ordinary use. Things that look like
 defects but are limits of the environment or of the measurement are at the end, under "Limitations".
@@ -86,7 +86,7 @@ loses the abort message the same way.
 
 **When.** The bridge process dies before the fabric is up (a missing module, a bad package).
 
-**Why.** The helper starts the bridge in a detached tmux session (`tools/test_workflow/ndtwin-lab:585`)
+**Why.** The helper starts the bridge in a detached tmux session (`tools/test_workflow/ndtwin-lab:584`)
 without `remain-on-exit`, and tmux removes the session when the bridge exits. `ndt` notices the missing
 session at two checks in a row and prints the `look at the pane` line, and then the log tail
 (`up_p4` in `tools/test_workflow/ndt`, the wait loop after `topo-start`).
@@ -105,9 +105,9 @@ that follows only a listed harmless warning (such as `unable to resolve host`); 
 the `sudo:` prefix. The last case could be the Rust `sudo-rs`; its actual wording has not been checked.
 
 **Why.** The probe treats a non-zero exit with no `sudo:` line as "the program ran and failed on its own",
-which means the grant is live (`tools/test_workflow/sudo_surface.sh:237-253`). A refusal of that shape
+which means the grant is live (`tools/test_workflow/sudo_surface.sh:240-256`). A refusal of that shape
 is indistinguishable from stderr alone. The behaviour is pinned as a known limit in
-`tests/shell/test_ndt_sudo_surface.sh:389-427`.
+`tests/shell/test_ndt_sudo_surface.sh:521-559`.
 
 **What to do.** If `ndt` later fails with a sudo error although `ndt status` showed the grant, test the
 grant by hand (the user guide's section 3.2 lists each rule and the command it covers). Steps that tear
@@ -354,7 +354,7 @@ division (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1303-1308`), so no
 This was found by reading the code and has not been reproduced.
 
 **Why.** The counter-sample handler divides by the reported speed and stores it as the link bandwidth
-without a zero check (`src/ndt_core/collection/TopologyAndFlowMonitor.cpp:3245-3258`; the sample is
+without a zero check (`src/ndt_core/collection/TopologyAndFlowMonitor.cpp:3254-3267`; the sample is
 passed through unchecked at `src/ndt_core/collection/FlowLinkUsageCollector.cpp:1318-1365`). A topology
 file that declares a zero bandwidth is refused at load, but a switch can still report one
 (`src/ndt_core/collection/TopologyAndFlowMonitor.cpp:277-279`).
@@ -624,8 +624,8 @@ in name order (`s3-eth10` before `s3-eth2`), saves that list and deletes the bri
 (`src/ndt_core/power_management/OVSPowerStrategy.cpp:51-80`, `:707-712`). On power on it adds the ports
 back in that order with no `ofport_request`, so OVS numbers them 1, 2, 3 in that order
 (`:474-479`; no `ofport` appears anywhere in the file). The flows the router installs take their output
-port numbers from the topology file's `src_interface` (`intelligent_router.py:1426`, `:1429`, `:1634`,
-`:1658`), which assumes `sN-ethM` is port M, and never reads the switch's current port numbers.
+port numbers from the topology file's `src_interface` (`intelligent_router.py:1424`, `:1427`, `:1632`,
+`:1656`), which assumes `sN-ethM` is port M, and never reads the switch's current port numbers.
 
 **What to do.** Do not power-cycle OVS switches while the lab carries traffic. If you must, rebuild the
 lab after the `on` (`ndt down`, then `ndt up ovs`), or verify reachability of every host behind the
