@@ -240,6 +240,24 @@ cmd_status ${1:-}" >/dev/null 2>&1
 check "🔴 and the flow table is not fetched at all"      "no"  "$(fetch_marker)"
 check "  while --check does fetch it (the marker works)" "yes" "$(fetch_marker --check)"
 
+section "6. 🔴 a rule listed under two app windows is one rule in the row"
+# [Co-developed with claude code -- Adam]
+# On P4 every window lists the whole table as undatable. Two apps that had run used to make the
+# row count each of the table's rows twice; it counts distinct rules, and the rc does not move.
+record p4
+mk_entries 9000
+OUT="$(FX_PLANE=p4 run_status --check)"
+has   "one window over a 2-row table: 2 rule(s)"         "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
+ONE_RC="$(rc_of "$OUT")"
+started_ago nsr 600
+OUT="$(FX_PLANE=p4 run_status --check)"
+has   "🔴 two windows over the same 2 rows: still 2"     "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
+hasnt "  and not 4"                                      "NOT CHECKED: 4 rule(s)" "$OUT"
+check "  and the rc is the one-window rc"                "$ONE_RC" "$(rc_of "$OUT")"
+check "  which is still 0 on a healthy P4 fabric"        "0" "$(rc_of "$OUT")"
+rm -f "$FIX/.test_run/pids/app_nsr.pid" "$FIX/.test_run/logs/app_nsr.log"
+record ovs
+
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
 # `echo "..."` out of every suite's SOURCE and requires it to render a count the scorer in

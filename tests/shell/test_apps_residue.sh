@@ -805,6 +805,123 @@ check "🔴 and a table that will not parse is UNREADABLE, never 0" "UNREADABLE"
 mk_entries 300
 started_ago te 600
 
+# ==========================================================================================
+section "5P. a rule that could not be dated is counted once, however many windows list it"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# On P4 no rule carries an install time, so every app window lists the whole flow table as
+# age=UNKNOWN. With two apps that had run, the same rows were listed under both windows -- and
+# the tally added them up per window, printing twice as many undatable rules as the table held.
+# Each window still lists what it lists; only the count of distinct rules changes.
+# A gate that runs a copy of this suite outside the repository points this at the real reader.
+V="${ORPHANS_VERDICT_UNDER_TEST:-$HERE/../../tools/test_workflow/orphans_verdict.sh}"
+check "  premise: the verdict reader is readable"         "yes" "$([[ -r "$V" ]] && echo yes || echo "no: $V")"
+mk_entries_p4_rows() {   # five distinct rows over two switches, duration 0/0 like the proxy's
+    python3 - "$FIX/entries.json" <<'PY'
+import json, sys
+def row(pri, dst, out):
+    return {"actions": ["OUTPUT:%d" % out], "byte_count": 0, "cookie": 0, "duration_sec": 0,
+            "duration_nsec": 0, "flags": 0, "hard_timeout": 0, "idle_timeout": 0,
+            "length": 96, "match": {"dl_type": 2048, "nw_dst": dst}, "packet_count": 0,
+            "priority": pri, "table_id": 0}
+json.dump([{"dpid": 1, "flows": {"1": [row(0, "10.0.0.1", 3), row(0, "10.0.0.2", 2),
+                                       row(0, "10.0.0.3", 2)]}},
+           {"dpid": 2, "flows": {"2": [row(0, "10.0.0.1", 1), row(0, "10.0.0.2", 3)]}}],
+          open(sys.argv[1], "w"))
+PY
+}
+tally_of() { sed -n 's/.*tally: \(.*\)/\1/p' <<<"$1" | tail -1; }
+mk_entries_p4_rows
+no_pidfile nsr
+started_ago te 600
+ONE="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" te)"
+check "one window over a 5-row table: 5 rule(s) that could not be dated" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$ONE")"
+started_ago nsr 600
+TWO="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" nsr te)"
+check "  premise: both windows list the whole table" \
+      "2" "$(grep -c '5 rule(s) listed: 0 dated inside the window,' <<<"$TWO")"
+check "  premise: ten rule lines are printed, five under each window" \
+      "10" "$(grep -c 'rule  dpid=' <<<"$TWO")"
+check "🔴 two windows over the same 5 rows: the tally says 5, not 10" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$TWO")"
+ORPH_ONE="$(no_pidfile nsr; FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+started_ago nsr 600
+ORPH_TWO="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+check "  'apps orphans' with two windows: still rc 5 (not checked)" "5" "$(rc_of "$ORPH_TWO")"
+check "  the same rc as with one window"                 "$(rc_of "$ORPH_ONE")" "$(rc_of "$ORPH_TWO")"
+VERD_ONE="$(printf '%s\n' "$ORPH_ONE" | bash "$V" - 2>&1; echo "VRC=$?")"
+VERD_TWO="$(printf '%s\n' "$ORPH_TWO" | bash "$V" - 2>&1; echo "VRC=$?")"
+has   "🔴 the verdict's note carries the same 5"          "NOTE: 5 rule(s) could not be dated" "$VERD_TWO"
+hasnt "  and not 10"                                     "NOTE: 10 rule(s)" "$VERD_TWO"
+has   "  and its network field says 0/0/5"               "network=0/0/5" "$VERD_TWO"
+check "  the verdict's own rc is the one-window rc"      \
+      "$(sed -n 's/^VRC=//p' <<<"$VERD_ONE")" "$(sed -n 's/^VRC=//p' <<<"$VERD_TWO")"
+
+# OVS: a row with no usable duration cannot be dated there either, in every window that is open.
+python3 - "$FIX/entries.json" <<'PY'
+import json, sys
+def row(pri, acts, dur):
+    r = {"actions": acts, "byte_count": 0, "cookie": 0, "duration_nsec": 91000000, "flags": 0,
+         "hard_timeout": 0, "idle_timeout": 0, "length": 96, "match": {"in_port": 1},
+         "packet_count": 0, "priority": pri, "table_id": 0}
+    if dur is not None:
+        r["duration_sec"] = dur
+    return r
+json.dump([{"dpid": 1, "flows": {"1": [row(10, ["OUTPUT:1"], 9000), row(20, ["OUTPUT:2"], None)]}},
+           {"dpid": 2, "flows": {"2": [row(30, ["OUTPUT:3"], None), row(10, ["OUTPUT:1"], 9000)]}}],
+          open(sys.argv[1], "w"))
+PY
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" nsr te)"
+check "  premise (OVS): each window lists the two undatable rows" \
+      "2" "$(grep -c '2 rule(s) listed: 0 dated inside the window,' <<<"$OUT")"
+check "🔴 OVS, two windows over 2 undatable rows: the tally says 2, not 4" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 2 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+
+# Two rows that print identically in one reading are still two rows: one window counts both.
+python3 - "$FIX/entries.json" <<'PY'
+import json, sys
+r = {"actions": ["OUTPUT:2"], "byte_count": 0, "cookie": 0, "duration_sec": 0,
+     "duration_nsec": 0, "flags": 0, "hard_timeout": 0, "idle_timeout": 0, "length": 96,
+     "match": {"in_port": 1}, "packet_count": 0, "priority": 7, "table_id": 0}
+json.dump([{"dpid": 1, "flows": {"1": [r, dict(r)], "2": [dict(r, priority=8)]}}],
+          open(sys.argv[1], "w"))
+PY
+OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" te)"
+check "  one window over two identical rows and one other: 3" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 3 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" nsr te)"
+check "  and two windows over the same three rows: still 3" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 3 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+
+# Windows that list DIFFERENT undatable rows count their union. One table reading gives every
+# window the same undatable rows, so this needs the listing itself stubbed: nsr's window lists
+# A and B, te's lists B and C.
+started_ago nsr 900
+UNION_STUB='residue_rule_lines() {
+    local a="dpid=1 table=0 pri=1 match={} actions=[]  age=UNKNOWN (stub)"
+    local b="dpid=1 table=0 pri=2 match={} actions=[]  age=UNKNOWN (stub)"
+    local c="dpid=2 table=0 pri=1 match={} actions=[]  age=UNKNOWN (stub)"
+    cat >/dev/null
+    if (( $2 - $1 > 750 )); then printf "%s\n" "$a" "$b"; else printf "%s\n" "$b" "$c"; fi
+}'
+OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE
+$UNION_STUB" nsr te)"
+check "  premise (union): each window lists two rows" \
+      "2" "$(grep -c '2 rule(s) listed: 0 dated inside the window,' <<<"$OUT")"
+check "🔴 windows listing {A,B} and {B,C} count 3, not 4" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 3 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+no_pidfile nsr
+rm -f "$FIX/.test_run/logs/app_nsr.log"
+mk_entries 300
+started_ago te 600
+
 # --- done ---------------------------------------------------------------------------------
 printf '\nRan %d checks, %d failed\n' "$((PASS+FAIL))" "$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1
