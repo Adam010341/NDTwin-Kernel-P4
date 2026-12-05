@@ -254,6 +254,9 @@ repository.
   `apt-get install` up to three times in all, starting again from `update` when either fails. This
   covers an `update` that exits 0 with an incomplete package index, after which `install` cannot
   find the packages. (#178)
+- The hand-run mutation gate's controls no longer go red: the orphans suite looked for the energy
+  example's README beside the copy of `ndt` under test, and now finds it from its own directory.
+  It also checks that the README is there before reading it. (#181)
 
 #### Docs
 
