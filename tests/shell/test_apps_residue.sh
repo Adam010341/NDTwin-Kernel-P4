@@ -1001,6 +1001,139 @@ rm -f "$FIX/.test_run/logs/app_nsr.log"
 mk_entries 300
 started_ago te 600
 
+# ==========================================================================================
+section "5R. a flow table that could not be read is one unanswered question, never 'clean'"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# A table the kernel did not give is one question per report, said once at the top. A table it
+# gave that would not parse used to be counted once per app WINDOW instead: 0 on a report with no
+# window, where `apps orphans` then answered rc 0, and 2 with two windows. And a table of valid
+# JSON in another shape (`[1]`, `{"a": 1}`, `"x"`) printed a Python traceback, `no flow entry
+# arrived during that window`, an all-zero tally and rc 0. All of these are now one question per
+# report, rc 5, said once at the top; what a READ table gives is unchanged (the controls at the end).
+set_windows() {   # <0|1|2> -- how many of the five apps have a window: none, te, or nsr and te
+    no_pidfile te; no_pidfile nsr
+    rm -f "$FIX/.test_run/logs/app_te.log" "$FIX/.test_run/logs/app_nsr.log"
+    (( $1 >= 1 )) && started_ago te 600
+    (( $1 >= 2 )) && started_ago nsr 600
+    return 0
+}
+UNREAD_TOP="the flow table on :8000 was not valid JSON, or not in a flow table's shape"
+ONE_Q="0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 1 question(s) not answerable"
+for n in 0 1 2; do
+    set_windows "$n"
+    check "  premise: $n window(s) are open" "$n" \
+          "$(grep -cE '^  (te|nsr) +window ' <<<"$(run_residue "$LOCKS_FREE" nsr te)")"
+    printf 'not json at all' > "$FIX/entries.json"
+    OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+    check "🔴 a table that is not JSON, $n window(s): the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
+    check "🔴 a table that is not JSON, $n window(s): 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
+    check "  a table that is not JSON, $n window(s): said once, at the top" "1" "$(grep -cF "$UNREAD_TOP" <<<"$OUT")"
+    hasnt "  a table that is not JSON, $n window(s): no window reads as empty" "no flow entry arrived" "$OUT"
+    OUT="$(FX_MN=14 FX_NO_TABLE=1 orphans_with "$LOCKS_FREE")"
+    check "  no table at all, $n window(s): the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
+    check "  no table at all, $n window(s): 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
+done
+mk_entries 300
+
+# The named cells the mutation gate turns red (two windows, and none).
+set_windows 2
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(run_residue "$LOCKS_FREE" nsr te)"
+check "🔴 an unreadable table under two windows: 1 question, not 2" "$ONE_Q" "$(tally_of "$OUT")"
+check "🔴 the unreadable table is said once, at the top" "1" "$(grep -cF "$UNREAD_TOP" <<<"$OUT")"
+check "  and above the first window line" "yes" \
+      "$(awk -v t="$UNREAD_TOP" 'index($0, t) {s=NR} /^  (te|nsr) +window / && !w {w=NR} END {print (s && w && s < w) ? "yes" : "no"}' <<<"$OUT")"
+check "  each window says it was not checked, without counting it" "2" \
+      "$(grep -cF 'the flow table could not be read (see above)' <<<"$OUT")"
+VERD="$(printf '%s\n' "$(FX_MN=14 orphans_with "$LOCKS_FREE")" | bash "$V" - 2>&1)"
+has   "🔴 the verdict reads not_answerable=1 for two windows" "not_answerable=1" "$VERD"
+check "  and quotes the reason once"                     "1" "$(grep -c '^NOTE-WHY: .*was not valid JSON' <<<"$VERD")"
+set_windows 0
+OUT="$(run_residue "$LOCKS_FREE" nsr te)"
+check "🔴 an unreadable table with no app window still counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
+has   "  and says so although no window follows"         "$UNREAD_TOP" "$OUT"
+
+# Valid JSON of the wrong shape: the same one question, and no traceback reaches the user.
+set_windows 1
+for body in '[1]' '{"a": 1}' '"x"'; do
+    printf '%s' "$body" > "$FIX/entries.json"
+    OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+    hasnt "🔴 wrong shape $body: no Python traceback"     "Traceback" "$OUT"
+    check "🔴 wrong shape $body: the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
+    check "  wrong shape $body: 'apps orphans' rc 5"     "5" "$(rc_of "$OUT")"
+    hasnt "🔴 wrong shape $body: the window does not read as empty" "no flow entry arrived" "$OUT"
+    has   "  wrong shape $body: said at the top"         "$UNREAD_TOP" "$OUT"
+done
+
+# One definition: flow_table_rows and residue_rule_lines call the same bodies unreadable, and
+# residue_rule_lines never lets a traceback through -- on P4 either, where it does not walk the
+# table to find the plane blind.
+rl_of() {   # <body> <plane> -> residue_rule_lines over a 0..100 window
+    printf '%s' "$1" > "$FIX/rl_body"
+    bash -c "source '$NDT' >/dev/null 2>&1; residue_rule_lines 0 100 '$2' < '$FIX/rl_body'" 2>&1
+}
+rows_said() { local r; r="$(printf '%s' "$1" > "$FIX/rl_body"; bash -c "source '$NDT' >/dev/null 2>&1; flow_table_rows < '$FIX/rl_body'" 2>&1)"
+              [[ "$r" == UNREADABLE ]] && echo UNREADABLE || echo read; }
+lines_said() { local r; r="$(rl_of "$1" "$2")"
+               if grep -q Traceback <<<"$r"; then echo traceback
+               elif [[ "$r" == UNREADABLE ]]; then echo UNREADABLE
+               elif grep -qx UNREADABLE <<<"$r"; then echo "UNREADABLE-after-lines"
+               else echo read; fi; }
+check "🔴 residue_rule_lines: [1] is UNREADABLE, as flow_table_rows says" "UNREADABLE UNREADABLE" \
+      "$(lines_said '[1]' ovs) $(rows_said '[1]')"
+check "🔴 flow_table_rows: a row that is not an object is UNREADABLE" "UNREADABLE" \
+      "$(rows_said '[{"dpid":1,"flows":{"0":[1]}}]')"
+for body in 'not json' '[1]' '{"a": 1}' '"x"' '[null]' 'true' '5' '[{"dpid":1,"flows":[1]}]' \
+            '[{"dpid":1,"flows":{"0":[1]}}]' '[{"dpid":1,"flows":{"0":"ab"}}]' \
+            '[{"dpid":1,"flows":{"0":{"k":1}}}]'; do
+    for plane in ovs p4; do
+        check "  unreadable $body ($plane): both readers say UNREADABLE" "UNREADABLE UNREADABLE" \
+              "$(lines_said "$body" "$plane") $(rows_said "$body")"
+    done
+done
+for body in '[]' 'null' '[{"dpid":1,"flows":{}}]' '[{"dpid":1,"flows":{"0":null}}]' \
+            '[{"dpid":1,"flows":{"0":[{"priority":"x","duration_sec":10,"duration_nsec":5}]}}]'; do
+    check "  readable $body: both readers read it" "read read" "$(lines_said "$body" ovs) $(rows_said "$body")"
+done
+has   "🔴 a priority that is not a number is listed, not a traceback" "pri=x match=" \
+      "$(rl_of '[{"dpid":1,"flows":{"0":[{"priority":"x","duration_sec":10,"duration_nsec":5}]}}]' ovs)"
+rm -f "$FIX/rl_body"
+
+# 🔴 THE CONTROLS: a table that WAS read gives what it always gave, and a LOST window beside an
+# unreadable table is still its own question.
+mk_entries 300
+set_windows 0
+OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+check "  control: a read table, no window: tally all zero" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" "$(tally_of "$OUT")"
+check "  control: a read table, no window: rc 0"      "0" "$(rc_of "$OUT")"
+hasnt "  control: and no unreadable-table line"       "$UNREAD_TOP" "$OUT"
+for n in 1 2; do
+    set_windows "$n"
+    OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+    check "  control: a read table, $n window(s): 1 dated rule" \
+          "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" "$(tally_of "$OUT")"
+    check "  control: a read table, $n window(s): rc 4" "4" "$(rc_of "$OUT")"
+    hasnt "  control: a read table, $n window(s): no unreadable-table line" "$UNREAD_TOP" "$OUT"
+done
+mk_entries 9000
+set_windows 1
+OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+check "  control: a read table with nothing in the window: rc 0" "0" "$(rc_of "$OUT")"
+has   "  control: and the window still says nothing arrived" "no flow entry arrived during that window" "$OUT"
+set_windows 0
+echo "something was logged" > "$FIX/.test_run/logs/app_te.log"
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+has   "  premise: te's window is LOST"                   "the window is LOST" "$OUT"
+check "🔴 a LOST window and an unreadable table: 2 questions, one each" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 2 question(s) not answerable" "$(tally_of "$OUT")"
+rm -f "$FIX/.test_run/logs/app_te.log"
+set_windows 0
+mk_entries 300
+started_ago te 600
+
 # --- done ---------------------------------------------------------------------------------
 printf '\nRan %d checks, %d failed\n' "$((PASS+FAIL))" "$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1

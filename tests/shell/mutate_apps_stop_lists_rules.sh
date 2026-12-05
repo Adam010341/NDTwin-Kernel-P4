@@ -515,6 +515,73 @@ m=$(mutant m43 "$NDT" \
 report "M43: --check's row counts dated rules once per window" "$m" \
        "🔴 two windows over the same dated rule: still 1" row
 
+# --- a flow table that could not be read is one question per report, said once ------------
+# [Co-developed with claude code -- Adam]
+# It used to be counted once per app window: 0 with no window (rc 0, and --check said `none ...
+# (asked, not assumed)`), 2 with two. Valid JSON of the wrong shape got past the parse and printed
+# a traceback over a window that then read as empty.
+m=$(mutant m44 "$NDT" \
+    '            warn "      the flow table could not be read (see above) -- no rule is checked against this window"
+            continue' \
+    '            warn "      the flow table could not be read (see above) -- no rule is checked against this window"
+            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            continue')
+report "M44: an unreadable table is counted once per window again" "$m" \
+       "🔴 an unreadable table under two windows: 1 question, not 2"
+
+m=$(mutant m45 "$NDT" \
+    '            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            table_unread=1
+        fi' \
+    '            table_unread=1
+        fi')
+report "M45: an unreadable table with no window is not counted" "$m" \
+       "🔴 an unreadable table with no app window still counts 1 question"
+
+# Only a parse error is unreadable to the per-window reader; JSON of another shape fails in the
+# walk, outside the except, as it did before.
+m=$(mutant m46 "$NDT" \
+    'except Exception:
+    print("UNREADABLE"); sys.exit(0)
+if blind:' \
+    'except json.JSONDecodeError:
+    print("UNREADABLE"); sys.exit(0)
+if blind:')
+report "M46: wrong-shape JSON is not unreadable in the per-window reader" "$m" \
+       "🔴 residue_rule_lines: [1] is UNREADABLE, as flow_table_rows says"
+
+m=$(mutant m47 "$NDT" \
+    '            warn "the flow table on :8000 was not valid JSON, or not in a flow table'\''s shape -- rules NOT checked (not '\''none found'\'')."' \
+    '            :')
+report "M47: the unreadable table is not said at the top" "$m" \
+       "🔴 the unreadable table is said once, at the top"
+
+# (widening) flow_table_rows reads a table whose rows are not objects, so the two readers
+# disagree about what "unreadable" is.
+m=$(mutant m48 "$NDT" \
+    '            if not all(isinstance(f, dict) for f in rows or []):' \
+    '            if False:')
+report "M48: flow_table_rows reads rows that are not objects" "$m" \
+       "🔴 flow_table_rows: a row that is not an object is UNREADABLE"
+
+m=$(mutant m49 "$NDT" \
+    '            warn "      the flow table could not be read (see above) -- no rule is checked against this window"
+            continue' \
+    '            warn "      the flow table could not be read (see above) -- no rule is checked against this window"
+            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            continue')
+report "M49: --check's row counts an unreadable table once per window" "$m" \
+       "🔴 two windows over an unreadable table: the row says 1 question, once per report" row
+
+m=$(mutant m50 "$NDT" \
+    '            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            table_unread=1
+        fi' \
+    '            table_unread=1
+        fi')
+report "M50: --check's row reads an unread table with no window as 'none'" "$m" \
+       "🔴 a table that is not JSON, 0 window(s): never 'asked, not assumed'" row
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
