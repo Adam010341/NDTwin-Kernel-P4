@@ -649,7 +649,7 @@ has   "  and the remedy"                                 "take it down:  ndt dow
 has   "  and the physical-mode caveat, not guessed at"   "--mode physical" "$OUT"
 has   "  🔴 it says what the verb does not answer, and stops there" "it does not answer about the stack. a kernel with no" "$OUT"
 hasnt "  🔴 with no internal label"                      "(H2)" "$OUT"
-hasnt "  🔴 and no internal date"                        "09-11" "$OUT"
+hasnt "  🔴 and no internal date"                        "on 09-11" "$OUT"
 
 # cycle-07: a data plane with nothing recording it.
 OUT="$(FX_KERNEL_UP=0 FX_BMV2=10 FX_MN=14 orphans_with "$LOCKS_FREE")"

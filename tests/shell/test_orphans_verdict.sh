@@ -170,7 +170,8 @@ EOF
 
 # 🔴 C10-8 (2026-09-12). The column `ndt` prints for processes that carry an app signature and belong
 # to ANOTHER checkout on this machine. Copied from a run of `ndt apps orphans` over two fixtures in
-# a foreign tree, with the paths replaced. The process half of the report is CLEAN: these lines
+# a foreign tree, with the paths replaced. Their closing sentence was re-quoted later, when `ndt`
+# dropped a label from it. The process half of the report is CLEAN: these lines
 # carry neither of the two sentences it is read from, which is what makes the column a NOTE rather
 # than a verdict.
 mk elsewhere_only <<'EOF'
@@ -437,6 +438,8 @@ EOF
 # for byte, from the `ndt` of trunk 628d84f1 (sha256[0:16] 9f56a38bf50085cc) driven offline with the
 # readings of each state stubbed -- port_open, bmv2_count, mn_count, lock_probe,
 # http_get_flow_entries, and an apps_orphans that prints the clean process half.
+# One sentence of the HALF note in each was re-quoted later, when `ndt` dropped a past run and a
+# label from it, so those lines are today's `ndt` and not that trunk's.
 # They are still SYNTHETIC by this file's own taxonomy -- the STATE is a fixture, not a machine
 # somebody found in it -- so the QUOTATIONS scan at the end covers them; what has changed is
 # that the wording no longer comes from a person's memory of what `ndt` prints.

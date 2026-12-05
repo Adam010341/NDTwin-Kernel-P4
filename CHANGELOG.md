@@ -541,12 +541,11 @@ repository.
   app and counts it as not started, takes such a word as it was typed, and when more than one
   was selected and some did not start ends with the same closing line as the named form. Not
   run on a live fabric. (#176)
-- Four `ndt` messages no longer carry labels of internal records such as `(H3)`: `ndt check`'s
-  note on a sample rate with no reference measurement, the refusal of `ndt up` while an
-  `ndt down` is still running, the half-stack note of `ndt apps orphans`, and the note on
-  another checkout's processes that `ndt apps orphans` and `ndt down` print. The half-stack
-  note, and the half-stack reason of `tools/test_workflow/orphans_verdict.sh`, also no longer
-  mention a past run. (#180)
+- Four `ndt` messages no longer carry labels of internal records: `ndt check`'s note on a sample
+  rate with no reference measurement, the refusal of `ndt up` while an `ndt down` is still
+  running, the half-stack note of `ndt apps orphans`, and the note on another checkout's
+  processes that `ndt apps orphans` and `ndt down` print. The half-stack note, and the half-stack
+  reason of `tools/test_workflow/orphans_verdict.sh`, also no longer mention a past run. (#180)
 
 #### P4 proxy
 
