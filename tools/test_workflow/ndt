@@ -12463,6 +12463,15 @@ http_get_flow_entries() {
 # takes the script itself on stdin, so a json.load(sys.stdin) here would parse the end of its own
 # source and report every table as UNREADABLE -- an "empty table" sentence that never appears,
 # produced by a plumbing bug, which is the exact shape G-12 is about.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 THIS IS THE ONE DEFINITION OF AN UNREADABLE TABLE in residue_report. A body is a flow table
+# when it is valid JSON and walks as a list of switch objects, each with a `flows` object of row
+# lists, each row an object; an empty or null container at any level is an empty part of the
+# table. Anything else is UNREADABLE: not valid JSON, and valid JSON of another shape (`[1]`,
+# `{"a": 1}`, `"x"`, a row that is not an object). residue_report decides "unreadable" here, once,
+# and never asks residue_rule_lines about a table this called UNREADABLE; residue_rule_lines walks
+# the same way and answers UNREADABLE on exactly the same bodies, so the two cannot disagree.
 flow_table_rows() {
     python3 - 3<&0 <<'PY'
 import json, os, sys
@@ -12478,6 +12487,10 @@ try:
     for switch in entries or []:
         for _key, rows in sorted((switch.get("flows") or {}).items()):
             n += len(rows or [])
+            # [Co-developed with claude code -- Adam]
+            # A row the readers cannot ask for its fields makes the table unreadable here too.
+            if not all(isinstance(f, dict) for f in rows or []):
+                raise ValueError("a flow row is not an object")
 except Exception:
     print("UNREADABLE"); sys.exit(0)
 print(n)
@@ -12654,7 +12667,11 @@ def suspect_rules(entries, started, now, plane="unknown", until=None):
                 if now - dur > stop:
                     continue
                 inside.append((dpid, pri, head + "  installed %s ago" % _age(dur)))
-    inside.sort(key=lambda r: (str(r[0]), -(r[1] or 0)))
+    # [Co-developed with claude code -- Adam]
+    # A priority that is not a number is printed as it came and sorted as 0: a value inside a
+    # row does not make the table unreadable (flow_table_rows' definition), so it must not
+    # make this function fail either.
+    inside.sort(key=lambda r: (str(r[0]), -(r[1] if isinstance(r[1], (int, float)) else 0)))
     return [r[2] for r in inside] + unknown
 # --- END residue_rules ---
 
@@ -12662,14 +12679,23 @@ started, now = int(sys.argv[1]), int(sys.argv[2])
 plane = sys.argv[3]
 # Empty means the window is open: this app is running, so it runs to `now`.
 until = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+# [Co-developed with claude code -- Adam]
+# 🔴 The walk is inside the try, and nothing is printed until it has finished. Valid JSON of
+# another shape (`[1]`, `{"a": 1}`) used to get past json.load and fail in the walk: a Python
+# traceback, and no line at all, which the report read as `no flow entry arrived during that
+# window`. Now every body flow_table_rows calls UNREADABLE is UNREADABLE here too, and a failure
+# half-way through cannot leave a partial list behind it.
 try:
     entries = json.load(os.fdopen(3))
+    blind = window_blindspot(entries, plane)
+    rule_lines = []
+    for line in suspect_rules(entries, started, now, plane, until):
+        rule_lines.append(line)
 except Exception:
     print("UNREADABLE"); sys.exit(0)
-blind = window_blindspot(entries, plane)
 if blind:
     print("CANNOTWINDOW " + blind)
-for line in suspect_rules(entries, started, now, plane, until):
+for line in rule_lines:
     print(line)
 PY
 }
@@ -12709,7 +12735,8 @@ RESIDUE_UNKNOWABLE_APPS=""
 # [Co-developed with claude code -- Adam]
 # G-55 adds a SIXTH, and like RESIDUE_UNKNOWABLE it is deliberately not one of the four above:
 #   RESIDUE_EMPTY_TABLE  the flow table was read and it has nothing in it  -> 0 of 0, not 0 of N
-#   RESIDUE_TABLE_ROWS   how many rows that reading found ("" = not read, UNREADABLE = not JSON)
+#   RESIDUE_TABLE_ROWS   how many rows that reading found ("" = not read, UNREADABLE = not JSON,
+#                        or JSON that is not a flow table: flow_table_rows' definition)
 # It changes no exit code. An empty table is the normal state of an idle lab, and a `--check`
 # that went NOT CHECKED on it would be red on every clean machine; what it must not do is look
 # like a window that excluded something.
@@ -12836,6 +12863,7 @@ residue_report() {
     local now started entries lock t line n_rules n_unk n_locks=0 a any=0 lease retry
     local wend wrec wwhy wseal
     local plane blind_said="" elog rpid
+    local table_unread=""
     local -a live=()
     # [Co-developed with claude code -- Adam]
     # A rule is listed under every window it can fall in -- an undatable one under all of them
@@ -12913,6 +12941,16 @@ residue_report() {
         # stopped being read. The reading is stated, in words, and the exit code is unchanged.
         # Whether this should read NOT CHECKED here is an open question.
         RESIDUE_TABLE_ROWS="$(printf '%s' "$entries" | flow_table_rows)"
+        # [Co-developed with claude code -- Adam]
+        # 🔴 A table that came but could not be read is ONE unanswered question per report, said
+        # once, here, like the no-table case above -- not one per app window. Counted per window,
+        # it was 0 on a report with no window, so `ndt apps orphans` answered rc 0 and `ndt status
+        # --check` printed `none ... (asked, not assumed)` over a table nobody had read.
+        if [[ "$RESIDUE_TABLE_ROWS" == UNREADABLE ]]; then
+            warn "the flow table on :8000 was not valid JSON, or not in a flow table's shape -- rules NOT checked (not 'none found')."
+            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            table_unread=1
+        fi
         if [[ "$RESIDUE_TABLE_ROWS" == 0 ]]; then
             RESIDUE_EMPTY_TABLE=1
             warn "  flow table read empty -- a window over an empty table frames nothing."
@@ -13086,13 +13124,23 @@ residue_report() {
                 "$(( now - started ))s"
         fi
         if [[ -z "$entries" ]]; then continue; fi
+        # [Co-developed with claude code -- Adam]
+        # The table was said to be unreadable, and counted, above. This line only keeps the
+        # window from reading as "nothing found"; it adds nothing to the count.
+        if [[ -n "$table_unread" ]]; then
+            warn "      the flow table could not be read (see above) -- no rule is checked against this window"
+            continue
+        fi
         n_rules=0; n_unk=0; w_undated=(); w_occ=()
         w_dated=()
         while IFS= read -r line; do
             [[ -z "$line" ]] && continue
+            # Not reached for a table flow_table_rows called UNREADABLE (the branch above).
+            # Should the two ever disagree, it is still the same one unread table: counted once.
             if [[ "$line" == UNREADABLE ]]; then
-                warn "      the flow table on :8000 was not valid JSON -- rules NOT checked"
+                warn "      the flow table on :8000 was not valid JSON, or not in a flow table's shape -- rules NOT checked (not 'none found')."
                 RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+                table_unread=1
                 n_rules=-1; break
             fi
             # Said once per run, before the first rule, because it changes what every

@@ -277,6 +277,63 @@ check "  and the rc is the one-window rc"                 "$ONE_RC" "$(rc_of "$O
 rm -f "$FIX/.test_run/pids/app_nsr.pid" "$FIX/.test_run/logs/app_nsr.log"
 mk_entries 9000
 
+section "8. 🔴 a flow table that could not be read is NOT CHECKED with 1 question -- never 'none'"
+# [Co-developed with claude code -- Adam]
+# A table that would not parse used to be counted once per app window, so with no window the row
+# printed `none ... (asked, not assumed)` over a table nobody had read, and with two windows it
+# counted 2. A table that is not there at all was already 1. The rc of --check stays 0 for this
+# row in every case: "could not check" is said in words and is not the verdict (group 4).
+set_windows() {   # <0|1|2> -- none, te, or nsr and te
+    rm -f "$FIX/.test_run/pids/app_te.pid" "$FIX/.test_run/pids/app_nsr.pid" \
+          "$FIX/.test_run/logs/app_te.log" "$FIX/.test_run/logs/app_nsr.log"
+    (( $1 >= 1 )) && started_ago te 600
+    (( $1 >= 2 )) && started_ago nsr 600
+    return 0
+}
+record ovs
+ROW_ONE_Q="rules-in-window NOT CHECKED: 0 rule(s) could not be dated, 1 question(s) unanswerable"
+for n in 0 1 2; do
+    set_windows "$n"
+    printf 'not json at all' > "$FIX/entries.json"
+    OUT="$(run_status --check)"
+    has   "🔴 a table that is not JSON, $n window(s): the row says NOT CHECKED, 1 question" "$ROW_ONE_Q" "$OUT"
+    hasnt "🔴 a table that is not JSON, $n window(s): never 'asked, not assumed'" "asked, not assumed" "$OUT"
+    check "  a table that is not JSON, $n window(s): --check rc 0" "0" "$(rc_of "$OUT")"
+    OUT="$(FX_NO_TABLE=1 run_status --check)"
+    has   "  no table at all, $n window(s): the row says NOT CHECKED, 1 question" "$ROW_ONE_Q" "$OUT"
+    hasnt "  no table at all, $n window(s): never 'asked, not assumed'" "asked, not assumed" "$OUT"
+    check "  no table at all, $n window(s): --check rc 0" "0" "$(rc_of "$OUT")"
+done
+set_windows 2
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(run_status --check)"
+has   "🔴 two windows over an unreadable table: the row says 1 question, once per report" "$ROW_ONE_Q" "$OUT"
+hasnt "  and the row does not say 2"                    "2 question(s) unanswerable" "$OUT"
+for body in '[1]' '{"a": 1}' '"x"'; do
+    printf '%s' "$body" > "$FIX/entries.json"
+    OUT="$(run_status --check)"
+    has   "🔴 wrong shape $body: the row says NOT CHECKED, 1 question" "$ROW_ONE_Q" "$OUT"
+    hasnt "  wrong shape $body: never 'asked, not assumed'" "asked, not assumed" "$OUT"
+    hasnt "  wrong shape $body: no Python traceback"     "Traceback" "$OUT"
+    check "  wrong shape $body: --check rc 0"            "0" "$(rc_of "$OUT")"
+done
+# The controls: a table that was read gives the row it gave before.
+mk_entries 9000
+set_windows 0
+OUT="$(run_status --check)"
+has   "  control: a read table, no window: 'none ... (asked, not assumed)'" \
+      "rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held (asked, not assumed)" "$OUT"
+check "  control: rc 0"                                  "0" "$(rc_of "$OUT")"
+mk_entries 300
+for n in 1 2; do
+    set_windows "$n"
+    OUT="$(run_status --check)"
+    has   "  control: a read table, $n window(s): 1 rule inside a window" "rules-in-window 1 rule(s) inside an app window, 0 lock(s) HELD" "$OUT"
+    check "  control: a read table, $n window(s): rc 1" "1" "$(rc_of "$OUT")"
+done
+set_windows 1
+mk_entries 9000
+
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
 # `echo "..."` out of every suite's SOURCE and requires it to render a count the scorer in
