@@ -566,10 +566,11 @@ repository.
   on a live fabric. (#184)
 - `ndt apps orphans`, `ndt apps stop` and `ndt status --check` no longer count a rule once for
   every app window that covers its install time. With two apps whose windows overlapped, one
-  rule installed inside both was reported as `2 dated rule(s) in a window`, and
-  `tools/test_workflow/orphans_verdict.sh` repeated the 2. They now give the number of distinct
-  rules. Each window still lists what it listed, and the verdicts and exit codes are unchanged.
-  Seen with the test fixtures; not run on a live fabric. (#185)
+  rule installed inside both was reported as `2 dated rule(s) in a window` (`ndt status --check`
+  said `2 rule(s) inside an app window`), and `tools/test_workflow/orphans_verdict.sh` repeated
+  the 2. They now give the number of distinct rules. Each window still lists what it listed, and
+  the verdicts and exit codes are unchanged. Seen with the test fixtures; not run on a live
+  fabric. (#185)
 
 #### P4 proxy
 
