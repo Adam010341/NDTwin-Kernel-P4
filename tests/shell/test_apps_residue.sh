@@ -933,6 +933,74 @@ rm -f "$FIX/.test_run/logs/app_nsr.log"
 mk_entries 300
 started_ago te 600
 
+# ==========================================================================================
+section "5Q. a dated rule listed under two windows is counted once"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# A rule that has an install time is listed under every window that covers it. Two apps whose
+# windows overlap therefore list the same rule twice, and the tally used to add the windows up and
+# print twice as many dated rules as the table held. Each window still lists what it lists; only
+# the count of distinct rules changes, and every verdict and exit code stays what it was.
+# OVS, one pri-96 rule installed 300 s ago; te and nsr both opened their windows 600 s ago.
+mk_entries 300
+no_pidfile nsr; rm -f "$FIX/.test_run/logs/app_nsr.log"
+started_ago te 600
+ORPH_ONE="$(FX_MN=14 FX_PLANE=ovs orphans_with "$LOCKS_FREE")"
+started_ago nsr 600
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" nsr te)"
+check "  premise: both windows list the dated rule" \
+      "2" "$(grep -c '1 rule(s) listed: 1 dated inside the window,' <<<"$OUT")"
+check "  premise: and they list it on the same line" \
+      "1" "$(grep 'rule  dpid=2' <<<"$OUT" | sort -u | wc -l)"
+check "🔴 two windows over one dated rule: the tally says 1, not 2" \
+      "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+ORPH_TWO="$(FX_MN=14 FX_PLANE=ovs orphans_with "$LOCKS_FREE")"
+check "  'apps orphans' with two windows: the rc is the one-window rc" "$(rc_of "$ORPH_ONE")" "$(rc_of "$ORPH_TWO")"
+VERD_TWO="$(printf '%s\n' "$ORPH_TWO" | bash "$V" - 2>&1)"
+has   "🔴 the verdict's network field says 1/0/0"        "network=1/0/0" "$VERD_TWO"
+has   "  and its reason names 1 rule"                     "NOT CLEAN -- 1 dated rule(s) in a window" "$VERD_TWO"
+
+# Two dated rows that print identically in one reading are two rows. (Synthetic: OpenFlow does
+# not keep two entries with the same table, priority and match on one switch.)
+python3 - "$FIX/entries.json" <<'PY'
+import json, sys
+r = {"actions": ["OUTPUT:2"], "byte_count": 0, "cookie": 0, "duration_sec": 300,
+     "duration_nsec": 91000000, "flags": 0, "hard_timeout": 0, "idle_timeout": 0, "length": 96,
+     "match": {"in_port": 1}, "packet_count": 0, "priority": 7, "table_id": 0}
+json.dump([{"dpid": 1, "flows": {"1": [r, dict(r)], "2": [dict(r, priority=8)]}}],
+          open(sys.argv[1], "w"))
+PY
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" nsr te)"
+check "  two windows over two identical dated rows and one other: 3" \
+      "3 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+
+# Windows that list DIFFERENT dated rows count their union. One table reading gives each window
+# the rows that fall in it, so this needs the listing itself stubbed: nsr's window lists A and B,
+# te's lists B and C. Both windows are re-dated right before the run, so the case does not depend
+# on how long the earlier sections took.
+started_ago te 600
+started_ago nsr 900
+DATED_UNION_STUB='residue_rule_lines() {
+    local a="dpid=1 table=0 pri=1 match={} actions=[]  installed 5m00s ago"
+    local b="dpid=1 table=0 pri=2 match={} actions=[]  installed 5m00s ago"
+    local c="dpid=2 table=0 pri=1 match={} actions=[]  installed 5m00s ago"
+    cat >/dev/null
+    if (( $2 - $1 > 750 )); then printf "%s\n" "$a" "$b"; else printf "%s\n" "$b" "$c"; fi
+}'
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE
+$DATED_UNION_STUB" nsr te)"
+check "  premise (union): each window lists two dated rows" \
+      "2" "$(grep -c '2 rule(s) listed: 2 dated inside the window,' <<<"$OUT")"
+check "🔴 windows listing dated {A,B} and {B,C} count 3, not 4" \
+      "3 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+no_pidfile nsr
+rm -f "$FIX/.test_run/logs/app_nsr.log"
+mk_entries 300
+started_ago te 600
+
 # --- done ---------------------------------------------------------------------------------
 printf '\nRan %d checks, %d failed\n' "$((PASS+FAIL))" "$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1

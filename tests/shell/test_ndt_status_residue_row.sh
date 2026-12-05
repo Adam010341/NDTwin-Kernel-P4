@@ -258,6 +258,25 @@ check "  which is still 0 on a healthy P4 fabric"        "0" "$(rc_of "$OUT")"
 rm -f "$FIX/.test_run/pids/app_nsr.pid" "$FIX/.test_run/logs/app_nsr.log"
 record ovs
 
+section "7. 🔴 a dated rule listed under two app windows is one rule in the row"
+# [Co-developed with claude code -- Adam]
+# A rule with an install time is listed under every window that covers it. Two apps whose windows
+# overlap used to make the row count that one rule twice; it counts distinct rules, and the rc
+# does not move.
+record ovs
+mk_entries 300
+OUT="$(run_status --check)"
+has   "one window over one dated rule: 1 rule(s)"         "1 rule(s) inside an app window" "$OUT"
+ONE_RC="$(rc_of "$OUT")"
+started_ago nsr 600
+OUT="$(run_status --check)"
+has   "🔴 two windows over the same dated rule: still 1"  "1 rule(s) inside an app window" "$OUT"
+hasnt "  and not 2"                                       "2 rule(s) inside an app window" "$OUT"
+has   "  and the problem entry says 1 too"                "rules-in-window: 1 rule(s) installed inside an app's window" "$OUT"
+check "  and the rc is the one-window rc"                 "$ONE_RC" "$(rc_of "$OUT")"
+rm -f "$FIX/.test_run/pids/app_nsr.pid" "$FIX/.test_run/logs/app_nsr.log"
+mk_entries 9000
+
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
 # `echo "..."` out of every suite's SOURCE and requires it to render a count the scorer in
