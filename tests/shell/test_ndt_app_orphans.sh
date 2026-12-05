@@ -458,6 +458,13 @@ check "  and that this teardown will not stop it" yes "$(has "does not stop them
 check "  🔴 and ends at who stops them"          yes "$(grep -qE 'tree stops them\.$' <<<"$out" && echo yes || echo no)"
 check "  🔴 with no internal label"              no  "$(has "C10-8" "$out")"
 check "  🔴 and no internal date"                no  "$(has "2026-09-12" "$out")"
+# The two needles above name what was taken out; these catch a new label or date of the same kind.
+# Over the note only, without its per-process lines (they carry this run's pids and paths).
+else_note="$(awk '/seen elsewhere \(not this checkout\)/ {f=1} f {print} f && w {exit} f && /Whoever owns that/ {w=1}' <<<"$out" |
+             grep -vE ' pid [0-9]+ |nothing ties it to')"
+check "  the note is cut out to its last line"     yes "$(has "tree stops them." "$else_note")"
+check "  🔴 with no label of that shape"          no  "$(yn grep -qE '\((H|C)[0-9]' <<<"$else_note")"
+check "  🔴 and no date of any form"              no  "$(yn grep -qE '[0-9]{2}-[0-9]{2}' <<<"$else_note")"
 
 # The killing half, which is the branch `ndt down` takes for an app it finds untracked
 # (cmd_down's [0/3] gate is app_probe, G-6). Nothing may be signalled here.

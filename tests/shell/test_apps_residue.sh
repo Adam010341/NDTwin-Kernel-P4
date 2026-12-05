@@ -650,6 +650,17 @@ has   "  and the physical-mode caveat, not guessed at"   "--mode physical" "$OUT
 has   "  🔴 it says what the verb does not answer, and stops there" "it does not answer about the stack. a kernel with no" "$OUT"
 hasnt "  🔴 with no internal label"                      "(H2)" "$OUT"
 hasnt "  🔴 and no internal date"                        "on 09-11" "$OUT"
+# The two needles above are the exact words that were taken out; a label or a date put back in
+# another form passes them. So the note itself -- from `HALF A STACK` to its last `!!` line --
+# carries no label of that shape and no date of any form. Only the note: the window lines of the
+# same output print today's date.
+HALF_NOTE="$(awk '/HALF A STACK/ {f=1} f && !/^[[:space:]]*!!/ {exit} f' <<<"$OUT")"
+check "  🔴 the HALF note is cut out whole, to its caveat" "yes" \
+      "$(tail -1 <<<"$HALF_NOTE" | grep -qF "'ndt up' cannot build one.)" && echo yes || echo no)"
+check "  🔴 the note carries no (H<n>)-shaped label"      "no" \
+      "$(grep -qE '\(H[0-9]' <<<"$HALF_NOTE" && echo yes || echo no)"
+check "  🔴 and no date of any form"                      "no" \
+      "$(grep -qE '[0-9]{2}-[0-9]{2}' <<<"$HALF_NOTE" && echo yes || echo no)"
 
 # cycle-07: a data plane with nothing recording it.
 OUT="$(FX_KERNEL_UP=0 FX_BMV2=10 FX_MN=14 orphans_with "$LOCKS_FREE")"

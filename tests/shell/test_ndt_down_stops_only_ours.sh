@@ -263,6 +263,17 @@ has   "🔴 theirs is named in the elsewhere column"        "seen elsewhere (not
 has   "  with its pid"                                    "$THEIRS" "$DOWN"
 has   "  and why it was not counted"                      "nothing ties it to $FIX" "$DOWN"
 has   "  and that this teardown will not stop it"         "does not stop them" "$DOWN"
+# The note as the teardown prints it: from its header to the line after `Whoever owns that`. It
+# ends at who stops them, and carries no internal label and no date of any form. The per-process
+# lines are left out of the shape checks: they carry this run's pids and temp paths.
+ELSE_NOTE="$(awk '/seen elsewhere \(not this checkout\)/ {f=1} f {print} f && w {exit} f && /Whoever owns that/ {w=1}' <<<"$DOWN")"
+ELSE_OWN="$(grep -vE ' pid [0-9]+ |nothing ties it to' <<<"$ELSE_NOTE")"
+check "  🔴 the note ends at who stops them"              "yes" \
+      "$(tail -1 <<<"$ELSE_NOTE" | grep -qE 'tree stops them\.$' && echo yes || echo no)"
+check "  🔴 with no internal label"                       "no" \
+      "$(grep -qE 'C[0-9]+-[0-9]+' <<<"$ELSE_OWN" && echo yes || echo no)"
+check "  🔴 and no internal date"                         "no" \
+      "$(grep -qE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' <<<"$ELSE_OWN" && echo yes || echo no)"
 hasnt "🔴 theirs was never called untracked"              "te is running untracked (pid $THEIRS)" "$DOWN"
 hasnt "  and the teardown never says it could not stop it" "could NOT stop te" "$DOWN"
 # It is still wearing its own command line: what survived is the fixture, not a recycled number.
