@@ -577,14 +577,17 @@ repository.
   all, so `ndt apps orphans` exited 0 and `ndt status --check` said `none ... (asked, not
   assumed)`, and with two windows it was counted twice. A table that was valid JSON but not a
   list of switches with flow rows (for example `[1]`) printed a Python traceback, the window
-  said `no flow entry arrived during that window`, and `ndt apps orphans` exited 0. Both now
-  print one line at the top, `the flow table on :8000 was not valid JSON, or not in a flow
-  table's shape -- rules NOT checked`, count one question, and `ndt status --check` says `NOT
-  CHECKED` with 1 question. **`ndt apps orphans` now exits 5 where it exited 0 for a table it
-  could not read and no app window, and for a table of the wrong shape.** `ndt status --check`
-  and `ndt apps stop` keep their exit codes, and a table that was read gives what it gave
-  before. Seen with the test fixtures; not run on a live fabric, and whether a kernel serves
-  such a body is not known. (#186)
+  said `no flow entry arrived during that window`, and `ndt apps orphans` exited 0. For both
+  kinds of table the report of `ndt apps orphans` and `ndt apps stop` now prints one line at
+  the top, `the flow table on :8000 was not valid JSON, or not in a flow table's shape -- rules
+  NOT checked`, and counts one question; `ndt status --check` says `NOT CHECKED` with 1
+  question. An empty body such as `[]` or `null` still reads as an empty table. **`ndt apps
+  orphans` now exits 5 where it exited 0 for a table it could not read and no app window, and
+  for a table of the wrong shape.** `ndt status --check` and `ndt apps stop` keep their exit
+  codes, and a table that was read gives what it gave before.
+  `tools/test_workflow/orphans_verdict.sh` keeps its rule: it reports the question as a `NOTE`
+  and its verdict word does not change. Seen with the test fixtures; not run on a live fabric,
+  and whether a kernel serves such a body is not known. (#186)
 
 #### P4 proxy
 
