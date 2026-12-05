@@ -76,7 +76,8 @@
 # last line of output and how many of its processes were reaped. A late watcher is this test's
 # problem, not the suite's. A run that never comes near its moment, or is still running when that
 # wait is used up, is not restarted, and when every attempt is late the cell fails as a missed
-# moment that names them.
+# moment that names them. (For `cleanup` runs this holds because their gate is armed only once
+# the first signal is about to go: see GATE.)
 # [Co-developed with claude code -- Adam]
 # BUSY (2026-11-30). An INT run is also only signalled at a hold where the suite's shell has a
 # child still running in the run's group that does not ignore INT -- a command, or a command
@@ -88,21 +89,29 @@
 # the shell is either reading it or waiting for it, and the INT reaches the trap either way.
 # Background fixtures do not count: they ignore INT, and the shell may be anywhere while they run.
 # [Co-developed with claude code -- Adam]
-# GATE. Every `cleanup` run uses a copy of its suite with one line inserted in the cleanup, after
-# its fixtures are reaped and before its `rm -rf`: a child that waits, with INT and TERM ignored
-# as the cleanup has made them, until this test writes a line into a fifo of its own (or for
-# GATE_CAP seconds, so a run this test has lost cannot wait for ever). The second signal goes
-# while that child is there, and the gate is opened after it. The cleanup cannot get past the
-# gate before this test lets it, so "the second signal arrives while the cleanup runs" is
-# arranged, not hoped for. It used to be aimed at a `sleep 0.3` the cleanups have between
-# reaping and removing their tree: a run whose cleanup this test did not catch inside those
-# 0.3 s failed the cell with nothing wrong in the suite. What is still timed is how soon the
-# cleanup begins: bash runs a trap only once the command it is waiting for has ended, so the
-# cleanup starts up to one foreground command after the first signal (the longest in these
-# suites is test_ndt_helper_apps_window.sh's app_start poll, about 5 s), and SIGNAL_CLEANUP_WAIT
-# bounds that. A run that reaches the gate only after printing its summary ran to its own end:
-# the first signal did not end it, and a note says so beside the cell's red lines.
+# GATE. Every `cleanup` run uses a copy of its suite with one line inserted in the cleanup where
+# the second signal is meant to land: in six suites just before the cleanup's own `sleep 0.3`,
+# after its fixtures are killed and before the rest of its reaping; in test_ndt_ovs_claim.sh and
+# test_apps_stop_kills_the_group.sh, which have no such sleep, just before their `rm -rf`. The
+# line starts a child that waits, with INT and TERM as the cleanup has made them, until this test
+# writes a line into a fifo of its own (or for GATE_CAP seconds, so a run this test has lost
+# cannot wait for ever). It waits only when the gate is ARMED -- a marker file this test makes
+# with the run held, just before the first signal -- and only in the suite's own shell (a reaper
+# a suite calls in a command substitution of its main flow goes straight on). So a run that ends
+# by itself before its first signal goes through its cleanup unhindered, ends, and is started
+# again as LATE says. The second signal goes while the waiter is there, and the gate is opened
+# after it. The cleanup cannot get past the gate before this test lets it, so "the second signal
+# arrives while the cleanup runs" is arranged, not hoped for. It used to be aimed at that
+# `sleep 0.3` itself: a run whose cleanup this test did not catch inside those 0.3 s failed the
+# cell with nothing wrong in the suite. What is still timed is how soon the cleanup begins: bash
+# runs a trap only once the command it is waiting for has ended, so the cleanup starts up to one
+# foreground command after the first signal (in test_ndt_helper_apps_window.sh, the one suite
+# measured, the longest is app_start's poll, about 5 s), and SIGNAL_CLEANUP_WAIT bounds that.
 # (A copy that changes when, not what: the line waits and does nothing else.)
+# When a run's first signal does not end it, the red lines say what this test could see, since a
+# CI log keeps only FAILED lines and the lines under them: a second signal never sent names the
+# first `kill`'s status and the suite's shell's pending, blocked, ignored and caught signals, read
+# with the run held, and its last line; a run that printed its summary says so beside its status.
 # [Co-developed with claude code -- Adam]
 # TERM goes to the suite's own pid, INT to its whole process group, the way a terminal's Ctrl-C
 # arrives (bash runs an INT trap once the foreground child it is waiting for has died of INT too).
@@ -142,9 +151,9 @@ CLEANUP_WAIT="${SIGNAL_CLEANUP_WAIT:-10}"
 HARD_LIMIT="${SIGNAL_HARD_LIMIT:-30}"
 TOTAL_LIMIT="${SIGNAL_TOTAL_LIMIT:-210}"
 ATTEMPTS="${SIGNAL_ATTEMPTS:-3}"
-# [Co-developed with claude code -- Adam] How long a cleanup waits at the gate if this test never
-# opens it (see GATE). Every path of a run opens it well before; this only frees a run whose test
-# was killed.
+# [Co-developed with claude code -- Adam] How long a cleanup waits at an armed gate if this test
+# never opens it (see GATE). A gate is armed only for the run being signalled, and every path of
+# that run opens it; this only frees a run whose test was killed.
 GATE_CAP=60
 
 PASS=0; FAIL=0
@@ -187,28 +196,37 @@ suite_info() {
 }
 # variant_of <label> <mode> [<gate fifo>] -> VOLD, VNEW: the one edit a run's copy of the suite
 # makes, or none.
-# [Co-developed with claude code -- Adam] A `cleanup` run's copy waits at the gate (see GATE),
-# inserted just before the line of the suite's cleanup that removes its tree: its fixtures are
-# reaped by then and its tree is still there.
-gate_waiter() { printf "bash -c 'read -r -t %s _ <>\"\$0\"' %q" "$GATE_CAP" "$1"; }
+# [Co-developed with claude code -- Adam] A `cleanup` run's copy waits at the gate (see GATE) where
+# the second signal is meant to land: before the cleanup's own `sleep 0.3` where it has one (its
+# fixtures killed, the rest of its reaping still to come), else before its `rm -rf`. The waiter
+# starts only when the gate is armed (<fifo>.armed exists) and only in the suite's own shell.
+gate_line() {
+    printf '[[ -e %q && $BASHPID == $$ ]] && ' "$1.armed"
+    printf "bash -c 'read -r -t %s _ <>\"\$0\"' %q" "$GATE_CAP" "$1"
+}
 variant_of() {
     local w
     VOLD=""; VNEW=""; VDESC=""
     if [[ "$2" == cleanup ]]; then
-        w="$(gate_waiter "$3")"
+        w="$(gate_line "$3")"
         case "$1" in
-            orphans)    VOLD='[[ -n "${TMPROOT:-}" && "$TMPROOT" == /tmp/ndt-app-orphans-* ]] && rm -rf "$TMPROOT"' ;;
-            liveness)   VOLD='[[ -n "${TMPROOT:-}" && "$TMPROOT" == /tmp/ndt-apps-liveness-* ]] && rm -rf "$TMPROOT"' ;;
-            sweep)      VOLD='[[ -n "${TMPROOT:-}" && "$TMPROOT" == /tmp/ndtwin-lab-sweep-* ]] && rm -rf "$TMPROOT"' ;;
-            topo_pid)   VOLD='[[ -n "${TMPROOT:-}" && "$TMPROOT" == /tmp/faults-topo-pid-* ]] && rm -rf "$TMPROOT"' ;;
-            window)     VOLD=$'    reap_own_children\n    rm -rf "$FIX"\n' ;;
-            ovs_claim)  VOLD='[[ -n "${FIX:-}" && -d "$FIX" ]] && rm -rf "$FIX"' ;;
-            down)       VOLD='[[ -n "${FIX:-}" && "$FIX" == "${TMPDIR:-/tmp}/ndt-down-ours-"* ]] && rm -rf "$FIX"' ;;
-            apps_group) VOLD='[[ -n "${TMPROOT:-}" && "$TMPROOT" == /tmp/ndt-appsgroup-* ]] && rm -rf "$TMPROOT"' ;;
+            orphans|liveness|sweep|topo_pid|window)
+                VOLD=$'    done < "$FIXTURE_REG"\n    sleep 0.3\n'
+                VNEW=$'    done < "$FIXTURE_REG"\n    '"$w"$'\n    sleep 0.3\n'
+                VDESC="a wait at this test's gate before the cleanup's sleep 0.3" ;;
+            down)
+                VOLD=$'    done\n    sleep 0.3\n'
+                VNEW=$'    done\n    '"$w"$'\n    sleep 0.3\n'
+                VDESC="a wait at this test's gate before the cleanup's sleep 0.3" ;;
+            ovs_claim)
+                VOLD='[[ -n "${FIX:-}" && -d "$FIX" ]] && rm -rf "$FIX"'
+                VNEW="$w; $VOLD"
+                VDESC="a wait at this test's gate before the cleanup's rm -rf" ;;
+            apps_group)
+                VOLD='[[ -n "${TMPROOT:-}" && "$TMPROOT" == /tmp/ndt-appsgroup-* ]] && rm -rf "$TMPROOT"'
+                VNEW="$w; $VOLD"
+                VDESC="a wait at this test's gate before the cleanup's rm -rf" ;;
         esac
-        if [[ "$1" == window ]]; then VNEW=$'    reap_own_children\n    '"$w"$'\n    rm -rf "$FIX"\n'
-        else VNEW="$w; $VOLD"; fi
-        VDESC="a wait at this test's gate before the cleanup's rm -rf"
         return 0
     fi
     case "$1 $2" in
@@ -284,20 +302,19 @@ trap 'exit 143' TERM
 # state_of <pid> -- R/S/D/Z/... from /proc, or "gone".
 state_of() { local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || { echo gone; return; }; s="${s##*) }"; echo "${s%% *}"; }
 # [Co-developed with claude code -- Adam] proc_stat <pid> -> PSTAT, the fields of /proc/<pid>/stat
-# from the state on (PSTAT[0] the state, [2] the process group, [3] the session, [19] the start
-# time in clock ticks), read with no fork (2026-11-05); 1 when it is gone. ended: Z or gone.
+# from the state on (PSTAT[0] the state, [2] the process group, [3] the session), read with no
+# fork (2026-11-05); 1 when it is gone. ended: Z or gone.
 proc_stat() { local s; PSTAT=(); { read -r s < "/proc/$1/stat"; } 2>/dev/null || return 1; read -r -a PSTAT <<<"${s##*) }"; }
 ended() { proc_stat "$1" || return 0; [[ "${PSTAT[0]}" == Z ]]; }
 leads_own_session() { proc_stat "$1" && [[ "${PSTAT[2]} ${PSTAT[3]}" == "$1 $1" ]]; }
 # [Co-developed with claude code -- Adam] hold <group> <pid> -- stop the run's whole process group
 # and wait, with no fork and for up to 2 s, until <pid> (the suite's shell) is seen stopped
-# (2026-11-05). HELD_MS: the uptime, in ms, read just after the stop went. Called only for a
-# group that leads its own session, which this test started. release <group> lets it go again.
+# (2026-11-05). Called only for a group that leads its own session, which this test started.
+# release <group> lets it go again.
 hold() {
-    local i u
+    local i
     kill -s STOP -- "-$1" 2>/dev/null || return 1
     HOLDING=1; HELD_GROUP="$1"; HELD_TOKEN="${tok:-}"; HOLDS=$(( ${HOLDS:-0} + 1 ))
-    read -r u _ < /proc/uptime; HELD_MS=$(( ${u%.*} * 1000 + 10#${u#*.} * 10 ))
     for (( i = 0; i < 400; i++ )); do
         proc_stat "$2" && [[ "${PSTAT[0]}" != Z ]] || break
         [[ "${PSTAT[0]}" == T ]] && return 0
@@ -393,7 +410,7 @@ file_names_live() {
     p="$(head -1 "$1" 2>/dev/null)"
     [[ "$p" =~ ^[0-9]+$ ]] && grep -qasF -- "NDT_SIGNAL_TEST_TOKEN=$2" "/proc/$p/environ" 2>/dev/null
 }
-send() {   # send <TERM|INT> <the pid signalled>: TERM to the pid, INT to its group
+send() {   # send <TERM|INT> <the pid signalled>: TERM to the pid, INT to its group; kill's status
     if [[ "$1" == INT ]]; then kill -s INT -- "-$2"; else kill -s "$1" "$2"; fi
 }
 
@@ -458,7 +475,7 @@ find_moment() {
 one() {
     local label="$1" mode="$2" sig="$3" want="$4" second="${5:-}" tok tmpd out spid suite="" t0 t1 rc i tree="" d p f0="$FAIL"
     local deadline runfile name moment="" what n sid pg held="" premised=0 late="" went="" near="" attempt tok0 lastl
-    local gate="" gate_fd waiter
+    local gate="" gate_fd waiter krc t2 diag k v sumtxt lostanchor
     local -a before=() fixtures=() left=() live=() kids=()
     suite_info "$label"
     name="$label $mode $sig${second:++$second}"
@@ -482,7 +499,10 @@ s = open(sys.argv[1]).read(); n = s.count(sys.argv[3])
 if n == 1: open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
 print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
         if [[ "$n" != 1 ]]; then
-            check "$name: the copy's one edit has exactly one place to go in ${SFILE##*/}" 1 "$n"
+            # [Co-developed with claude code -- Adam] Names the suite file and the text looked for:
+            # these lines of the suites are what this test's copies depend on.
+            lostanchor="${VOLD%$'\n'}"; lostanchor="${lostanchor//$'\n'/ | }"
+            check "$name: the copy's one edit has exactly one place to go in tests/shell/${SFILE##*/}, the text: $lostanchor" 1 "$n"
             rm -f "$runfile"; return
         fi
     fi
@@ -615,8 +635,11 @@ print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
     echo "  note     signalled with $moment"
     echo "  note     the run's session $sid; this test's session $(ps -o sid= -p $$ | tr -d ' ')"
     mapfile -t kids < <(children_of "$suite")
+    # [Co-developed with claude code -- Adam] The gate is armed now, with the run held, and only for
+    # this run (see GATE): a run that ended by itself before this point went through its cleanup.
+    [[ -n "$gate" ]] && : > "$gate.armed"
     t0="$(now_ms)"
-    send "$sig" "$spid"
+    send "$sig" "$spid"; krc=$?
     release "$spid"
     if [[ "$mode" == cleanup ]]; then
         # The second signal, once the cleanup that the first one started waits at the gate -- its
@@ -639,6 +662,7 @@ print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
             leads_own_session "$spid" || break
             if hold "$spid" "$suite"; then
                 if child_running "$suite" "$waiter" "${kids[*]}" && proc_stat "$CHILD" && [[ "${PSTAT[0]}" == T ]]; then
+                    t2="$(now_ms)"
                     if [[ "$second" == INT ]]; then send INT "$spid"; else send TERM "$suite"; fi
                     went=yes
                 fi
@@ -647,17 +671,29 @@ print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
             fi
             nap 0.05
         done
-        printf 'open\n' >&"$gate_fd"
         # (Worked out first, not inside the check's argument: check_process_by_name.py's reader
         # cannot follow that many nested quotes, and then refuses the whole file.)
         what="no (not sent; the suite's shell: $(state_of "$suite"))"
+        if [[ -z "$went" ]]; then
+            # [Co-developed with claude code -- Adam] What this test can see of a first signal that
+            # did not start the cleanup, on continuation lines a CI log keeps (see GATE): the first
+            # kill's status, and the suite's shell's signal masks, read with the run held.
+            diag="the first $sig: kill status $krc"
+            if ! ended "$suite" && leads_own_session "$spid" && hold "$spid" "$suite"; then
+                diag+="; with the run held, its shell's"
+                { while read -r k v; do
+                      case "$k" in SigPnd:|ShdPnd:|SigBlk:|SigIgn:|SigCgt:) diag+=" ${k%:} $v" ;; esac
+                  done < "/proc/$suite/status"; } 2>/dev/null
+                release "$spid"
+            else
+                diag+="; its shell could not be held to read its signal masks"
+            fi
+            what+=$'\n'"             $diag"$'\n'"             its last line: $(tail -1 "$out" | cut -c1-100)"
+        fi
+        printf 'open\n' >&"$gate_fd"
         [[ -n "$went" ]] && what=yes
         check "$name: a second $second, sent while its cleanup waits at the gate" yes "$what"
-        [[ -n "$went" ]] && echo "  note     the second $second went with the run held and its cleanup waiting at the gate, $(( $(now_ms) - t0 )) ms after the first"
-        # [Co-developed with claude code -- Adam] A run that printed its summary before its
-        # cleanup ran to its own end: the first signal did not end it (see GATE).
-        grep -qE '^Ran [0-9]+ checks?' "$out" 2>/dev/null \
-            && echo "  note     the suite printed its summary before its cleanup: it ran to its own end, the first $sig did not end it"
+        [[ -n "$went" ]] && echo "  note     the second $second went with the run held and its cleanup waiting at the gate, $(( t2 - t0 )) ms after the first"
     fi
     deadline=$(( SECONDS + HARD_LIMIT ))
     while (( SECONDS < deadline )); do ended "$spid" && break; sleep 0.1; done
@@ -668,11 +704,16 @@ print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
     fi
     wait "$spid"; rc=$?
     [[ -n "${gate_fd:-}" ]] && exec {gate_fd}>&-
+    # [Co-developed with claude code -- Adam] A run that printed its summary ran to its own end: its
+    # first signal did not end it. Said beside its status, which a CI log keeps (see GATE).
+    sumtxt=""
+    grep -qE '^Ran [0-9]+ checks?' "$out" 2>/dev/null \
+        && sumtxt=" (the suite printed its summary: it ran to its own end, the first $sig did not end it)"
     if [[ "$sig" == TERM ]]; then
-        check "$name: the run ends with $want" "$want" "$rc"
+        check "$name: the run ends with $want" "$want" "$rc$sumtxt"
     else
         check "$name: the run ends with $want, the suite killed by INT and its caller with it" "$want" \
-              "$rc$(grep -m1 '^the caller carried on' "$out" | sed 's/^/ (/; s/$/)/')"
+              "$rc$(grep -m1 '^the caller carried on' "$out" | sed 's/^/ (/; s/$/)/')$sumtxt"
     fi
     check "$name: within ${END_WITHIN}s of the signal" yes \
           "$( (( t1 - t0 <= END_WITHIN * 1000 )) && echo yes || echo "no ($(( (t1 - t0) / 1000 ))s)")"
@@ -688,6 +729,7 @@ print(n)' "$SFILE" "$runfile" "$VOLD" "$VNEW")"
     reap_token "$tok"
     [[ -n "$tree" && -d "$tree" && "${tree##*/}" == "$SPREFIX"* ]] && rm -rf "$tree"
     [[ "$runfile" != "$SFILE" ]] && rm -f "$runfile"
+    [[ -n "$gate" ]] && rm -f "$gate" "$gate.armed"
 }
 
 PLAN=()
