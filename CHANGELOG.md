@@ -557,6 +557,13 @@ repository.
   running, the half-stack note of `ndt apps orphans`, and the note on another checkout's
   processes that `ndt apps orphans` and `ndt down` print. The half-stack note, and the half-stack
   reason of `tools/test_workflow/orphans_verdict.sh`, also no longer mention a past run. (#180)
+- `ndt apps orphans` and `ndt apps stop` no longer count a rule that could not be dated once for
+  every app window that lists it. On a P4 fabric where two apps had run, a 40-row flow table was
+  reported as `80 rule(s) that could not be dated`, and `tools/test_workflow/orphans_verdict.sh`
+  repeated the 80; `ndt status --check` prints the same count when it cannot answer whether a
+  rule sits in an app window. All of them now give the number of distinct rules. Each window
+  still lists what it listed, and the verdicts and exit codes are unchanged. The fix was not run
+  on a live fabric. (#184)
 
 #### P4 proxy
 

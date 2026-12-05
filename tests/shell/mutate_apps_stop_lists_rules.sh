@@ -453,6 +453,37 @@ m=$(mutant m35 "$NDT" \
 report "M35: 'ndt status --check' stops saying the table was empty" "$m" \
        "🔴 --check's row says the table was empty too"
 
+# --- a rule that could not be dated is counted once, not once per window -------------------
+# [Co-developed with claude code -- Adam]
+# On P4 every window lists the whole table as undatable, so a count added up per window prints
+# the table's size times the number of apps that had run.
+m=$(mutant m36 "$NDT" \
+    '            RESIDUE_UNDATABLE=${#undated_seen[@]}' \
+    '            RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + n_unk ))')
+report "M36: undatable rules are counted once per window again" "$m" \
+       "🔴 two windows over the same 5 rows: the tally says 5, not 10"
+
+# (narrowing) Rows that print identically in one reading collapse into one rule.
+m=$(mutant m37 "$NDT" \
+    '                w_undated+=("${w_occ[$line]} $line") ;;' \
+    '                w_undated+=("$line") ;;')
+report "M37: identical rows of one table are counted as one" "$m" \
+       "  one window over two identical rows and one other: 3"
+
+# Only the last window's rules are counted, which agrees with the union whenever every window
+# lists the same rows.
+m=$(mutant m38 "$NDT" \
+    '        n_rules=0; n_unk=0; w_undated=(); w_occ=()' \
+    '        n_rules=0; n_unk=0; w_undated=(); w_occ=(); undated_seen=()')
+report "M38: only the last window's undatable rules are counted" "$m" \
+       "🔴 windows listing {A,B} and {B,C} count 3, not 4"
+
+m=$(mutant m39 "$NDT" \
+    '            RESIDUE_UNDATABLE=${#undated_seen[@]}' \
+    '            RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + n_unk ))')
+report "M39: --check's row counts undatable rules once per window" "$m" \
+       "🔴 two windows over the same 2 rows: still 2" row
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
