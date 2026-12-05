@@ -3775,6 +3775,12 @@ check "  31c 'ndt up' beside a live 'ndt down' is refused with 5 (the older mark
 has   "  31c in the words the teardown refusal always had"                "refusing to build: an 'ndt down' from this checkout is still running" "$OUT"
 check "🔴 31c the refusal ends at why P4 could not see it"              "yes" "$(grep -qE 'so on P4 nothing could see it\.$' <<<"$OUT" && echo yes || echo no)"
 hasnt "  31c with no internal label"                                    "(H3)" "$OUT"
+# A new label or date of the same kind, on the refusal's last line only: an earlier line of the
+# same refusal names a measurement by its date, and that one belongs there.
+REFUSAL_END="$(grep -F 'so on P4 nothing could see it' <<<"$OUT" | tail -1)"
+check "  31c the refusal's last line is found"                          "yes" "$([[ -n "$REFUSAL_END" ]] && echo yes || echo no)"
+check "🔴 31c and it carries no label or date of another form"          "no" \
+      "$(grep -qE '\((H|C)[0-9]|[0-9]{2}-[0-9]{2}' <<<"$REFUSAL_END" && echo yes || echo no)"
 rm -f "$DM"
 # re-entrancy: `ndt down` ends by calling cmd_clean, under its own marker, and that clean takes none of its own
 reset_fix; clr31

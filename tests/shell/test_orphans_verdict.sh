@@ -1071,11 +1071,41 @@ else
         done
         check "🔴 $hf quotes the WHOLE HALF sentence" "0" "$HALF_MISSING"
     done
+    # Two-way: the check above passes a fixture that quotes every line of ndt's note and then a
+    # stale line ndt no longer prints. The fixture's note -- the `!!` lines after its `stack:` line,
+    # up to the first line that is not one -- must be ndt's lines, in order, and nothing else.
+    HALF_NDT="$(printf '%s\n' ${HALF_LINES[@]+"${HALF_LINES[@]}"})"
+    for hf in half_kernel_only half_fabric_only; do
+        HALF_FIX="$(awk '/^[[:space:]]*stack: / {f=1; next}
+                         f && /^[[:space:]]*!!/ {sub(/^[[:space:]]*!![[:space:]]*/, ""); print; next}
+                         f {exit}' "$FIX/$hf")"
+        check "🔴 $hf's HALF note is exactly ndt's, line for line" "$HALF_NDT" "$HALF_FIX"
+    done
     # And the fixtures' own indentation is warn()'s. `  !!  ` + the two spaces the sentence
     # itself carries: a fixture two columns short is a fixture nobody produced by running ndt.
     for hf in half_kernel_only half_fabric_only; do
         check "  $hf uses warn()'s own indentation" "yes" \
               "$(grep -qF -- '  !!    HALF A STACK.' "$FIX/$hf" && echo yes || echo no)"
+    done
+
+    # (d) The closing sentence of the "seen elsewhere" column, read out of `ndt` the same way:
+    # the three warn lines after the loop in apps_elsewhere_report. Both fixtures that carry the
+    # column quote it, and a word changed on either side goes red here.
+    ELSE_LINES=()
+    while IFS= read -r el; do [[ -n "$el" ]] && ELSE_LINES+=("$el"); done < <(
+        awk '/^apps_elsewhere_report\(\) \{$/ {f=1; next}
+             f && /^}$/ {exit}
+             f && /^        done$/ {g=1; next}
+             g && /^        warn "/ {print; next}
+             g {exit}' "$NDT_SRC" |
+        sed -n 's/^[[:space:]]*warn "    \(.*\)"[[:space:]]*$/\1/p')
+    check "🔴 the elsewhere column's closing sentence was found in ndt to check against" "3" "${#ELSE_LINES[@]}"
+    for ef in elsewhere_only elsewhere_and_ours; do
+        ELSE_MISSING=0
+        for el in ${ELSE_LINES[@]+"${ELSE_LINES[@]}"}; do
+            grep -qF -- "$el" "$FIX/$ef" || ELSE_MISSING=$((ELSE_MISSING+1))
+        done
+        check "🔴 $ef quotes the elsewhere column's closing sentence" "0" "$ELSE_MISSING"
     done
 
     # 🔴 The control. Every check above is a grep for something that IS there; a `quoted_in_ndt`

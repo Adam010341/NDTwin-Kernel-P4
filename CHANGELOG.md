@@ -257,6 +257,9 @@ repository.
 - The hand-run mutation gate's controls no longer go red: the orphans suite looked for the energy
   example's README beside the copy of `ndt` under test, and now finds it from its own directory.
   It also checks that the README is there before reading it. (#181)
+- The checks on the half-stack note and on the note about another checkout's processes now fail on
+  a stale line left in a test's quotation of them, and on an internal label or date put back in a
+  form other than the one that was removed. (#183)
 
 #### Docs
 
