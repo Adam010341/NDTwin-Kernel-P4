@@ -935,7 +935,12 @@ started means the process was still alive one second after launch. When the star
 name is tried in the order given, and if more than one was named and some did not start, the last line
 names them. The picker of a bare `ndt apps` answers the same way for what was selected (a number is a
 place in the list only there), and a number in its reply that names no app is said so, counts as not
-started, and does not stop the others. Not yet verified on a live fabric.
+started, and does not stop the others. Run on a live fabric on 2026-12-05 (bmv2, `ndt up p4 4`):
+`ndt apps nsr te` and `ndt apps te nsr` with `nsr` unable to start each exited 1, started `te` and
+ended with `1 of 2 app(s) did not start: nsr`; `ndt apps viz` without a display exited 1; and the
+picker, answered `3 9`, started `nsr`, said `no app is numbered '9'` and exited 1. Not run on a live
+fabric: `energy` and `sim`, an app found alive some other way, and a number that names no app placed
+before a good one in the picker's reply.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
 was nothing to stop. Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app

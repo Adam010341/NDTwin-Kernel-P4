@@ -297,6 +297,8 @@ repository.
   fabrics all its links, reading up for one to two topology polls (F-18). (#177)
 - The code locations in `doc/KNOWN-ISSUES.md` now refer to the current `main`; eight line
   numbers that had moved are updated. (#179)
+- The user guide's section 4.8 and the entries for `ndt apps`' exit status and picker now state
+  what was run on a live fabric on 2026-12-05, in place of the note that they had not been. (#182)
 
 ### Fixed
 
@@ -537,15 +539,16 @@ repository.
   It now exits 1 when any named app was neither started nor already running as `ndt` tracks it,
   still tries every name in order, prints the maven hint only after viz started, and when more
   than one was named and some did not start ends with a line such as
-  `1 of 2 app(s) did not start: nsr`. Not run on a live fabric. (#175)
+  `1 of 2 app(s) did not start: nsr`. Run on a live fabric on 2026-12-05 with `nsr`, `te` and `viz`.
+  (#175)
 - The picker of a bare `ndt apps` on a terminal now answers as `ndt apps <names>` does for what
   was selected. Selecting `nsr te` exited 0 when `nsr` failed and `te` started; a number past
   the end of the list was dropped without a word, and `0` printed an error of `cut`; and a word
   with `*`, `?` or `[` was expanded against the files of the current directory. It now exits 1
   when any selected app did not start, says `no app is numbered '9'` for a number that names no
   app and counts it as not started, takes such a word as it was typed, and when more than one
-  was selected and some did not start ends with the same closing line as the named form. Not
-  run on a live fabric. (#176)
+  was selected and some did not start ends with the same closing line as the named form. Run on
+  a live fabric on 2026-12-05 for the reply `3 9`; the other cases were not. (#176)
 - Four `ndt` messages no longer carry labels of internal records: `ndt check`'s note on a sample
   rate with no reference measurement, the refusal of `ndt up` while an `ndt down` is still
   running, the half-stack note of `ndt apps orphans`, and the note on another checkout's
