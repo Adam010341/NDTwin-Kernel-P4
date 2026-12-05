@@ -292,6 +292,8 @@ repository.
   (G-66), `NDTWIN_P4_TOPO_FILE` checked only at `[2/3]` when `--app` is not given (G-67), an NTG
   hosts file that is not valid YAML (G-68), and a powered-off switch's host links, and on some
   fabrics all its links, reading up for one to two topology polls (F-18). (#177)
+- The code locations in `doc/KNOWN-ISSUES.md` now refer to the current `main`; eight line
+  numbers that had moved are updated. (#179)
 
 ### Fixed
 
