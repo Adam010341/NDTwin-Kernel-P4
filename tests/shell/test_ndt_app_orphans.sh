@@ -455,6 +455,9 @@ check "🔴 it is named in a column of its own"     yes "$(has "seen elsewhere (
 check "  with its pid"                            yes "$(has "$OTHERFIX" "$out")"
 check "  and why it was not counted"              yes "$(has "nothing ties it to" "$out")"
 check "  and that this teardown will not stop it" yes "$(has "does not stop them" "$out")"
+check "  🔴 and ends at who stops them"          yes "$(grep -qE 'tree stops them\.$' <<<"$out" && echo yes || echo no)"
+check "  🔴 with no internal label"              no  "$(has "C10-8" "$out")"
+check "  🔴 and no internal date"                no  "$(has "2026-09-12" "$out")"
 
 # The killing half, which is the branch `ndt down` takes for an app it finds untracked
 # (cmd_down's [0/3] gate is app_probe, G-6). Nothing may be signalled here.

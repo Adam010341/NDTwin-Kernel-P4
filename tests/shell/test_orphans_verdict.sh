@@ -181,7 +181,7 @@ mk elsewhere_only <<'EOF'
   !!          nothing ties it to /srv/ndtwin/main (it runs in /tmp/ndt-helper-window-oyNBmC)
   !!      they carry an app signature and nothing ties them to this checkout, so they are
   !!      NOT in the verdict and 'ndt down' here does not stop them. Whoever owns that
-  !!      tree stops them. (C10-8, 2026-09-12)
+  !!      tree stops them.
   ok  no untracked app processes
 
 rules-in-window (nothing below is deleted)
@@ -199,7 +199,7 @@ mk elsewhere_and_ours <<'EOF'
   !!          nothing ties it to /srv/ndtwin/main (it runs in /tmp/ndt-helper-window-oyNBmC)
   !!      they carry an app signature and nothing ties them to this checkout, so they are
   !!      NOT in the verdict and 'ndt down' here does not stop them. Whoever owns that
-  !!      tree stops them. (C10-8, 2026-09-12)
+  !!      tree stops them.
   XX  te: pidfile-lost-but-alive -- Traffic-Engineering-App    (CHANGES the network: installs flow rules)
   XX      pid 1185971  python3 Traffic-engineering-App.py
   XX      stop it with:  ndt apps stop te
@@ -458,8 +458,7 @@ stack
     stack: kernel=up dataplane=none bmv2=0 mininet=0 proxy=up verdict=HALF
   !!    HALF A STACK. the two halves disagree: one of the kernel and the data plane
   !!    is there and the other is not. this verb answers about APP processes and
-  !!    about the NETWORK; it does not answer about the stack, and on 09-11 it said
-  !!    CLEAN three times over a machine in this state (H2). a kernel with no
+  !!    about the NETWORK; it does not answer about the stack. a kernel with no
   !!    fabric serves a graph of a network that is not there; a fabric with no
   !!    kernel forwards with nothing recording it. take it down:  ndt down
   !!    (a kernel started with --mode physical reads like this too and is not a
@@ -492,8 +491,7 @@ stack
     stack: kernel=down dataplane=p4 bmv2=10 mininet=14 proxy=up verdict=HALF
   !!    HALF A STACK. the two halves disagree: one of the kernel and the data plane
   !!    is there and the other is not. this verb answers about APP processes and
-  !!    about the NETWORK; it does not answer about the stack, and on 09-11 it said
-  !!    CLEAN three times over a machine in this state (H2). a kernel with no
+  !!    about the NETWORK; it does not answer about the stack. a kernel with no
   !!    fabric serves a graph of a network that is not there; a fabric with no
   !!    kernel forwards with nothing recording it. take it down:  ndt down
   !!    (a kernel started with --mode physical reads like this too and is not a
@@ -765,6 +763,9 @@ hasnt "  🔴 and never CLEAN"                              "VERDICT: CLEAN" "$O
 has   "  the field is reported"                           "stack=HALF" "$OUT"
 has   "  and the reason says which way round"             "one of the kernel and the data plane" "$OUT"
 has   "  and names the remedy"                            "'ndt down'" "$OUT"
+has   "  🔴 the reason ends at what the verb does not answer" "does not answer about the stack. remedy: 'ndt down'" "$OUT"
+hasnt "  🔴 with no internal label"                      "(H2)" "$OUT"
+hasnt "  🔴 and no internal date"                        "09-11" "$OUT"
 has   "  processes=clean is still reported"               "processes=clean" "$OUT"
 has   "  and the network half still is too"               "network=0/0/0" "$OUT"
 
@@ -1059,7 +1060,7 @@ else
         awk '/^        HALF\)$/ {f=1; next} f && /^        whole-up\)$/ {f=0} f' "$NDT_SRC" |
         sed -n 's/^[[:space:]]*warn "  \(.*\)"[[:space:]]*;;[[:space:]]*$/\1/p;
                 s/^[[:space:]]*warn "  \(.*\)"[[:space:]]*$/\1/p')
-    check "🔴 the HALF sentence was found in ndt to check against" "8" "${#HALF_LINES[@]}"
+    check "🔴 the HALF sentence was found in ndt to check against" "7" "${#HALF_LINES[@]}"
     for hf in half_kernel_only half_fabric_only; do
         HALF_MISSING=0
         for hl in ${HALF_LINES[@]+"${HALF_LINES[@]}"}; do

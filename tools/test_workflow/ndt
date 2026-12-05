@@ -3387,7 +3387,7 @@ check_rate_lines() {
         printf '      not a healthy one: 1/64 -> 0.977, 1/256 -> 0.902, 1/1024 -> 0.753.\n'
     else
         printf '      no reference measurement for this rate -- the ratio below is not\n'
-        printf '      calibrated against anything. X1 measured 1/64, 1/256 and 1/1024 only,\n'
+        printf '      calibrated against anything. Only 1/64, 1/256 and 1/1024 were measured,\n'
         printf '      and the shortfall is not interpolated between them.\n'
     fi
 }
@@ -6684,7 +6684,7 @@ guard_no_teardown_in_flight() {
     err "  --deep', which would have killed them."
     err "  wait for it to finish, then bring up. On OVS this was already refused by"
     err "  mn_count (a Mininet is already running); bmv2 is root-owned and its ports look the"
-    err "  same coming up and going down, so on P4 nothing could see it. (H3)"
+    err "  same coming up and going down, so on P4 nothing could see it."
     return 1
 }
 
@@ -13206,8 +13206,7 @@ stack_report() {
         HALF)
             warn "  HALF A STACK. the two halves disagree: one of the kernel and the data plane"
             warn "  is there and the other is not. this verb answers about APP processes and"
-            warn "  about the NETWORK; it does not answer about the stack, and on 09-11 it said"
-            warn "  CLEAN three times over a machine in this state (H2). a kernel with no"
+            warn "  about the NETWORK; it does not answer about the stack. a kernel with no"
             warn "  fabric serves a graph of a network that is not there; a fabric with no"
             warn "  kernel forwards with nothing recording it. take it down:  ndt down"
             warn "  (a kernel started with --mode physical reads like this too and is not a"
@@ -13241,7 +13240,7 @@ apps_elsewhere_report() {
         done
         warn "    they carry an app signature and nothing ties them to this checkout, so they are"
         warn "    NOT in the verdict and 'ndt down' here does not stop them. Whoever owns that"
-        warn "    tree stops them. (C10-8, 2026-09-12)"
+        warn "    tree stops them."
     fi
     # The pids nobody could attribute are counted as ours (app_claims_pid), and saying so
     # is the difference between "it is ours" and "we could not tell and did not guess in our own
