@@ -408,7 +408,7 @@ case "$PROCESSES" in
 esac
 # 🔴 A stack the report itself calls HALF is a finding, and the remedy is `ndt down` --
 # different from every other reason here, which is why it says so rather than being folded in.
-[[ "$STACK" == HALF ]] && REASONS+=("the stack is HALF up -- one of the kernel and the data plane is there and the other is not; 'ndt apps orphans' does not answer about the stack and said CLEAN over exactly this on 09-11 (H2). remedy: 'ndt down'")
+[[ "$STACK" == HALF ]] && REASONS+=("the stack is HALF up -- one of the kernel and the data plane is there and the other is not; 'ndt apps orphans' does not answer about the stack. remedy: 'ndt down'")
 (( N_RULES > 0 )) && REASONS+=("$N_RULES dated rule(s) in a window -- remove by hand, nothing here deletes them")
 (( N_LOCKS > 0 )) && REASONS+=("$N_LOCKS lock(s) held -- a lock frees itself at its TTL")
 

@@ -3773,6 +3773,8 @@ OUT="$(drive "$P4_FRESH
 cmd_up up_p4 4")"
 check "  31c 'ndt up' beside a live 'ndt down' is refused with 5 (the older marker is read the same way)" "5" "$(rc_of_out "$OUT")"
 has   "  31c in the words the teardown refusal always had"                "refusing to build: an 'ndt down' from this checkout is still running" "$OUT"
+check "🔴 31c the refusal ends at why P4 could not see it"              "yes" "$(grep -qE 'so on P4 nothing could see it\.$' <<<"$OUT" && echo yes || echo no)"
+hasnt "  31c with no internal label"                                    "(H3)" "$OUT"
 rm -f "$DM"
 # re-entrancy: `ndt down` ends by calling cmd_clean, under its own marker, and that clean takes none of its own
 reset_fix; clr31

@@ -170,7 +170,8 @@ EOF
 
 # 🔴 C10-8 (2026-09-12). The column `ndt` prints for processes that carry an app signature and belong
 # to ANOTHER checkout on this machine. Copied from a run of `ndt apps orphans` over two fixtures in
-# a foreign tree, with the paths replaced. The process half of the report is CLEAN: these lines
+# a foreign tree, with the paths replaced. Their closing sentence was re-quoted later, when `ndt`
+# dropped a label from it. The process half of the report is CLEAN: these lines
 # carry neither of the two sentences it is read from, which is what makes the column a NOTE rather
 # than a verdict.
 mk elsewhere_only <<'EOF'
@@ -181,7 +182,7 @@ mk elsewhere_only <<'EOF'
   !!          nothing ties it to /srv/ndtwin/main (it runs in /tmp/ndt-helper-window-oyNBmC)
   !!      they carry an app signature and nothing ties them to this checkout, so they are
   !!      NOT in the verdict and 'ndt down' here does not stop them. Whoever owns that
-  !!      tree stops them. (C10-8, 2026-09-12)
+  !!      tree stops them.
   ok  no untracked app processes
 
 rules-in-window (nothing below is deleted)
@@ -199,7 +200,7 @@ mk elsewhere_and_ours <<'EOF'
   !!          nothing ties it to /srv/ndtwin/main (it runs in /tmp/ndt-helper-window-oyNBmC)
   !!      they carry an app signature and nothing ties them to this checkout, so they are
   !!      NOT in the verdict and 'ndt down' here does not stop them. Whoever owns that
-  !!      tree stops them. (C10-8, 2026-09-12)
+  !!      tree stops them.
   XX  te: pidfile-lost-but-alive -- Traffic-Engineering-App    (CHANGES the network: installs flow rules)
   XX      pid 1185971  python3 Traffic-engineering-App.py
   XX      stop it with:  ndt apps stop te
@@ -437,6 +438,8 @@ EOF
 # for byte, from the `ndt` of trunk 628d84f1 (sha256[0:16] 9f56a38bf50085cc) driven offline with the
 # readings of each state stubbed -- port_open, bmv2_count, mn_count, lock_probe,
 # http_get_flow_entries, and an apps_orphans that prints the clean process half.
+# One sentence of the HALF note in each was re-quoted later, when `ndt` dropped a past run and a
+# label from it, so those lines are today's `ndt` and not that trunk's.
 # They are still SYNTHETIC by this file's own taxonomy -- the STATE is a fixture, not a machine
 # somebody found in it -- so the QUOTATIONS scan at the end covers them; what has changed is
 # that the wording no longer comes from a person's memory of what `ndt` prints.
@@ -458,8 +461,7 @@ stack
     stack: kernel=up dataplane=none bmv2=0 mininet=0 proxy=up verdict=HALF
   !!    HALF A STACK. the two halves disagree: one of the kernel and the data plane
   !!    is there and the other is not. this verb answers about APP processes and
-  !!    about the NETWORK; it does not answer about the stack, and on 09-11 it said
-  !!    CLEAN three times over a machine in this state (H2). a kernel with no
+  !!    about the NETWORK; it does not answer about the stack. a kernel with no
   !!    fabric serves a graph of a network that is not there; a fabric with no
   !!    kernel forwards with nothing recording it. take it down:  ndt down
   !!    (a kernel started with --mode physical reads like this too and is not a
@@ -492,8 +494,7 @@ stack
     stack: kernel=down dataplane=p4 bmv2=10 mininet=14 proxy=up verdict=HALF
   !!    HALF A STACK. the two halves disagree: one of the kernel and the data plane
   !!    is there and the other is not. this verb answers about APP processes and
-  !!    about the NETWORK; it does not answer about the stack, and on 09-11 it said
-  !!    CLEAN three times over a machine in this state (H2). a kernel with no
+  !!    about the NETWORK; it does not answer about the stack. a kernel with no
   !!    fabric serves a graph of a network that is not there; a fabric with no
   !!    kernel forwards with nothing recording it. take it down:  ndt down
   !!    (a kernel started with --mode physical reads like this too and is not a
@@ -765,6 +766,9 @@ hasnt "  🔴 and never CLEAN"                              "VERDICT: CLEAN" "$O
 has   "  the field is reported"                           "stack=HALF" "$OUT"
 has   "  and the reason says which way round"             "one of the kernel and the data plane" "$OUT"
 has   "  and names the remedy"                            "'ndt down'" "$OUT"
+has   "  🔴 the reason ends at what the verb does not answer" "does not answer about the stack. remedy: 'ndt down'" "$OUT"
+hasnt "  🔴 with no internal label"                      "(H2)" "$OUT"
+hasnt "  🔴 and no internal date"                        "09-11" "$OUT"
 has   "  processes=clean is still reported"               "processes=clean" "$OUT"
 has   "  and the network half still is too"               "network=0/0/0" "$OUT"
 
@@ -1059,7 +1063,7 @@ else
         awk '/^        HALF\)$/ {f=1; next} f && /^        whole-up\)$/ {f=0} f' "$NDT_SRC" |
         sed -n 's/^[[:space:]]*warn "  \(.*\)"[[:space:]]*;;[[:space:]]*$/\1/p;
                 s/^[[:space:]]*warn "  \(.*\)"[[:space:]]*$/\1/p')
-    check "🔴 the HALF sentence was found in ndt to check against" "8" "${#HALF_LINES[@]}"
+    check "🔴 the HALF sentence was found in ndt to check against" "7" "${#HALF_LINES[@]}"
     for hf in half_kernel_only half_fabric_only; do
         HALF_MISSING=0
         for hl in ${HALF_LINES[@]+"${HALF_LINES[@]}"}; do
