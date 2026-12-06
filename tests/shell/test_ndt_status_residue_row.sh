@@ -205,13 +205,14 @@ has   "the lock is counted"                              "1 lock(s) HELD" "$OUT"
 check "🔴 and --check is red on it"                      "1" "$(rc_of "$OUT")"
 
 section "4. 🔴 'could not check' is said in words -- and is NOT the verdict"
-# W16-3, measured 2026-09-07: on the P4 plane every flow entry reports duration 0/0, so no
-# rule can be dated, ever. That is a permanent property of the proxy, not a state of the lab.
+# W16-3, measured 2026-09-07: on the P4 plane every flow entry reported duration 0/0, and ndt
+# still reads every P4 entry as age unknown, so no rule can be dated there. That is a limit of
+# ndt (KNOWN-ISSUES), not a state of the lab.
 record p4
 OUT="$(FX_PLANE=p4 run_status --check)"
 has   "it says NOT CHECKED"                              "rules-in-window NOT CHECKED" "$OUT"
 has   "🔴 and says what that does not mean"              "this is not 'the network is clean'" "$OUT"
-has   "  naming P4 as the reason it is permanent"        "on P4 that is permanent" "$OUT"
+has   "  naming what ndt cannot do on P4"                "ndt cannot tell when a rule was installed" "$OUT"
 has   "🔴 and says the locks WERE checked"               "the locks WERE checked" "$OUT"
 check "🔴 but a healthy P4 fabric still passes: rc 0"    "0" "$(rc_of "$OUT")"
 hasnt "  and it is not listed as a problem"              "- rules-in-window:" "$OUT"
@@ -351,10 +352,10 @@ mk_entries 9000
 
 section "9. 🔴 the NOT CHECKED row names the plane and the locks only when that is true"
 # [Co-developed with claude code -- Adam]
-# The row used to print, under every NOT CHECKED, that the plane cannot answer, that this is
-# permanent on P4, and that the locks WERE checked. An OVS fabric with an unreadable table or a
-# lost window is not a P4 fabric, and a lock probe that got no answer is not a lock that was
-# checked. Whole lines are compared: a substring of a longer line would pass for the wrong text.
+# The row used to print, under every NOT CHECKED, a statement about the P4 plane and that the
+# locks WERE checked. An OVS fabric with an unreadable table or a lost window is not a P4
+# fabric, and a lock probe that got no answer is not a lock that was checked. Whole lines are
+# compared: a substring of a longer line would pass for the wrong text.
 has_line() {   # <name> <first column> <text> <output> -- one whole line of the row
     local want; want="$(printf '  %-14s %s' "$2" "$3")"
     grep -qxF -- "$want" <<<"$4" && t_ok "$1" || t_bad "$1" "no whole line [$want]"
@@ -363,8 +364,8 @@ show_row() {   # <output> -- the rules-in-window row as printed, for the log
     awk '/^  rules-in-window /{p=1; print "    row| " $0; next}
          p && /^                 /{print "    row| " $0; next} {p=0}' <<<"$1"
 }
-L_PLANE1="this is not 'the network is clean'; it is 'this plane cannot answer'."
-L_PLANE2="on P4 that is permanent: its flow stats carry no install time."
+L_PLANE1="this is not 'the network is clean': on P4, ndt cannot tell when a rule was installed."
+L_PLANE2="that is so on every P4 fabric. to find leftover rules there, read the switch tables."
 L_OTHER="this is not 'the network is clean'. what was not checked, and why:  ndt apps orphans"
 L_LOCKS_OK="the locks WERE checked: 0 held.  details:  ndt apps orphans"
 L_LOCKS_NO="3 of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
@@ -377,7 +378,7 @@ printf 'not json at all' > "$FIX/entries.json"
 OUT="$(run_status --check)"; show_row "$OUT"
 has_line "9.1 OVS, unreadable table: first line unchanged"  "$ROW_FIRST" "$Q1" "$OUT"
 has_line "🔴 9.1 OVS, unreadable table: the single line"      "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.1 OVS, unreadable table: the plane is not blamed" "this plane cannot answer" "$OUT"
+hasnt "🔴 9.1 OVS, unreadable table: the plane is not blamed" "ndt cannot tell when a rule was installed" "$OUT"
 hasnt "🔴 9.1 OVS, unreadable table: nothing about P4"        "on P4" "$OUT"
 has_line "9.1 OVS, unreadable table: every lock answered"   "" "$L_LOCKS_OK" "$OUT"
 check "  9.1 OVS, unreadable table: rc 0, as before"        "0" "$(rc_of "$OUT")"
@@ -389,7 +390,7 @@ mk_entries 9000
 OUT="$(run_status --check)"; show_row "$OUT"
 has_line "9.2 OVS, a LOST window: first line (1 question)"  "$ROW_FIRST" "$Q1" "$OUT"
 has_line "🔴 9.2 OVS, a LOST window: the single line"         "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.2 OVS, a LOST window: the plane is not blamed"    "this plane cannot answer" "$OUT"
+hasnt "🔴 9.2 OVS, a LOST window: the plane is not blamed"    "ndt cannot tell when a rule was installed" "$OUT"
 hasnt "🔴 9.2 OVS, a LOST window: nothing about P4"           "on P4" "$OUT"
 has_line "9.2 OVS, a LOST window: every lock answered"      "" "$L_LOCKS_OK" "$OUT"
 check "  9.2 OVS, a LOST window: rc 0, as before"           "0" "$(rc_of "$OUT")"
@@ -429,14 +430,14 @@ record ovs
 mk_entries 300; set_windows 1
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the rc-4 row is the red one"          "1 rule(s) inside an app window" "$OUT"
-for what in "this plane cannot answer" "on P4 that is permanent" "what was not checked, and why" \
+for what in "ndt cannot tell when a rule was installed" "on every P4 fabric" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the rc-4 row does not print '$what'" "$what" "$OUT"
 done
 mk_entries 9000; set_windows 0
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the 'none' row is the clean one"      "rules-in-window none" "$OUT"
-for what in "this plane cannot answer" "on P4 that is permanent" "what was not checked, and why" \
+for what in "ndt cannot tell when a rule was installed" "on every P4 fabric" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the 'none' row does not print '$what'" "$what" "$OUT"
 done
@@ -453,7 +454,9 @@ section "9.7 🔴 a kernel port that closes after the row's own check: the locks
 record ovs; set_windows 1; mk_entries 9000
 rm -f "$FIX/port8000.asks"
 OUT="$(FX_OPEN_ASKS=3 run_status --check)"; show_row "$OUT"
+ASKS_SEEN="$(cat "$FIX/port8000.asks" 2>/dev/null || echo 0)"
 rm -f "$FIX/port8000.asks"
+check "🔴 9.7 premise: :8000 was asked exactly 4 times (fixture drift if not)" "4" "$ASKS_SEEN"
 hasnt "🔴 9.7 premise: the row's own closed-port line is NOT printed (else this cell is not driving the case)" \
       "NOT CHECKED -- :8000 is closed" "$OUT"
 has_line "9.7 closed mid-report: first line (1 question)"     "$ROW_FIRST" "$Q1" "$OUT"
@@ -466,15 +469,16 @@ mk_entries 9000
 
 section "9.8 🔴 on P4 the plane is blamed only for a rule that could not be dated"
 # [Co-developed with claude code -- Adam]
-# On P4 every undatable rule is undatable because the plane has no time axis. A P4 report that
-# found no rule it could not date was blind for another reason, and the row must not blame the plane.
+# On P4 ndt dates no rule (it reads every P4 entry as age unknown, the limit KNOWN-ISSUES
+# documents), so there an undatable rule is ndt's limit. A P4 report that found no rule it could
+# not date was blind for another reason, and the row must not give that limit as the reason.
 record p4; set_windows 1
 printf 'not json at all' > "$FIX/entries.json"
 OUT="$(FX_PLANE=p4 run_status --check)"; show_row "$OUT"
 has_line "9.8 P4, unreadable table: first line (1 question)"  "$ROW_FIRST" "$Q1" "$OUT"
 has_line "🔴 9.8 P4, unreadable table: the single line"        "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.8 P4, unreadable table: the plane is not blamed"   "this plane cannot answer" "$OUT"
-hasnt "🔴 9.8 P4, unreadable table: nothing about P4"          "on P4 that is permanent" "$OUT"
+hasnt "🔴 9.8 P4, unreadable table: the plane is not blamed"   "ndt cannot tell when a rule was installed" "$OUT"
+hasnt "🔴 9.8 P4, unreadable table: nothing about P4"          "on every P4 fabric" "$OUT"
 check "  9.8 P4, unreadable table: rc 0"                      "0" "$(rc_of "$OUT")"
 
 # 9.9 P4, no app window, lock probes that get no answer
@@ -482,8 +486,8 @@ set_windows 0; mk_entries 9000
 OUT="$(FX_PLANE=p4 FX_LOCKS=blind run_status --check)"; show_row "$OUT"
 has_line "9.9 P4, no window, locks unanswered: first line"     "$ROW_FIRST" "NOT CHECKED: 0 rule(s) could not be dated, 3 question(s) unanswerable" "$OUT"
 has_line "🔴 9.9 P4, no window, locks unanswered: the single line" "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.9 P4, no window, locks unanswered: the plane is not blamed" "this plane cannot answer" "$OUT"
-hasnt "🔴 9.9 P4, no window, locks unanswered: nothing about P4" "on P4 that is permanent" "$OUT"
+hasnt "🔴 9.9 P4, no window, locks unanswered: the plane is not blamed" "ndt cannot tell when a rule was installed" "$OUT"
+hasnt "🔴 9.9 P4, no window, locks unanswered: nothing about P4" "on every P4 fabric" "$OUT"
 has_line "🔴 9.9 P4, no window, locks unanswered: 3 of 3 NOT checked" "" "$L_LOCKS_NO" "$OUT"
 check "  9.9 P4, no window, locks unanswered: rc 0"           "0" "$(rc_of "$OUT")"
 record ovs
@@ -505,8 +509,8 @@ PY2
 OUT="$(run_status --check)"; show_row "$OUT"
 has_line "9.10 OVS, a rule with no duration_sec: first line"   "$ROW_FIRST" "NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
 has_line "🔴 9.10 OVS, a rule with no duration_sec: the single line" "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.10 OVS, a rule with no duration_sec: the plane is not blamed" "this plane cannot answer" "$OUT"
-hasnt "🔴 9.10 OVS, a rule with no duration_sec: nothing about P4" "on P4 that is permanent" "$OUT"
+hasnt "🔴 9.10 OVS, a rule with no duration_sec: the plane is not blamed" "ndt cannot tell when a rule was installed" "$OUT"
+hasnt "🔴 9.10 OVS, a rule with no duration_sec: nothing about P4" "on every P4 fabric" "$OUT"
 has_line "9.10 OVS, a rule with no duration_sec: every lock answered" "" "$L_LOCKS_OK" "$OUT"
 check "  9.10 OVS, a rule with no duration_sec: rc 0"         "0" "$(rc_of "$OUT")"
 set_windows 1
