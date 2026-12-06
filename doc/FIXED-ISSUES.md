@@ -34,6 +34,7 @@ Status is one of: fixed, partly fixed, not a defect, decided not to change. The 
 | code | what was wrong | status | where it is fixed or guarded on main |
 |---|---|---|---|
 | B-1 | A rule the switch had rejected was served by the twin as present (a phantom rule). | fixed | `src/ndt_core/routing_management/Controller.cpp`; `tests/test_PhantomFilterCoversOvs.cpp`; `tests/test_PendingEntryFilter.cpp` |
+| B-2① | Renewing a lock whose lease had already run out succeeded, so a client holding nothing could keep a dead lock in force and lock every other client out; it is now refused with 412 and the reason `expired` (case ① of B-2; case ②, a lock with no owner, is open as B-2 in doc/KNOWN-ISSUES.md). | fixed | `include/ndt_core/lock_management/LockManager.hpp`; `tests/test_LockManager.cpp`; `tests/shell/mutate_lock_renew_expiry.sh` |
 | B-2b | A single quote in a request made the kernel blame a healthy component (shell injection). | fixed | `src/ndt_core/routing_management/HttpRoutingStrategyBase.cpp`; `tests/python/test_shell_command_construction.py` |
 | B-2c | The P4 proxy answered 500 to a CIDR ipv4_dst. Cited before as B-2c-b, the same 500 for a non-numeric or out-of-range L4 port or protocol is B-22 below. | fixed | `p4_proxy/proxy_agent/match_shape.py`; `p4_proxy/tests/test_unsupported_match.py` |
 | B-2d | The lock endpoints silently substituted routing_lock when no lock was named. | fixed | `include/ndt_core/lock_management/LockManager.hpp` |

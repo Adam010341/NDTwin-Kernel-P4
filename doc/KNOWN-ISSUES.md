@@ -525,6 +525,53 @@ own edge state after a power-off, wait two poll intervals (up to about 60 second
 
 Failure direction: optimistic.
 
+### F-19 (if a switch's port to a host drops packets) The twin shows that link carrying what the switch sent, not what reached the host
+
+**What you see.** With a `tc ... netem` loss, or another queueing discipline that drops, on the
+switch-side interface of a link to a host (for example `s1-eth1` toward `h1`), the edge from the
+switch to the host in `get_graph_data` keeps reading the rate the switch forwards toward the host,
+although the host receives less or nothing. The edge's `telemetry_status` is `"unknown"` and its
+`last_sample_age_seconds` and `agent_last_sample_age_seconds` are `-1.0` the whole time, as on every
+edge that leads to a host, so nothing on the edge marks the figure as doubtful. `ndt check` does not
+flag the link either. Last seen on a live fabric in 2026-11, with `link` telemetry: under
+`netem loss 100%` on a switch's port to a host for 20 seconds, the host's received byte count did
+not move while the edge kept reading 2.5 to 7.6 Mbit/s.
+
+**When.** On a P4 fabric, with `cooperative` or `link` telemetry, whenever the switch-side interface
+of a link to a host drops packets the switch has already forwarded: a netem attached by hand, or,
+read from the code and not measured, the shaper (htb) that a link declared with a bandwidth carries
+when traffic exceeds its rate (user guide, section 4.9). Links between switches and the direction
+from a host into a switch are not affected: they are counted at the receiving switch. OVS fabrics
+were not examined for this entry.
+
+**Why.** An edge from a switch to a host has no receiving switch to sample it, so it is credited from
+the sending switch's samples of packets leaving through that port
+(`FlowLinkUsageCollector::handlePacket` banks them by output port;
+`FlowLinkUsageCollector::creditHostBoundEgressEdges` pays them out to the switch-to-host edges only).
+Both telemetry sources take that sample before the packet reaches the interface's queueing
+discipline. With `cooperative` telemetry the switch clones it at the end of its ingress control,
+with the output port forwarding chose (`MyIngress` in `p4_proxy/p4_src/ndtwin_switch.p4`, the
+`clone_preserving_field_list` call). With `link` telemetry a `tc` egress filter on the switch-side
+interface takes it (`_commands` in `p4_proxy/mininet/link_telemetry.py`: only a port facing a host
+gets an egress filter), and Linux runs that filter before the interface's root queueing discipline,
+which is where a netem or an htb drops. So the figure is what the switch sent toward the host. The
+edge's status and ages are asked of the node the edge leads to (`HttpSession::handleGetGraphData`,
+the `telemetryStatusFor` call on the edge's `dstIp`); for this edge that is the host, which never
+samples, so they stay `"unknown"` and `-1.0` (`doc/2026-01-02_ndt_api.md`, section 3, the
+`agent_last_sample_age_seconds` row). `ndt check` leaves host-facing interfaces out of its ratio. It
+prints a line for one (`host_link_lines` in `tools/test_workflow/ndt`) only when its `tx_bytes` grew by
+more than 1 MB in the window, and that line judges only a twin figure of zero. A port whose netem
+drops everything sends nothing, so it gets no line at all; a port that drops part of the traffic gets
+the two figures side by side with no verdict. The exit code depends on the inter-switch ratio alone.
+
+**What to do.** Do not read a switch-to-host edge's figure as what the host received. To check a host
+link, read the interface's own counters: `tx_bytes` of the switch-side interface in `/proc/net/dev`
+(the `moved` figure on `ndt check`'s host-facing lines), the drops `tc -s qdisc show dev <interface>`
+reports, or the bytes the host received. `ndt status` counts netem qdiscs left on the fabric in its
+`tc netem` row (user guide, section 4.9).
+
+Failure direction: optimistic.
+
 ### G-16 Powering off a switch whose `power_path` is `none` is accepted, and the power report never shows a measured saving
 
 **What you see.** `POST /ndt/set_switches_power_state?ip=<switch>&action=off` for a switch exempted from
