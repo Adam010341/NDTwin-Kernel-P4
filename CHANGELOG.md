@@ -302,6 +302,9 @@ repository.
   numbers that had moved are updated. (#179)
 - The user guide's section 4.8 and the entries for `ndt apps`' exit status and picker now state
   what was run on a live fabric on 2026-12-05, in place of the note that they had not been. (#182)
+- The user guide's troubleshooting row for a control-plane wait that runs out, and the entry
+  for it below, now state what was run on a live fabric on 2026-12-06, in place of the note
+  that it had not been.
 
 ### Fixed
 
@@ -528,7 +531,9 @@ repository.
   `tools/test_workflow/stack.sh up` prints when its wait for the control plane times out
   (`did not converge within <N>s ...` and `starting the kernel anyway: ...`, or
   `control plane never answered ...`); it showed none of it and went on to start the kernel. A
-  bring-up that converges prints what it printed before. Not run on a live fabric. (#166)
+  bring-up that converges prints what it printed before. Run on a live fabric on 2026-12-06 on
+  bmv2 for the `did not converge` case; the `control plane never answered` case and OVS were not.
+  (#166)
 - Ctrl-C during `ndt up` with its output piped to a reader that outlived the signal and then
   went away (a pager quit during the rollback) no longer records a rollback that finished as
   incomplete. What the run had started was taken down and the knobs were put back, but `ndt`
