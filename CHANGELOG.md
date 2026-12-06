@@ -592,16 +592,18 @@ repository.
   `tools/test_workflow/orphans_verdict.sh` keeps its rule: it reports the question as a `NOTE`
   and its verdict word does not change. Seen with the test fixtures; not run on a live fabric,
   and whether a kernel serves such a body is not known. (#186)
-- The `NOT CHECKED` row of `ndt status --check` said two things that could be false. Under every
-  `NOT CHECKED` it printed `this plane cannot answer` and `on P4 that is permanent`, so on an
-  Open vSwitch fabric with a flow table it could not read, or with an app whose window was lost,
-  it blamed the plane and talked about P4. It also always printed `the locks WERE checked`, even
-  when a lock probe got no answer. The row now prints those two P4 lines only on the P4 plane;
-  on any other plane it prints `this is not 'the network is clean'. what could not be answered:
-  ndt apps orphans`. When every lock probe answered it still says `the locks WERE checked: N
-  held`; when some did not it says `N of 3 lock(s) could NOT be checked` instead. The first line
-  of the row, the counts, the problem list and every exit code are unchanged. Seen with the test
-  fixtures; not run on a live fabric. (#189)
+- The `NOT CHECKED: N rule(s) could not be dated, ...` row of `ndt status --check` said two things
+  that could be false. Under every such row it printed `this plane cannot answer` and `on P4 that
+  is permanent`, so on an Open vSwitch fabric with a flow table it could not read, or with an app
+  whose window was lost, it blamed the plane and talked about P4. It also always printed `the
+  locks WERE checked`, even when a lock probe got no answer. The two P4 lines are now printed only
+  on the P4 plane when a rule could not be dated. In every other case the row prints `this is not
+  'the network is clean'. what was not checked, and why:  ndt apps orphans`, which points at the
+  command that lists what was not checked. When every lock probe answered it still says `the
+  locks WERE checked: N held`; when some did not, including when the kernel port closed during
+  the report, it says `N of 3 lock(s) could NOT be checked` instead. The first line of the row,
+  the counts, the problem list and every exit code are unchanged. Seen with the test fixtures;
+  not run on a live fabric. (#189)
 
 #### P4 proxy
 

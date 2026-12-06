@@ -365,7 +365,7 @@ show_row() {   # <output> -- the rules-in-window row as printed, for the log
 }
 L_PLANE1="this is not 'the network is clean'; it is 'this plane cannot answer'."
 L_PLANE2="on P4 that is permanent: its flow stats carry no install time."
-L_OTHER="this is not 'the network is clean'. what could not be answered:  ndt apps orphans"
+L_OTHER="this is not 'the network is clean'. what was not checked, and why:  ndt apps orphans"
 L_LOCKS_OK="the locks WERE checked: 0 held.  details:  ndt apps orphans"
 L_LOCKS_NO="3 of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
 ROW_FIRST="rules-in-window"
@@ -394,13 +394,13 @@ hasnt "🔴 9.2 OVS, a LOST window: nothing about P4"           "on P4" "$OUT"
 has_line "9.2 OVS, a LOST window: every lock answered"      "" "$L_LOCKS_OK" "$OUT"
 check "  9.2 OVS, a LOST window: rc 0, as before"           "0" "$(rc_of "$OUT")"
 
-# 9.3 P4 with an app window: the P4 lines, and not the single line
+# 9.3 P4 with an app window over a readable table: the P4 lines, and not the single line
 record p4; set_windows 1; mk_entries 9000
 OUT="$(FX_PLANE=p4 run_status --check)"; show_row "$OUT"
 has_line "9.3 P4: first line"                               "$ROW_FIRST" "NOT CHECKED: 2 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
 has_line "🔴 9.3 P4: the plane line"                          "" "$L_PLANE1" "$OUT"
 has_line "🔴 9.3 P4: the permanence line"                     "" "$L_PLANE2" "$OUT"
-hasnt "🔴 9.3 P4: not the single line"                        "what could not be answered" "$OUT"
+hasnt "🔴 9.3 P4: not the single line"                        "what was not checked, and why" "$OUT"
 has_line "9.3 P4: every lock answered"                      "" "$L_LOCKS_OK" "$OUT"
 check "  9.3 P4: rc 0"                                      "0" "$(rc_of "$OUT")"
 
@@ -429,14 +429,14 @@ record ovs
 mk_entries 300; set_windows 1
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the rc-4 row is the red one"          "1 rule(s) inside an app window" "$OUT"
-for what in "this plane cannot answer" "on P4 that is permanent" "what could not be answered" \
+for what in "this plane cannot answer" "on P4 that is permanent" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the rc-4 row does not print '$what'" "$what" "$OUT"
 done
 mk_entries 9000; set_windows 0
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the 'none' row is the clean one"      "rules-in-window none" "$OUT"
-for what in "this plane cannot answer" "on P4 that is permanent" "what could not be answered" \
+for what in "this plane cannot answer" "on P4 that is permanent" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the 'none' row does not print '$what'" "$what" "$OUT"
 done
@@ -461,6 +461,54 @@ has_line "🔴 9.7 closed mid-report: the single line"            "" "$L_OTHER" 
 has_line "🔴 9.7 closed mid-report: 3 of 3 NOT checked"         "" "$L_LOCKS_NO" "$OUT"
 hasnt "🔴 9.7 closed mid-report: never 'WERE checked'"          "the locks WERE checked" "$OUT"
 check "  9.7 closed mid-report: rc 0"                         "0" "$(rc_of "$OUT")"
+set_windows 1
+mk_entries 9000
+
+section "9.8 🔴 on P4 the plane is blamed only for a rule that could not be dated"
+# [Co-developed with claude code -- Adam]
+# On P4 every undatable rule is undatable because the plane has no time axis. A P4 report that
+# found no rule it could not date was blind for another reason, and the row must not blame the plane.
+record p4; set_windows 1
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(FX_PLANE=p4 run_status --check)"; show_row "$OUT"
+has_line "9.8 P4, unreadable table: first line (1 question)"  "$ROW_FIRST" "$Q1" "$OUT"
+has_line "🔴 9.8 P4, unreadable table: the single line"        "" "$L_OTHER" "$OUT"
+hasnt "🔴 9.8 P4, unreadable table: the plane is not blamed"   "this plane cannot answer" "$OUT"
+hasnt "🔴 9.8 P4, unreadable table: nothing about P4"          "on P4 that is permanent" "$OUT"
+check "  9.8 P4, unreadable table: rc 0"                      "0" "$(rc_of "$OUT")"
+
+# 9.9 P4, no app window, lock probes that get no answer
+set_windows 0; mk_entries 9000
+OUT="$(FX_PLANE=p4 FX_LOCKS=blind run_status --check)"; show_row "$OUT"
+has_line "9.9 P4, no window, locks unanswered: first line"     "$ROW_FIRST" "NOT CHECKED: 0 rule(s) could not be dated, 3 question(s) unanswerable" "$OUT"
+has_line "🔴 9.9 P4, no window, locks unanswered: the single line" "" "$L_OTHER" "$OUT"
+hasnt "🔴 9.9 P4, no window, locks unanswered: the plane is not blamed" "this plane cannot answer" "$OUT"
+hasnt "🔴 9.9 P4, no window, locks unanswered: nothing about P4" "on P4 that is permanent" "$OUT"
+has_line "🔴 9.9 P4, no window, locks unanswered: 3 of 3 NOT checked" "" "$L_LOCKS_NO" "$OUT"
+check "  9.9 P4, no window, locks unanswered: rc 0"           "0" "$(rc_of "$OUT")"
+record ovs
+
+# 9.10 OVS, one rule with no duration_sec and nothing else wrong: a rule that could not be dated,
+# no question unanswered, and the plane is not the reason
+set_windows 1
+python3 - "$FIX/entries.json" <<'PY2'
+import json, sys
+def row(dur, pri, acts):
+    r = {"actions": acts, "byte_count": 0, "cookie": 0, "duration_nsec": 91000000, "flags": 0,
+         "hard_timeout": 0, "idle_timeout": 0, "length": 96, "match": {"in_port": 1},
+         "packet_count": 0, "priority": pri, "table_id": 0}
+    if dur is not None: r["duration_sec"] = dur
+    return r
+json.dump([{"dpid": 1, "flows": {"1": [row(9000, 10, ["OUTPUT:1"])]}},
+           {"dpid": 2, "flows": {"2": [row(None, 96, ["OUTPUT:2"])]}}], open(sys.argv[1], "w"))
+PY2
+OUT="$(run_status --check)"; show_row "$OUT"
+has_line "9.10 OVS, a rule with no duration_sec: first line"   "$ROW_FIRST" "NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
+has_line "🔴 9.10 OVS, a rule with no duration_sec: the single line" "" "$L_OTHER" "$OUT"
+hasnt "🔴 9.10 OVS, a rule with no duration_sec: the plane is not blamed" "this plane cannot answer" "$OUT"
+hasnt "🔴 9.10 OVS, a rule with no duration_sec: nothing about P4" "on P4 that is permanent" "$OUT"
+has_line "9.10 OVS, a rule with no duration_sec: every lock answered" "" "$L_LOCKS_OK" "$OUT"
+check "  9.10 OVS, a rule with no duration_sec: rc 0"         "0" "$(rc_of "$OUT")"
 set_windows 1
 mk_entries 9000
 

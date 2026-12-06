@@ -12828,13 +12828,14 @@ status_residue_row() {
            STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_RULES rule(s) installed inside an app's window and $RESIDUE_LOCKS held lock(s) -- 'ndt apps orphans' lists them (G-12)") ;;
         5) printf '  %-14s %s\n' "rules-in-window" "${Y}NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $RESIDUE_BLIND question(s) unanswerable${N}"
            # [Co-developed with claude code -- Adam]
-           # The reason is stated only where it is true: the plane is blamed only on P4, and the
-           # locks are said to be checked only when every probe answered.
-           if [[ "$RESIDUE_PLANE" == p4 ]]; then
+           # The reason is stated only where it is true: the plane is blamed only on P4 and only
+           # when a rule could not be dated (on P4 every one of them is, because the plane has no
+           # time axis), and the locks are said to be checked only when every probe answered.
+           if [[ "$RESIDUE_PLANE" == p4 ]] && (( RESIDUE_UNDATABLE > 0 )); then
                printf '  %-14s %s\n' "" "this is not 'the network is clean'; it is 'this plane cannot answer'."
                printf '  %-14s %s\n' "" "on P4 that is permanent: its flow stats carry no install time."
            else
-               printf '  %-14s %s\n' "" "this is not 'the network is clean'. what could not be answered:  ndt apps orphans"
+               printf '  %-14s %s\n' "" "this is not 'the network is clean'. what was not checked, and why:  ndt apps orphans"
            fi
            if (( RESIDUE_LOCKS_UNREAD > 0 )); then
                printf '  %-14s %s\n' "" "$RESIDUE_LOCKS_UNREAD of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
