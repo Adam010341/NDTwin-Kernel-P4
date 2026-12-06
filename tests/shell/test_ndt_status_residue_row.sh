@@ -263,7 +263,11 @@ section "7. 🔴 a dated rule listed under two app windows is one rule in the ro
 # A rule with an install time is listed under every window that covers it. Two apps whose windows
 # overlap used to make the row count that one rule twice; it counts distinct rules, and the rc
 # does not move.
+# [Co-developed with claude code -- Adam]
+# te is re-dated here: its window closes when it is dated, and the 300 s-old rule is inside it
+# only while the section starts within 300 s of that.
 record ovs
+started_ago te 600
 mk_entries 300
 OUT="$(run_status --check)"
 has   "one window over one dated rule: 1 rule(s)"         "1 rule(s) inside an app window" "$OUT"
@@ -309,12 +313,14 @@ printf 'not json at all' > "$FIX/entries.json"
 OUT="$(run_status --check)"
 has   "🔴 two windows over an unreadable table: the row says 1 question, once per report" "$ROW_ONE_Q" "$OUT"
 hasnt "  and the row does not say 2"                    "2 question(s) unanswerable" "$OUT"
+# [Co-developed with claude code -- Adam]
+# The row discards the report's own output, so a traceback could never be seen here; group 5R of
+# tests/shell/test_apps_residue.sh asserts there is none, through `ndt apps orphans`.
 for body in '[1]' '{"a": 1}' '"x"'; do
     printf '%s' "$body" > "$FIX/entries.json"
     OUT="$(run_status --check)"
     has   "🔴 wrong shape $body: the row says NOT CHECKED, 1 question" "$ROW_ONE_Q" "$OUT"
     hasnt "  wrong shape $body: never 'asked, not assumed'" "asked, not assumed" "$OUT"
-    hasnt "  wrong shape $body: no Python traceback"     "Traceback" "$OUT"
     check "  wrong shape $body: --check rc 0"            "0" "$(rc_of "$OUT")"
 done
 # The controls: a table that was read gives the row it gave before.
