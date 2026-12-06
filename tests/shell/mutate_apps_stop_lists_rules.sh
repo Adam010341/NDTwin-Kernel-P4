@@ -658,6 +658,22 @@ m=$(mutant m59 "$NDT" \
 report "M59: an unanswered lock probe is never counted as unread" "$m" \
        "🔴 9.4 OVS, locks unanswered: 3 of 3 NOT checked" row
 
+# The kernel port closes between the row's check and the report's own: no lock was probed, and
+# the row must not say the locks were checked.
+m=$(mutant m60 "$NDT" \
+    'RESIDUE_LOCKS_UNREAD=3' \
+    ':')
+report "M60: a report that returned before any lock probe says none was unread" "$m" \
+       "🔴 9.7 closed mid-report: 3 of 3 NOT checked" row
+
+# The guard is gone: a row with unanswered lock probes prints both lock lines.
+m=$(mutant m61 "$NDT" \
+    '(( RESIDUE_LOCKS_UNREAD == 0 )) &&
+           printf' \
+    'printf')
+report "M61: the row says the locks were checked even when some were not" "$m" \
+       "🔴 9.4 OVS, locks unanswered: never 'WERE checked'" row
+
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.
 

@@ -147,7 +147,16 @@ live_dataplane_kind() { echo "${FX_PLANE:-ovs}"; }
 # is still GREEN" must not depend on what is in another tree. The rule itself is group 1 of
 # tests/shell/test_ndt_helper_apps_window.sh.
 lab_kernel_dir() { echo "$REPO"; }
-port_open() { case "$1" in 8000) [[ "${FX_KERNEL_UP:-1}" == 1 ]] ;; *) return 1 ;; esac; }
+port_open() { case "$1" in
+                8000) if [[ -n "${FX_OPEN_ASKS:-}" ]]; then
+                          # [Co-developed with claude code -- Adam]
+                          # open for the first FX_OPEN_ASKS asks of :8000, closed after; the asks come
+                          # from different subshells, so they are counted in a file
+                          local n; n=$(( $(cat "$REPO/port8000.asks" 2>/dev/null || echo 0) + 1 ))
+                          echo "$n" > "$REPO/port8000.asks"
+                          (( n <= FX_OPEN_ASKS ))
+                      else [[ "${FX_KERNEL_UP:-1}" == 1 ]]; fi ;;
+                *) return 1 ;; esac; }
 http_get_graph() { cat "$REPO/graph.json"; }
 http_get_flow_entries() { [[ "${FX_NO_TABLE:-0}" == 1 ]] || cat "$REPO/entries.json"; }
 lock_probe() { case "${FX_LOCKS:-free}" in
@@ -431,6 +440,27 @@ for what in "this plane cannot answer" "on P4 that is permanent" "what could not
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the 'none' row does not print '$what'" "$what" "$OUT"
 done
+set_windows 1
+mk_entries 9000
+
+section "9.7 🔴 a kernel port that closes after the row's own check: the locks were not asked"
+# [Co-developed with claude code -- Adam]
+# The row sees :8000 open and the report, a moment later, sees it closed and returns before it reads
+# the plane or probes a lock. No lock was asked, so the row must not say the locks WERE checked.
+# `ndt status --check` asks :8000 three times before the report's own ask: two rows of the status
+# report and the row's own check (counted by logging the caller of each ask of the stub). The stub
+# is therefore open for 3 asks and closed from the 4th, which is the report's.
+record ovs; set_windows 1; mk_entries 9000
+rm -f "$FIX/port8000.asks"
+OUT="$(FX_OPEN_ASKS=3 run_status --check)"; show_row "$OUT"
+rm -f "$FIX/port8000.asks"
+hasnt "🔴 9.7 premise: the row's own closed-port line is NOT printed (else this cell is not driving the case)" \
+      "NOT CHECKED -- :8000 is closed" "$OUT"
+has_line "9.7 closed mid-report: first line (1 question)"     "$ROW_FIRST" "$Q1" "$OUT"
+has_line "🔴 9.7 closed mid-report: the single line"            "" "$L_OTHER" "$OUT"
+has_line "🔴 9.7 closed mid-report: 3 of 3 NOT checked"         "" "$L_LOCKS_NO" "$OUT"
+hasnt "🔴 9.7 closed mid-report: never 'WERE checked'"          "the locks WERE checked" "$OUT"
+check "  9.7 closed mid-report: rc 0"                         "0" "$(rc_of "$OUT")"
 set_windows 1
 mk_entries 9000
 

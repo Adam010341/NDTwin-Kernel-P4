@@ -12903,6 +12903,7 @@ residue_report() {
         warn "the kernel is not up (:8000 closed) -- rules and locks CANNOT be checked."
         warn "this is not 'the lab is clean'. it is 'nobody asked'. (FIXED-ISSUES G-12)"
         RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+        RESIDUE_LOCKS_UNREAD=3   # [Co-developed with claude code -- Adam] no lock was probed
         return 0
     fi
     # Which plane's flow table this is. On P4 the answer decides everything below -- its
