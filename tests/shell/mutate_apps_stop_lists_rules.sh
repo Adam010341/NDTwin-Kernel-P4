@@ -626,29 +626,29 @@ m=$(mutant m55 "$NDT" \
 report "M55: the top branch does not mark the table unread" "$m" \
        "  each window says it was not checked, without counting it"
 
-# --- the NOT CHECKED row says the plane and the locks only when that is true ----------------
+# --- the NOT CHECKED row says what ndt cannot do on P4 and the state of the locks only when true ---
 # [Co-developed with claude code -- Adam]
-# The row blamed the plane and said "the locks WERE checked" under every NOT CHECKED. It now
+# The row gave the P4 explanation and said "the locks WERE checked" under every NOT CHECKED. It now
 # prints the P4 explanation only on P4, and says how many lock probes got no answer.
 m=$(mutant m56 "$NDT" \
     '           if [[ "$RESIDUE_PLANE" == p4 ]] && (( RESIDUE_UNDATABLE > 0 )); then' \
     '           if [[ "$RESIDUE_PLANE" != p4 ]] && (( RESIDUE_UNDATABLE > 0 )); then')
-report "M56: the row blames P4 on every plane but P4" "$m" \
-       "🔴 9.10 OVS, a rule with no duration_sec: the plane is not blamed" row
+report "M56: the row prints the P4 lines on every plane but P4" "$m" \
+       "🔴 9.10 OVS, a rule with no duration_sec: the P4 lines are not printed" row
 
 # The plane test is gone: the P4 explanation is printed on every plane.
 m=$(mutant m57 "$NDT" \
     '           if [[ "$RESIDUE_PLANE" == p4 ]] && (( RESIDUE_UNDATABLE > 0 )); then' \
     '           if true; then')
-report "M57: the row blames P4 on every plane" "$m" \
-       "🔴 9.1 OVS, unreadable table: the plane is not blamed" row
+report "M57: the row prints the P4 lines on every plane" "$m" \
+       "🔴 9.1 OVS, unreadable table: the P4 lines are not printed" row
 
 # The plane is read and never recorded, so P4 gets the line meant for the other planes.
 m=$(mutant m58 "$NDT" \
     '    RESIDUE_PLANE="$plane"' \
     '    :')
 report "M58: the plane the report read is never recorded" "$m" \
-       "🔴 9.3 P4: the plane line" row
+       "🔴 9.3 P4: the first P4 line" row
 
 # A lock probe with no answer is counted as blind but not as unread, so the row says the locks
 # were checked when none answered.
@@ -674,13 +674,13 @@ m=$(mutant m61 "$NDT" \
 report "M61: the row says the locks were checked even when some were not" "$m" \
        "🔴 9.4 OVS, locks unanswered: never 'WERE checked'" row
 
-# The plane is blamed whenever it is P4, also when no rule could not be dated and the report was
+# The P4 lines are printed whenever the plane is P4, also when no rule could not be dated and the report was
 # blind for another reason.
 m=$(mutant m62 "$NDT" \
     ' && (( RESIDUE_UNDATABLE > 0 )); then' \
     '; then')
-report "M62: the row blames P4 when no rule could not be dated" "$m" \
-       "🔴 9.8 P4, unreadable table: the plane is not blamed" row
+report "M62: the row prints the P4 lines when no rule could not be dated" "$m" \
+       "🔴 9.8 P4, unreadable table: the P4 lines are not printed" row
 
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.
