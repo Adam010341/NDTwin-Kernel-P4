@@ -858,13 +858,20 @@ check "  premise: ten rule lines are printed, five under each window" \
 check "🔴 two windows over the same 5 rows: the tally says 5, not 10" \
       "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$TWO")"
-ORPH_ONE="$(no_pidfile nsr; FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+# [Co-developed with claude code -- Adam]
+# The one-window state has no nsr log either: a log left behind would make nsr's window LOST, a
+# question not answerable, and rc 5 would then hold for any count of undatable rules.
+ORPH_ONE="$(no_pidfile nsr; rm -f "$FIX/.test_run/logs/app_nsr.log"; FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+check "  premise: one window and no LOST one, so the rc comes from the 5 undatable rules alone" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$ORPH_ONE")"
 started_ago nsr 600
 ORPH_TWO="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
 check "  'apps orphans' with two windows: still rc 5 (not checked)" "5" "$(rc_of "$ORPH_TWO")"
 check "  the same rc as with one window"                 "$(rc_of "$ORPH_ONE")" "$(rc_of "$ORPH_TWO")"
 VERD_ONE="$(printf '%s\n' "$ORPH_ONE" | bash "$V" - 2>&1; echo "VRC=$?")"
 VERD_TWO="$(printf '%s\n' "$ORPH_TWO" | bash "$V" - 2>&1; echo "VRC=$?")"
+has   "  the one-window verdict reads not_answerable=0"  "not_answerable=0" "$VERD_ONE"
 has   "🔴 the verdict's note carries the same 5"          "NOTE: 5 rule(s) could not be dated" "$VERD_TWO"
 hasnt "  and not 10"                                     "NOTE: 10 rule(s)" "$VERD_TWO"
 has   "  and its network field says 0/0/5"               "network=0/0/5" "$VERD_TWO"
@@ -913,6 +920,10 @@ check "  and two windows over the same three rows: still 3" \
 # Windows that list DIFFERENT undatable rows count their union. One table reading gives every
 # window the same undatable rows, so this needs the listing itself stubbed: nsr's window lists
 # A and B, te's lists B and C.
+# [Co-developed with claude code -- Adam]
+# The stub tells the windows apart by age, so both are dated right before the run: te's age must
+# not depend on how long the cases above took.
+started_ago te 600
 started_ago nsr 900
 UNION_STUB='residue_rule_lines() {
     local a="dpid=1 table=0 pri=1 match={} actions=[]  age=UNKNOWN (stub)"
@@ -976,10 +987,11 @@ check "  two windows over two identical dated rows and one other: 3" \
       "3 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$OUT")"
 
-# Windows that list DIFFERENT dated rows count their union. One table reading gives each window
-# the rows that fall in it, so this needs the listing itself stubbed: nsr's window lists A and B,
-# te's lists B and C. Both windows are re-dated right before the run, so the case does not depend
-# on how long the earlier sections took.
+# Windows that list DIFFERENT dated rows count their union. A real table could give the two windows
+# different rows too, if their edges differed; the listing is stubbed instead so that which rows
+# each window lists is fixed by the case, not by window edges and the wall clock: nsr's window
+# lists A and B, te's lists B and C. Both windows are re-dated right before the run, so the case
+# does not depend on how long the earlier sections took.
 started_ago te 600
 started_ago nsr 900
 DATED_UNION_STUB='residue_rule_lines() {
@@ -1066,6 +1078,37 @@ for body in '[1]' '{"a": 1}' '"x"'; do
     has   "  wrong shape $body: said at the top"         "$UNREAD_TOP" "$OUT"
 done
 
+# [Co-developed with claude code -- Adam]
+# The P4 plane over a table that is not JSON. The plane cannot be windowed, but that is not what
+# this report says: no table was read, so there is no "whole flow table" to announce.
+set_windows 1
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(FX_MN=14 FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+check "  premise (P4, not JSON): te's window is open"  "1" "$(grep -cE '^  te +window ' <<<"$OUT")"
+check "🔴 P4, a table that is not JSON: the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
+check "🔴 P4, a table that is not JSON: 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
+hasnt "🔴 P4, a table that is not JSON: no CANNOT WINDOW line" "CANNOT WINDOW" "$OUT"
+
+# [Co-developed with claude code -- Adam]
+# The table WAS read, and the per-window reader still answers UNREADABLE. The two readers share
+# one definition, so this cannot happen today; the fallback for it is driven here with the reader
+# stubbed. It is still one unread table: counted once, said in full under the first window and
+# by the short line under the second.
+mk_entries 300
+set_windows 2
+FALLBACK_STUB='residue_rule_lines() { cat >/dev/null; echo UNREADABLE; }'
+OUT="$(run_residue "$LOCKS_FREE
+$FALLBACK_STUB" nsr te)"
+after_window() { grep -A1 -m1 -E "^  $1 +window " <<<"$2" | tail -n +2; }   # <app> <output>
+check "  premise (fallback): both windows are open"     "2" "$(grep -cE '^  (te|nsr) +window ' <<<"$OUT")"
+check "🔴 a reader that answers UNREADABLE over a read table, two windows: 1 question" \
+      "$ONE_Q" "$(tally_of "$OUT")"
+check "🔴 the first window prints the unreadable line" "yes" \
+      "$(grep -qF "$UNREAD_TOP" <<<"$(after_window nsr "$OUT")" && echo yes || echo "no: $(after_window nsr "$OUT")")"
+check "🔴 the second window prints the short 'see above' line" "yes" \
+      "$(grep -qF 'the flow table could not be read (see above)' <<<"$(after_window te "$OUT")" && echo yes || echo "no: $(after_window te "$OUT")")"
+check "  and the unreadable line is printed once"        "1" "$(grep -cF "$UNREAD_TOP" <<<"$OUT")"
+
 # One definition: flow_table_rows and residue_rule_lines call the same bodies unreadable, and
 # residue_rule_lines never lets a traceback through -- on P4 either, where it does not walk the
 # table to find the plane blind.
@@ -1130,6 +1173,67 @@ has   "  premise: te's window is LOST"                   "the window is LOST" "$
 check "🔴 a LOST window and an unreadable table: 2 questions, one each" \
       "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 2 question(s) not answerable" "$(tally_of "$OUT")"
 rm -f "$FIX/.test_run/logs/app_te.log"
+set_windows 0
+mk_entries 300
+started_ago te 600
+
+# ==========================================================================================
+section "5S. 'ndt apps stop' over two apps: each rule and each unread table is counted once"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# `apps stop` dates its targets before it stops them and hands those windows to the report, so
+# its tally comes from a path `apps orphans` does not take. Two apps whose processes are gone and
+# whose windows are open; the stub removes the pidfile the way a verified stop does. The stop's
+# exit code is about stopping, so it must be the code the same stop gives over an empty table.
+stop_two() {   # -> `ndt apps stop nsr te` output + RC=
+    set_windows 2
+    bash -c "source '$NDT' >/dev/null 2>&1
+$STUBS
+$LOCKS_FREE
+app_stop() { rm -f \"\$REPO/.test_run/pids/app_\$1.pid\"; info \"stopped \$1\"; return 0; }
+cmd_apps stop nsr te
+echo \"RC=\$?\"" 2>&1
+}
+printf '[]' > "$FIX/entries.json"
+OUT="$(stop_two)"
+STOP_EMPTY_RC="$(rc_of "$OUT")"
+check "  premise (stop): over an empty table both windows are dated and the tally is all zero" "2 yes" \
+      "$(grep -cE '^  (te|nsr) +window .*-> now' <<<"$OUT") $([[ "$(tally_of "$OUT")" == "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" ]] && echo yes || echo no)"
+python3 - "$FIX/entries.json" <<'PY'
+import json, sys
+def row(pri, acts, dur):
+    r = {"actions": acts, "byte_count": 0, "cookie": 0, "duration_nsec": 91000000, "flags": 0,
+         "hard_timeout": 0, "idle_timeout": 0, "length": 96, "match": {"in_port": 1},
+         "packet_count": 0, "priority": pri, "table_id": 0}
+    if dur is not None:
+        r["duration_sec"] = dur
+    return r
+json.dump([{"dpid": 1, "flows": {"1": [row(20, ["OUTPUT:2"], None), row(10, ["OUTPUT:1"], 9000)]}}],
+          open(sys.argv[1], "w"))
+PY
+OUT="$(stop_two)"
+check "  premise (stop): each window lists the one undatable rule" \
+      "2" "$(grep -c '1 rule(s) listed: 0 dated inside the window,' <<<"$OUT")"
+check "🔴 stop, two windows over one undatable rule: the tally says 1" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 1 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+check "  stop, one undatable rule: the rc of the same stop over an empty table" "$STOP_EMPTY_RC" "$(rc_of "$OUT")"
+mk_entries 300
+OUT="$(stop_two)"
+check "  premise (stop): each window lists the one dated rule" \
+      "2" "$(grep -c '1 rule(s) listed: 1 dated inside the window,' <<<"$OUT")"
+check "🔴 stop, two overlapping windows over one dated rule: the tally says 1" \
+      "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+check "  stop, one dated rule: the rc of the same stop over an empty table" "$STOP_EMPTY_RC" "$(rc_of "$OUT")"
+for body in 'not json at all' '[1]'; do
+    printf '%s' "$body" > "$FIX/entries.json"
+    OUT="$(stop_two)"
+    check "  premise (stop, $body): both windows are dated" "2" "$(grep -cE '^  (te|nsr) +window ' <<<"$OUT")"
+    check "🔴 stop, two windows over the unreadable table $body: the tally says 1 question" \
+          "$ONE_Q" "$(tally_of "$OUT")"
+    check "  stop, unreadable $body: the rc of the same stop over an empty table" "$STOP_EMPTY_RC" "$(rc_of "$OUT")"
+done
 set_windows 0
 mk_entries 300
 started_ago te 600

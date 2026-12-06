@@ -582,6 +582,50 @@ m=$(mutant m50 "$NDT" \
 report "M50: --check's row reads an unread table with no window as 'none'" "$m" \
        "🔴 a table that is not JSON, 0 window(s): never 'asked, not assumed'" row
 
+# --- the per-window bookkeeping the two counts rest on ---------------------------------------
+# [Co-developed with claude code -- Adam]
+# A rule is its line numbered among identical lines of the same window. Without the reset, the
+# second window numbers its identical rows after the first window's, so one rule becomes two.
+m=$(mutant m51 "$NDT" \
+    '        n_rules=0; n_unk=0; w_undated=(); w_occ=()' \
+    '        n_rules=0; n_unk=0; w_undated=()')
+report "M51: identical rows keep their numbers across windows" "$m" \
+       "  and two windows over the same three rows: still 3"
+
+# Only the first window that lists a dated rule is counted.
+m=$(mutant m52 "$NDT" \
+    '            for line in ${w_dated[@]+"${w_dated[@]}"}; do dated_seen[$line]=1; done' \
+    '            (( ${#dated_seen[@]} )) || for line in ${w_dated[@]+"${w_dated[@]}"}; do dated_seen[$line]=1; done')
+report "M52: dated rules are counted from the first window only" "$m" \
+       "🔴 windows listing dated {A,B} and {B,C} count 3, not 4"
+
+# Only the first window that lists an undatable rule is counted.
+m=$(mutant m53 "$NDT" \
+    '            for line in ${w_undated[@]+"${w_undated[@]}"}; do undated_seen[$line]=1; done' \
+    '            (( ${#undated_seen[@]} )) || for line in ${w_undated[@]+"${w_undated[@]}"}; do undated_seen[$line]=1; done')
+report "M53: undatable rules are counted from the first window only" "$m" \
+       "🔴 windows listing {A,B} and {B,C} count 3, not 4"
+
+# A window under a table already called unreadable asks the per-window reader anyway, and the
+# fallback counts the same table again.
+m=$(mutant m54 "$NDT" \
+    '            warn "      the flow table could not be read (see above) -- no rule is checked against this window"
+            continue' \
+    '            warn "      the flow table could not be read (see above) -- no rule is checked against this window"')
+report "M54: the fallback counts a table already counted as unread" "$m" \
+       "🔴 a reader that answers UNREADABLE over a read table, two windows: 1 question"
+
+# The top says the table is unreadable but does not mark it, so the first window asks the
+# per-window reader about it and prints the unreadable line instead of the short one.
+m=$(mutant m55 "$NDT" \
+    '            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            table_unread=1
+        fi' \
+    '            RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+        fi')
+report "M55: the top branch does not mark the table unread" "$m" \
+       "  each window says it was not checked, without counting it"
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
