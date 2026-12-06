@@ -340,6 +340,100 @@ done
 set_windows 1
 mk_entries 9000
 
+section "9. 🔴 the NOT CHECKED row names the plane and the locks only when that is true"
+# [Co-developed with claude code -- Adam]
+# The row used to print, under every NOT CHECKED, that the plane cannot answer, that this is
+# permanent on P4, and that the locks WERE checked. An OVS fabric with an unreadable table or a
+# lost window is not a P4 fabric, and a lock probe that got no answer is not a lock that was
+# checked. Whole lines are compared: a substring of a longer line would pass for the wrong text.
+has_line() {   # <name> <first column> <text> <output> -- one whole line of the row
+    local want; want="$(printf '  %-14s %s' "$2" "$3")"
+    grep -qxF -- "$want" <<<"$4" && t_ok "$1" || t_bad "$1" "no whole line [$want]"
+}
+show_row() {   # <output> -- the rules-in-window row as printed, for the log
+    awk '/^  rules-in-window /{p=1; print "    row| " $0; next}
+         p && /^                 /{print "    row| " $0; next} {p=0}' <<<"$1"
+}
+L_PLANE1="this is not 'the network is clean'; it is 'this plane cannot answer'."
+L_PLANE2="on P4 that is permanent: its flow stats carry no install time."
+L_OTHER="this is not 'the network is clean'. what could not be answered:  ndt apps orphans"
+L_LOCKS_OK="the locks WERE checked: 0 held.  details:  ndt apps orphans"
+L_LOCKS_NO="3 of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
+ROW_FIRST="rules-in-window"
+Q1="NOT CHECKED: 0 rule(s) could not be dated, 1 question(s) unanswerable"
+
+# 9.1 OVS, a table that is not JSON
+record ovs; set_windows 1
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(run_status --check)"; show_row "$OUT"
+has_line "9.1 OVS, unreadable table: first line unchanged"  "$ROW_FIRST" "$Q1" "$OUT"
+has_line "🔴 9.1 OVS, unreadable table: the single line"      "" "$L_OTHER" "$OUT"
+hasnt "🔴 9.1 OVS, unreadable table: the plane is not blamed" "this plane cannot answer" "$OUT"
+hasnt "🔴 9.1 OVS, unreadable table: nothing about P4"        "on P4" "$OUT"
+has_line "9.1 OVS, unreadable table: every lock answered"   "" "$L_LOCKS_OK" "$OUT"
+check "  9.1 OVS, unreadable table: rc 0, as before"        "0" "$(rc_of "$OUT")"
+
+# 9.2 OVS, a readable table and an app whose window is LOST (a log, no pidfile)
+set_windows 0
+printf 'the app wrote this\n' > "$FIX/.test_run/logs/app_te.log"
+mk_entries 9000
+OUT="$(run_status --check)"; show_row "$OUT"
+has_line "9.2 OVS, a LOST window: first line (1 question)"  "$ROW_FIRST" "$Q1" "$OUT"
+has_line "🔴 9.2 OVS, a LOST window: the single line"         "" "$L_OTHER" "$OUT"
+hasnt "🔴 9.2 OVS, a LOST window: the plane is not blamed"    "this plane cannot answer" "$OUT"
+hasnt "🔴 9.2 OVS, a LOST window: nothing about P4"           "on P4" "$OUT"
+has_line "9.2 OVS, a LOST window: every lock answered"      "" "$L_LOCKS_OK" "$OUT"
+check "  9.2 OVS, a LOST window: rc 0, as before"           "0" "$(rc_of "$OUT")"
+
+# 9.3 P4 with an app window: the P4 lines, and not the single line
+record p4; set_windows 1; mk_entries 9000
+OUT="$(FX_PLANE=p4 run_status --check)"; show_row "$OUT"
+has_line "9.3 P4: first line"                               "$ROW_FIRST" "NOT CHECKED: 2 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
+has_line "🔴 9.3 P4: the plane line"                          "" "$L_PLANE1" "$OUT"
+has_line "🔴 9.3 P4: the permanence line"                     "" "$L_PLANE2" "$OUT"
+hasnt "🔴 9.3 P4: not the single line"                        "what could not be answered" "$OUT"
+has_line "9.3 P4: every lock answered"                      "" "$L_LOCKS_OK" "$OUT"
+check "  9.3 P4: rc 0"                                      "0" "$(rc_of "$OUT")"
+
+# 9.4 OVS, a readable table, and lock probes that get no answer
+record ovs; set_windows 1; mk_entries 9000
+OUT="$(FX_LOCKS=blind run_status --check)"; show_row "$OUT"
+has_line "9.4 OVS, locks unanswered: first line says 3"     "$ROW_FIRST" "NOT CHECKED: 0 rule(s) could not be dated, 3 question(s) unanswerable" "$OUT"
+has_line "🔴 9.4 OVS, locks unanswered: 3 of 3 NOT checked"   "" "$L_LOCKS_NO" "$OUT"
+hasnt "🔴 9.4 OVS, locks unanswered: never 'WERE checked'"    "the locks WERE checked" "$OUT"
+has_line "9.4 OVS, locks unanswered: the single line"       "" "$L_OTHER" "$OUT"
+hasnt "  9.4 OVS, locks unanswered: nothing about P4"       "on P4" "$OUT"
+check "  9.4 OVS, locks unanswered: rc 0"                   "0" "$(rc_of "$OUT")"
+
+# 9.5 P4 and lock probes that get no answer: both explanations together
+record p4
+OUT="$(FX_PLANE=p4 FX_LOCKS=blind run_status --check)"; show_row "$OUT"
+has_line "9.5 P4, locks unanswered: first line"             "$ROW_FIRST" "NOT CHECKED: 2 rule(s) could not be dated, 3 question(s) unanswerable" "$OUT"
+has_line "🔴 9.5 P4, locks unanswered: the plane line"        "" "$L_PLANE1" "$OUT"
+has_line "🔴 9.5 P4, locks unanswered: the permanence line"   "" "$L_PLANE2" "$OUT"
+has_line "🔴 9.5 P4, locks unanswered: 3 of 3 NOT checked"    "" "$L_LOCKS_NO" "$OUT"
+hasnt "🔴 9.5 P4, locks unanswered: never 'WERE checked'"     "the locks WERE checked" "$OUT"
+check "  9.5 P4, locks unanswered: rc 0"                    "0" "$(rc_of "$OUT")"
+record ovs
+
+# 9.6 controls: a row that is not NOT CHECKED prints none of the explanation lines
+mk_entries 300; set_windows 1
+OUT="$(run_status --check)"; show_row "$OUT"
+has   "  9.6 control: the rc-4 row is the red one"          "1 rule(s) inside an app window" "$OUT"
+for what in "this plane cannot answer" "on P4 that is permanent" "what could not be answered" \
+            "the locks WERE checked" "could NOT be checked"; do
+    hasnt "🔴 9.6 control: the rc-4 row does not print '$what'" "$what" "$OUT"
+done
+mk_entries 9000; set_windows 0
+OUT="$(run_status --check)"; show_row "$OUT"
+has   "  9.6 control: the 'none' row is the clean one"      "rules-in-window none" "$OUT"
+for what in "this plane cannot answer" "on P4 that is permanent" "what could not be answered" \
+            "the locks WERE checked" "could NOT be checked"; do
+    hasnt "🔴 9.6 control: the 'none' row does not print '$what'" "$what" "$OUT"
+done
+set_windows 1
+mk_entries 9000
+
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST
 # `echo "..."` out of every suite's SOURCE and requires it to render a count the scorer in

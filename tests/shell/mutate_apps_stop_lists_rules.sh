@@ -626,6 +626,41 @@ m=$(mutant m55 "$NDT" \
 report "M55: the top branch does not mark the table unread" "$m" \
        "  each window says it was not checked, without counting it"
 
+# --- the NOT CHECKED row says the plane and the locks only when that is true ----------------
+# [Co-developed with claude code -- Adam]
+# The row blamed the plane and said "the locks WERE checked" under every NOT CHECKED. It now
+# prints the P4 explanation only on P4, and says how many lock probes got no answer.
+m=$(mutant m56 "$NDT" \
+    '           if [[ "$RESIDUE_PLANE" == p4 ]]; then' \
+    '           if [[ "$RESIDUE_PLANE" != p4 ]]; then')
+report "M56: the row blames P4 on every plane but P4" "$m" \
+       "🔴 9.1 OVS, unreadable table: the plane is not blamed" row
+
+# The plane test is gone: the P4 explanation is printed on every plane.
+m=$(mutant m57 "$NDT" \
+    '           if [[ "$RESIDUE_PLANE" == p4 ]]; then' \
+    '           if true; then')
+report "M57: the row blames P4 on every plane" "$m" \
+       "🔴 9.1 OVS, unreadable table: the plane is not blamed" row
+
+# The plane is read and never recorded, so P4 gets the line meant for the other planes.
+m=$(mutant m58 "$NDT" \
+    '    RESIDUE_PLANE="$plane"' \
+    '    :')
+report "M58: the plane the report read is never recorded" "$m" \
+       "🔴 9.3 P4: the plane line" row
+
+# A lock probe with no answer is counted as blind but not as unread, so the row says the locks
+# were checked when none answered.
+m=$(mutant m59 "$NDT" \
+    '                      RESIDUE_LOCKS_UNREAD=$(( RESIDUE_LOCKS_UNREAD + 1 ))' \
+    '                      :')
+report "M59: an unanswered lock probe is never counted as unread" "$m" \
+       "🔴 9.4 OVS, locks unanswered: 3 of 3 NOT checked" row
+
+# Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
+# The suite runs one report per shell, so no cell can see a value left over from an earlier report.
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
