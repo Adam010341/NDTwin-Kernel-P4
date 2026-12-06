@@ -12742,6 +12742,15 @@ RESIDUE_UNKNOWABLE_APPS=""
 # like a window that excluded something.
 RESIDUE_EMPTY_TABLE=0
 RESIDUE_TABLE_ROWS=""
+# [Co-developed with claude code -- Adam]
+# Two facts about HOW the report was blind, kept for the NOT CHECKED row: the row must not blame
+# the plane when the plane was fine, nor say the locks were checked when a probe got no answer.
+# They change no count and no exit code.
+#   RESIDUE_PLANE         the data plane the report read ("" if it returned before reading it)
+#   RESIDUE_LOCKS_UNREAD  how many of the three lock probes got no answer; 3 as well when the
+#                         report returned before sending any probe
+RESIDUE_PLANE=""
+RESIDUE_LOCKS_UNREAD=0
 
 # RESIDUE_WINDOW[<app>] -- a window START read before something destroyed the record it came
 # from. Filled only by `cmd_apps stop`; empty for every other caller.
@@ -12819,8 +12828,21 @@ status_residue_row() {
            printf '  %-14s %s\n' "" "listed by:  ndt apps orphans      (nothing deletes them)"
            STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_RULES rule(s) installed inside an app's window and $RESIDUE_LOCKS held lock(s) -- 'ndt apps orphans' lists them (G-12)") ;;
         5) printf '  %-14s %s\n' "rules-in-window" "${Y}NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $RESIDUE_BLIND question(s) unanswerable${N}"
-           printf '  %-14s %s\n' "" "this is not 'the network is clean'; it is 'this plane cannot answer'."
-           printf '  %-14s %s\n' "" "on P4 that is permanent: its flow stats carry no install time."
+           # [Co-developed with claude code -- Adam]
+           # The reason is stated only where it is true: the P4 lines are printed only on P4 and
+           # only when a rule could not be dated (on P4 ndt dates no rule: it reads every P4
+           # entry as age unknown, the limit KNOWN-ISSUES documents), and the locks are said to
+           # be checked only when every probe answered.
+           if [[ "$RESIDUE_PLANE" == p4 ]] && (( RESIDUE_UNDATABLE > 0 )); then
+               printf '  %-14s %s\n' "" "this is not 'the network is clean': on P4, ndt cannot tell when a rule was installed."
+               printf '  %-14s %s\n' "" "that is so on every P4 fabric. to find leftover rules there, read the switch tables."
+           else
+               printf '  %-14s %s\n' "" "this is not 'the network is clean'. what was not checked, and why:  ndt apps orphans"
+           fi
+           if (( RESIDUE_LOCKS_UNREAD > 0 )); then
+               printf '  %-14s %s\n' "" "$RESIDUE_LOCKS_UNREAD of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
+           fi
+           (( RESIDUE_LOCKS_UNREAD == 0 )) &&
            printf '  %-14s %s\n' "" "the locks WERE checked: $RESIDUE_LOCKS held.  details:  ndt apps orphans" ;;
         *) printf '  %-14s %s\n' "rules-in-window" "none -- 0 rule(s) in any app window, 0 lock(s) held (asked, not assumed)" ;;
     esac
@@ -12877,18 +12899,21 @@ residue_report() {
     RESIDUE_RULES=0; RESIDUE_LOCKS=0; RESIDUE_UNDATABLE=0; RESIDUE_BLIND=0
     RESIDUE_UNKNOWABLE=0; RESIDUE_UNKNOWABLE_APPS=""
     RESIDUE_EMPTY_TABLE=0; RESIDUE_TABLE_ROWS=""
+    RESIDUE_PLANE=""; RESIDUE_LOCKS_UNREAD=0
 
     say "rules-in-window (nothing below is deleted)"
     if ! port_open 8000; then
         warn "the kernel is not up (:8000 closed) -- rules and locks CANNOT be checked."
         warn "this is not 'the lab is clean'. it is 'nobody asked'. (FIXED-ISSUES G-12)"
         RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+        RESIDUE_LOCKS_UNREAD=3   # [Co-developed with claude code -- Adam] no lock was probed
         return 0
     fi
     # Which plane's flow table this is. On P4 the answer decides everything below -- its
     # stats are synthesised and have no time axis -- so it is read once, here, and passed down.
     plane="$(live_dataplane_kind)"
     entries="$(http_get_flow_entries)"
+    RESIDUE_PLANE="$plane"
     # [Co-developed with claude code -- Adam]
     # 🔴 THE REPORT'S ONE CLOCK READ, taken after the table. Every age below is measured against
     # it: a rule's (`now - duration_sec`) and a live app's (`now - etimes`: app_started_at is
@@ -12979,6 +13004,7 @@ residue_report() {
                 n_locks=$(( n_locks + 1 )) ;;
             free)     info "  lock  $t free" ;;
             *)        warn "  lock  $t NOT CHECKED (${lock#unknown })"
+                      RESIDUE_LOCKS_UNREAD=$(( RESIDUE_LOCKS_UNREAD + 1 ))
                       RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 )) ;;
         esac
     done

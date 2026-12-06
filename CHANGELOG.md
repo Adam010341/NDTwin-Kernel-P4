@@ -592,6 +592,24 @@ repository.
   `tools/test_workflow/orphans_verdict.sh` keeps its rule: it reports the question as a `NOTE`
   and its verdict word does not change. Seen with the test fixtures; not run on a live fabric,
   and whether a kernel serves such a body is not known. (#186)
+- The `NOT CHECKED: N rule(s) could not be dated, ...` row of `ndt status --check` said things that
+  could be false. Under every such row it printed `this is not 'the network is clean'; it is 'this
+  plane cannot answer'.` and `on P4 that is permanent: its flow stats carry no install time.`. So
+  on an Open vSwitch fabric with a flow table it could not read, or with an app whose window was
+  lost, it blamed the plane and talked about P4. On P4 it told the reader that the flow
+  statistics carry no install time; the P4 proxy does record one for the rules it installs, and
+  it is `ndt` that does not use it (`doc/KNOWN-ISSUES.md`, "On P4, `ndt` cannot tell when a rule
+  was installed"). The row also always printed `the locks WERE checked`, even when a lock probe
+  got no answer. The two P4 lines are now printed only on the P4 plane when a rule could not be
+  dated, and they say what `ndt` cannot do: `this is not 'the network is clean': on P4, ndt
+  cannot tell when a rule was installed.` and `that is so on every P4 fabric. to find leftover
+  rules there, read the switch tables.`. In every other case the row prints `this is not 'the
+  network is clean'. what was not checked, and why:  ndt apps orphans`, which points at the
+  command that lists what was not checked. When every lock probe answered it still says `the
+  locks WERE checked: N held`; when some did not, including when the kernel port closed during
+  the report, it says `N of 3 lock(s) could NOT be checked` instead. The first line of the row,
+  the counts, the problem list and every exit code are unchanged. Seen with the test fixtures;
+  not run on a live fabric. (#189)
 
 #### P4 proxy
 
