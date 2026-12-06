@@ -304,7 +304,7 @@ repository.
   what was run on a live fabric on 2026-12-05, in place of the note that they had not been. (#182)
 - The user guide's troubleshooting row for a control-plane wait that runs out, and the entry
   for it below, now state what was run on a live fabric on 2026-12-06, in place of the note
-  that it had not been.
+  that it had not been. (#191)
 
 ### Fixed
 
