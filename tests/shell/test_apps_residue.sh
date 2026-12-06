@@ -861,7 +861,8 @@ check "🔴 two windows over the same 5 rows: the tally says 5, not 10" \
 # [Co-developed with claude code -- Adam]
 # The one-window state has no nsr log either: a log left behind would make nsr's window LOST, a
 # question not answerable, and rc 5 would then hold for any count of undatable rules.
-ORPH_ONE="$(no_pidfile nsr; rm -f "$FIX/.test_run/logs/app_nsr.log"; FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+no_pidfile nsr; rm -f "$FIX/.test_run/logs/app_nsr.log"
+ORPH_ONE="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
 check "  premise: one window and no LOST one, so the rc comes from the 5 undatable rules alone" \
       "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$ORPH_ONE")"
@@ -1088,12 +1089,13 @@ check "  premise (P4, not JSON): te's window is open"  "1" "$(grep -cE '^  te +w
 check "🔴 P4, a table that is not JSON: the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
 check "🔴 P4, a table that is not JSON: 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
 hasnt "🔴 P4, a table that is not JSON: no CANNOT WINDOW line" "CANNOT WINDOW" "$OUT"
+hasnt "🔴 P4, a table that is not JSON: no window reads as empty" "no flow entry arrived" "$OUT"
 
 # [Co-developed with claude code -- Adam]
 # The table WAS read, and the per-window reader still answers UNREADABLE. The two readers share
-# one definition, so this cannot happen today; the fallback for it is driven here with the reader
-# stubbed. It is still one unread table: counted once, said in full under the first window and
-# by the short line under the second.
+# one definition, so with the current readers this cannot happen; the fallback for it is driven
+# here with the reader stubbed. It is still one unread table: counted once, said in full under
+# the first window and by the short line under the second.
 mk_entries 300
 set_windows 2
 FALLBACK_STUB='residue_rule_lines() { cat >/dev/null; echo UNREADABLE; }'
@@ -1190,13 +1192,17 @@ stop_two() {   # -> `ndt apps stop nsr te` output + RC=
     bash -c "source '$NDT' >/dev/null 2>&1
 $STUBS
 $LOCKS_FREE
-app_stop() { rm -f \"\$REPO/.test_run/pids/app_\$1.pid\"; info \"stopped \$1\"; return 0; }
+app_stop() { rm -f \"\$(app_pidfile \"\$1\")\"; info \"stopped \$1\"; return 0; }
 cmd_apps stop nsr te
 echo \"RC=\$?\"" 2>&1
 }
 printf '[]' > "$FIX/entries.json"
 OUT="$(stop_two)"
 STOP_EMPTY_RC="$(rc_of "$OUT")"
+# [Co-developed with claude code -- Adam]
+# Both apps are stopped (the stub returns 0 for each) and none fails, so cmd_apps returns 0. The
+# checks below compare the other stops with this one; this makes the number itself a check.
+check "🔴 stop over an empty table: the rc is 0 (both apps stopped, none failed)" "0" "$STOP_EMPTY_RC"
 check "  premise (stop): over an empty table both windows are dated and the tally is all zero" "2 yes" \
       "$(grep -cE '^  (te|nsr) +window .*-> now' <<<"$OUT") $([[ "$(tally_of "$OUT")" == "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" ]] && echo yes || echo no)"
 python3 - "$FIX/entries.json" <<'PY'
