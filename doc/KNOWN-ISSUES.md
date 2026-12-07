@@ -843,8 +843,8 @@ section 3). At the default rate, one sample a second on average is 256 packets a
 2.9 Mbit/s with 1,400-byte frames; a link carrying fewer packets than that reads 0 in some seconds,
 and the fewer it carries, the more often it does. In the run recorded under F-19, 22 of 42 reads of
 a switch's link to a host were 0 while about 1 Mbit/s was being sent into the port. An earlier
-measurement on an OVS fabric, in 2026-08, found no loaded host link reading 0, but each figure there
-was a total over a whole measurement window; it does not show that a single read cannot be 0.
+measurement on an OVS fabric, in 2026-08, found no loaded host link reading 0; it does not show that
+a single read cannot be 0.
 
 ### F-bmv2 The software switch forwards at a limited packet rate
 
