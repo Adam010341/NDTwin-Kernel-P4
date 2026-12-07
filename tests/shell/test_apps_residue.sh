@@ -49,8 +49,14 @@ hasnt() { grep -qF -- "$2" <<<"$3" && t_bad "$1" "unexpected '$2' in the output"
 section() { printf '\n%s\n' "$1"; }
 
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/ndt-residue-XXXXXX")"
-DECOYS=""   # pids of the decoy app processes below, killed on any exit
-trap 'for _p in $DECOYS; do kill -KILL "$_p" 2>/dev/null; done; rm -rf "$FIX"' EXIT
+# [Co-developed with claude code -- Adam]
+# The decoy app processes of 5P and 5R are listed as <pid>@<argv0> and ended on any exit. A pid
+# is ended only while its argv0 is still the decoy's: one that is gone, or that now runs another
+# program, is left alone.
+DECOYS=""
+decoy_is() { [[ "$(tr '\0' '\n' 2>/dev/null < "/proc/$1/cmdline" | head -1)" == "$2" ]]; }   # <pid> <argv0>
+decoy_kill() { decoy_is "$1" "$2" && kill -KILL "$1" 2>/dev/null; return 0; }               # <pid> <argv0>
+trap 'for _d in $DECOYS; do decoy_kill "${_d%%@*}" "${_d#*@}"; done; rm -rf "$FIX"' EXIT
 mkdir -p "$FIX/.test_run/pids" "$FIX/.test_run/logs"
 
 # The flow table, in the shape /ndt/get_switch_openflow_table_entries returns (API doc §5).
@@ -869,21 +875,25 @@ no_pidfile nsr; rm -f "$FIX/.test_run/logs/app_nsr.log"
 # that this checkout's real scan does claim runs beside it, so a scan that went around the seam
 # would open a second window and fail the window count below.
 NO_SCAN='app_ps_snapshot() { :; }'
-decoy_start() {   # <argv0> -> DECOY_PID: a sleeping process with that argv, its cwd in REPO
+DECOY_TE_ARGV="/nonexistent/NDT-TEST-FIXTURE/Traffic-engineering-App.py"
+DECOY_NSR_ARGV="/nonexistent/NDT-TEST-FIXTURE/network_state_recorder.py"
+decoy_start() {   # <app> <argv0> -> DECOY_PID: a sleeping process with that argv, its cwd in REPO
     local _i
-    ( cd "$FIX" && exec -a "$1" sleep 300 ) >/dev/null 2>&1 </dev/null &
+    ( cd "$FIX" && exec -a "$2" sleep 120 ) >/dev/null 2>&1 </dev/null &
     DECOY_PID=$!
-    DECOYS="$DECOYS $DECOY_PID"
-    for _i in {1..300}; do
-        [[ "$(tr '\0' '\n' 2>/dev/null < "/proc/$DECOY_PID/cmdline" | head -1)" == "$1" ]] && return 0
-        sleep 0.01
+    DECOYS="$DECOYS $DECOY_PID@$2"
+    for _i in {1..300}; do              # up to 30 s for the exec to land
+        decoy_is "$DECOY_PID" "$2" && break
+        sleep 0.1
     done
-    return 1
+    check "  premise: the decoy $1 runs with its argv" "yes" \
+          "$(decoy_is "$DECOY_PID" "$2" && echo yes || echo "no: pid $DECOY_PID never took $2")"
 }
-decoy_stop() {   # <pid> -- killed by pid, reaped, and dropped from the exit trap's list
-    local p keep=""
-    kill -KILL "$1" 2>/dev/null; wait "$1" 2>/dev/null
-    for p in $DECOYS; do [[ "$p" == "$1" ]] || keep="$keep $p"; done
+decoy_alive() { decoy_is "$1" "$2" && echo yes || echo "no: pid $1 is not $2"; }   # <pid> <argv0>
+decoy_stop() {   # <pid> <argv0> -- ended if it is still the decoy, reaped, dropped from the trap's list
+    local d keep=""
+    decoy_kill "$1" "$2"; wait "$1" 2>/dev/null
+    for d in $DECOYS; do [[ "${d%%@*}" == "$1" ]] || keep="$keep $d"; done
     DECOYS="$keep"
     return 0
 }
@@ -896,7 +906,7 @@ echo \" \${APP_SCAN_HERE[*]} \"" 2>/dev/null)"
     [[ "$found" == *" $2 "* ]] && echo yes || echo "no: [$found]"
 }
 window_lines() { grep -cE '^  [a-z]+ +window ' <<<"$1"; }
-decoy_start "/nonexistent/NDT-TEST-FIXTURE/network_state_recorder.py"; NSR_DECOY=$DECOY_PID
+decoy_start nsr "$DECOY_NSR_ARGV"; NSR_DECOY=$DECOY_PID
 check "  premise: the real scan claims the decoy nsr" "yes" "$(scan_claims nsr "$NSR_DECOY")"
 ORPH_ONE="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE" "$NO_SCAN")"
 check "  premise: one window only, te's, with a decoy nsr running" "1" "$(window_lines "$ORPH_ONE")"
@@ -905,7 +915,9 @@ check "  premise: one window and no LOST one, so the rc comes from the 5 undatab
       "$(tally_of "$ORPH_ONE")"
 started_ago nsr 600
 ORPH_TWO="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE" "$NO_SCAN")"
-decoy_stop "$NSR_DECOY"
+check "  premise: the decoy nsr was alive to the end of the one-window state" "yes" \
+      "$(decoy_alive "$NSR_DECOY" "$DECOY_NSR_ARGV")"
+decoy_stop "$NSR_DECOY" "$DECOY_NSR_ARGV"
 check "  'apps orphans' with two windows: still rc 5 (not checked)" "5" "$(rc_of "$ORPH_TWO")"
 check "  the same rc as with one window"                 "$(rc_of "$ORPH_ONE")" "$(rc_of "$ORPH_TWO")"
 VERD_ONE="$(printf '%s\n' "$ORPH_ONE" | bash "$V" - 2>&1; echo "VRC=$?")"
@@ -1078,8 +1090,8 @@ ONE_Q="0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be 
 # the whole section, so a report that reached the scan some other way would open their windows.
 FREE_NO_SCAN="$LOCKS_FREE
 $NO_SCAN"
-decoy_start "/nonexistent/NDT-TEST-FIXTURE/Traffic-engineering-App.py"; TE_DECOY=$DECOY_PID
-decoy_start "/nonexistent/NDT-TEST-FIXTURE/network_state_recorder.py"; NSR_DECOY=$DECOY_PID
+decoy_start te "$DECOY_TE_ARGV"; TE_DECOY=$DECOY_PID
+decoy_start nsr "$DECOY_NSR_ARGV"; NSR_DECOY=$DECOY_PID
 check "  premise: the real scan claims the decoy te and the decoy nsr" "yes yes" \
       "$(scan_claims te "$TE_DECOY") $(scan_claims nsr "$NSR_DECOY")"
 for n in 0 1 2; do
@@ -1225,7 +1237,9 @@ has   "  premise: te's window is LOST"                   "the window is LOST" "$
 check "🔴 a LOST window and an unreadable table: 2 questions, one each" \
       "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 2 question(s) not answerable" "$(tally_of "$OUT")"
 rm -f "$FIX/.test_run/logs/app_te.log"
-decoy_stop "$TE_DECOY"; decoy_stop "$NSR_DECOY"
+check "  premise: the decoy te and the decoy nsr were alive to the end of the section" "yes yes" \
+      "$(decoy_alive "$TE_DECOY" "$DECOY_TE_ARGV") $(decoy_alive "$NSR_DECOY" "$DECOY_NSR_ARGV")"
+decoy_stop "$TE_DECOY" "$DECOY_TE_ARGV"; decoy_stop "$NSR_DECOY" "$DECOY_NSR_ARGV"
 set_windows 0
 mk_entries 300
 started_ago te 600

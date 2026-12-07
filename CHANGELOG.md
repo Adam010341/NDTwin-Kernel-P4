@@ -262,6 +262,12 @@ repository.
   form other than the one that was removed. (#183)
 - When CI's Python unit tests fail, the run keeps the full log of every suite and the lane's own
   output as an artifact for 14 days (`python-unit-test-logs-…`); a green run uploads nothing. (#193)
+- In the app-residue suite (`tests/shell/test_apps_residue.sh`), the cases of a flow table that
+  could not be read and of a single app window over a P4 table no longer depend on which apps run
+  on the machine: the suite answers the scan for running apps there, and decoy app processes that
+  the real scan does find run beside those cases to show it. The suite also checks that
+  `ndt apps stop` over a flow table it could not read says so once, above the first app window.
+  (#195)
 
 #### Docs
 
