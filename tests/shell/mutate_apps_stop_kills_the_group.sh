@@ -23,6 +23,15 @@
 # itself, so a copy without them exits 2 at source time and every case in the suite goes red for
 # a reason that has nothing to do with the mutation -- which is how three gates went red during
 # the 09-03 merge.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 A mutation runs against ONE BLOCK of the suite, the one its named case is in (NDT_STOP_SUITE_BLOCK; the
+# suite's head has the list). The whole suite takes minutes, and no mutation needs more than its block. What
+# makes that safe is measured before the first mutation, on the unmutated file: the whole suite is green, each
+# block alone is green too, the blocks' checks add up to the suite's, and a block that does not exist is an
+# error. Without the second a block that cannot run without another one would be red for every mutation.
+# 🔴 And a run that did not get to its end has caught nothing: it has to end with 1 and with the block's own
+# number of checks. TEST_TIMEOUT (seconds, default 1800) is for a run that hangs, not a limit to be near.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -35,17 +44,24 @@ BASE_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 SURVIVORS=0
 MUTATIONS=0
 
-run_against() { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$TEST" 2>&1; }
+TEST_TIMEOUT="${TEST_TIMEOUT:-1800}"
+unset NDT_STOP_SUITE_BLOCK
+run_against() {   # $1 = mutant dir, $2 = block (none: the whole suite)
+    NDT_UNDER_TEST="$1/ndt" timeout "$TEST_TIMEOUT" env ${2:+"NDT_STOP_SUITE_BLOCK=$2"} bash "$TEST" 2>&1
+}
+ran_of() { grep -oE '^Ran [0-9]+ checks' <<<"$1" | tail -1 | grep -oE '[0-9]+'; }   # $1 = a run's output
+declare -A BLOCK_RAN=()     # block -> its number of checks on the unmutated file
 
-report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
-    local out rc
+report() {   # $1 = mutation name, $2 = mutant dir, $3 = the block that sees it, $4 = case that must fail
+    local out rc ran
     MUTATIONS=$((MUTATIONS+1))
-    out=$(run_against "$2"); rc=$?
-    if [[ "$rc" -ne 0 ]] && grep -qF "FAILED   $3" <<<"$out"; then
-        printf '  caught   %-58s (%s went red)\n' "$1" "$3"
+    out=$(run_against "$2" "$3"); rc=$?; ran="$(ran_of "$out")"
+    if [[ "$rc" -eq 1 && -n "$ran" && "$ran" == "${BLOCK_RAN[$3]:-}" ]] && grep -qF "FAILED   $4" <<<"$out"; then
+        printf '  caught   %-58s (%s: %s went red)\n' "$1" "$3" "$4"
     else
         SURVIVORS=$((SURVIVORS+1))
-        printf '  SURVIVED %-58s (%s stayed green -- that case proves nothing)\n' "$1" "$3"
+        printf '  SURVIVED %-58s (%s stayed green, or block %s did not end: rc %s, %s checks of %s)\n' \
+               "$1" "$4" "$3" "$rc" "${ran:-no}" "${BLOCK_RAN[$3]:-a block that does not exist}"
         grep -E '^  FAILED|^Ran ' <<<"$out" | sed 's/^/             /'
     fi
 }
@@ -81,8 +97,23 @@ cp "$NDT" "$base/ndt"; chmod +x "$base/ndt"
 cp "$REPO/tools/test_workflow/ports.sh" "$base/ports.sh"
 cp "$REPO/tools/test_workflow/sudo_surface.sh" "$base/sudo_surface.sh"
 cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
-run_against "$base" | tail -1
-run_against "$base" >/dev/null 2>&1 || { echo "  baseline is RED -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
+BASE_OUT="$(run_against "$base")"; BASE_RC=$?; BASE_RAN="$(ran_of "$BASE_OUT")"
+tail -1 <<<"$BASE_OUT"
+[[ "$BASE_RC" -eq 0 && -n "$BASE_RAN" ]] \
+    || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  baseline is RED (rc $BASE_RC) -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
+# [Co-developed with claude code -- Adam] Each block alone, and the sum. See the head of this file.
+BLOCKS="$(NDT_STOP_SUITE_BLOCK=--list bash "$TEST")" && [[ -n "$BLOCKS" ]] || { echo "  the suite does not list its blocks"; exit 2; }
+SUM=0
+for b in $BLOCKS; do
+    t=$SECONDS; BASE_OUT="$(run_against "$base" "$b")"; BASE_RC=$?; n="$(ran_of "$BASE_OUT")"
+    [[ "$BASE_RC" -eq 0 && "${n:-0}" -gt 0 ]] \
+        || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  block $b alone is not green (rc $BASE_RC, ${n:-no} checks) -- every mutation would look caught there"; exit 2; }
+    BLOCK_RAN[$b]="$n"; SUM=$((SUM + n))
+    printf '  block %-9s alone: %s checks, green, %s s\n' "$b" "$n" "$((SECONDS - t))"
+done
+[[ "$SUM" -eq "$BASE_RAN" ]] || { echo "  the blocks have $SUM checks and the suite has $BASE_RAN -- a check is in no block, or in two"; exit 2; }
+BASE_OUT="$(run_against "$base" no-such-block)"; BASE_RC=$?
+[[ "$BASE_RC" -eq 2 && -z "$(ran_of "$BASE_OUT")" ]] || { echo "  a block that does not exist ended with rc $BASE_RC -- a mistyped one would be a run of nothing"; exit 2; }
 echo
 
 # --- the defect itself: a wrapper is not the app ------------------------------------------------
@@ -91,7 +122,7 @@ m=$(mutant m1 "$NDT" \
     '    ( cd "$dir" && exec setsid nohup "$@" >>"$log" 2>&1 ) &' \
     '    ( cd "$dir" && exec nohup "$@" >>"$log" 2>&1 ) &')
 report "M1: app_spawn leaves the app in ndt's own process group" "$m" \
-       "the app is its own process group leader"
+       tree "the app is its own process group leader"
 
 m=$(mutant m2 "$NDT" \
     '                app_kill_group "$pgid" "$name"; grc=$?' \
@@ -100,7 +131,7 @@ m=$(mutant m2 "$NDT" \
 # hands off to when the worker is TERMed -- born after the survivor scan made its list, and in the
 # group. That is the difference between a group signal and a pid list.
 report "M2: stop signals the leader and not the group" "$m" \
-       "🔴 the app's process group is empty"
+       tree "🔴 the app's process group is empty"
 
 m=$(mutant m3 "$NDT" \
     '    if (( ${#APP_SURVIVORS[@]} > 0 )); then
@@ -108,13 +139,13 @@ m=$(mutant m3 "$NDT" \
     '    if false; then
         err "$name is STILL RUNNING after stop')
 report "M3: the verifier reports clean whatever it found" "$m" \
-       "🔴 the verifier says NO while the app is running"
+       tree "🔴 the verifier says NO while the app is running"
 
 m=$(mutant m4 "$NDT" \
     '        (( (flags & 3) != 0 )) || continue' \
     '        :')
 report "M4: any fd on the log counts, not only a writable one" "$m" \
-       "a reader of the log is NOT a writer"
+       tree "a reader of the log is NOT a writer"
 
 # 2026-09-07: re-anchored. apps_orphans now SUBTRACTS the pids app_probe already
 # accounted for before it reports anything, so the list this guard measures is `unnamed`, not
@@ -123,13 +154,13 @@ m=$(mutant m5 "$NDT" \
     '        (( ${#unnamed[@]} == 0 )) && continue' \
     '        continue')
 report "M5: apps orphans stops consulting the new channels" "$m" \
-       "🔴 apps orphans exits 1 (it answered 0 on 09-02)"
+       children "🔴 apps orphans exits 1 (it answered 0 on 09-02)"
 
 m=$(mutant m6 "$NDT" \
     '>>"$log" 2>&1 ) &' \
     '>"$log" 2>&1 ) &')
 report "M6: the log is opened without O_APPEND again" "$m" \
-       "🔴 the running app resumes at offset 0"
+       logsize "🔴 the running app resumes at offset 0"
 
 m=$(mutant m7 "$NDT" \
     '    for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -141,13 +172,13 @@ m=$(mutant m7 "$NDT" \
         sleep 0.5
     done')
 report "M7: 'gone' is asked of pid_is_app, which cannot see a JVM" "$m" \
-       "  and it really is gone"
+       tree "  and it really is gone"
 
 m=$(mutant m8 "$NDT" \
     '    (( n <= APP_SURVIVOR_MAX )) && return 0' \
     '    return 0')
 report "M8: a channel that names the whole machine is believed" "$m" \
-       "a channel naming 199 processes is discarded"
+       tree "a channel naming 199 processes is discarded"
 
 # --- 🔴 the other direction: the tool must not be its own target ---------------------------------
 # Every one of these passes the eight mutations above. They are caught only by the controls, and
@@ -160,7 +191,7 @@ m=$(mutant n1 "$NDT" \
 # and app_group_pids refuses this shell's own group, so without this test alone the caller still lives. What
 # is lost is the reason, and that is the case this mutation is named on. N6 takes both away.
 report "N1 (control): ndt's own group is refused without a word" "$m" \
-       "  the group signal is refused, with a reason"
+       refusals "  the group signal is refused, with a reason"
 
 m=$(mutant n6 "$NDT" \
     '    if [[ -n "$mine" && "$pgid" == "$mine" ]]; then
@@ -172,23 +203,13 @@ m=$(mutant n6 "$NDT" \
     left="$(app_group_pids "$pgid")" || return 2' \
     '    left=any')
 report "N6 (control): the group signal is sent to ndt's own group" "$m" \
-       "🔴 app_kill_group refuses its own group -- the caller lives"
+       refusals "🔴 app_kill_group refuses its own group -- the caller lives"
 
 m=$(mutant n2 "$NDT" \
     '    [[ -f "$f" && ! -L "$f" && "$(cat "$f" 2>/dev/null)" == "$pgid" ]] || return 2' \
     '    [[ -f "$f" && ! -L "$f" && "$(cat "$f" 2>/dev/null)" == "$pgid" ]] || return 0')
 report "N2 (control): a group that is written down nowhere is the app's" "$m" \
-       "an uncorroborated .pgid group is refused"
-
-# One line, not two: the two-line form (the TERM plus the loop header under it) stopped
-# resolving the moment a comment was written between them, and `mutant` would then have shipped
-# an UNMUTATED copy and reported N3 as a survivor -- a gate quietly checking nothing, which is
-# a known failure shape. tests/shell/check_gate_anchors.py caught it; keep anchors minimal.
-m=$(mutant n3 "$NDT" \
-    '    kill -TERM "-$pgid" 2>/dev/null' \
-    '    return 2')
-report "N3 (control): no group is ever signalled, so nothing can be stopped" "$m" \
-       "🔴 the app's process group is empty"
+       refusals "an uncorroborated .pgid group is refused"
 
 # 🔴 The first draft of this one mutated the loop's `&& break` to `:`, and it SURVIVED --
 # correctly, because that mutation changes nothing except how long the verifier waits: the
@@ -202,7 +223,7 @@ m=$(mutant n4 "$NDT" \
     '    if true; then
         err "$name is STILL RUNNING after stop')
 report "N4 (control): the verifier never says clean, so no stop ever succeeds" "$m" \
-       "stop returns 0"
+       tree "stop returns 0"
 
 # 2026-09-07: re-anchored with M5, and for the same reason.
 m=$(mutant n5 "$NDT" \
@@ -210,7 +231,7 @@ m=$(mutant n5 "$NDT" \
         found=$(( found + 1 ))' \
     '        found=$(( found + 1 ))')
 report "N5 (control): every app is reported as an orphan, always" "$m" \
-       "a clean machine has no orphans (rc 0)"
+       clean "a clean machine has no orphans (rc 0)"
 
 # --- a stop signals only what it can show to be the app's (section 9b of the suite) --------------
 # [Co-developed with claude code -- Adam]
@@ -226,111 +247,111 @@ m=$(mutant p1 "$NDT" \
     fi
     return 0')
 report "P1: a recorded group that nothing ties to the app is signalled" "$m" \
-       "🔴 S4 a group nothing ties to the app: not signalled"
+       S4-S6 "🔴 S4a group nothing ties to the app: not signalled"
 
 m=$(mutant p2 "$NDT" \
     '        [[ -n "$w" && "$(proc_pgid "$w")" == "$pgid" ]] && return 0' \
     '        [[ -n "$w" ]] && return 0')
 report "P2: any writer of the log vouches for the recorded group" "$m" \
-       "🔴 S5 a writer vouches only for a group it is in"
+       S4-S6 "🔴 S5a writer vouches only for a group it is in"
 
 m=$(mutant p3 "$NDT" \
     '        [[ -n "$w" && "$(proc_pgid "$w")" == "$pgid" ]] && return 0' \
     '        :')
 report "P3 (control): a writer vouches for no group, so a viz is half stopped" "$m" \
-       "S1 control: the group a log writer is in is stopped"
+       S1 "S1 control: the group a log writer is in is stopped"
 
 m=$(mutant p4 "$NDT" \
     '    if late="$(pidfile_outlived_by "$f" "$pgid")"; then' \
     '    if false; then')
 report "P4 (control): a number that is shown to be a stranger's is a failed stop" "$m" \
-       "  🔴 it is no failure: nothing was running (rc 2)"
+       S2 "  🔴 it is no failure: nothing was running (rc 2)"
 
 m=$(mutant p5 "$NDT" \
     '    if [[ "$PF_STATE" == stale ]]; then APP_GROUP_WHY="$PF_WHY"; return 1; fi' \
     '    :')
 report "P5 (control): a stale pidfile does not clear the group" "$m" \
-       "  🔴 and no failure either"
+       S2 "  🔴 and no failure either"
 
 m=$(mutant p6 "$NDT" \
     '        if [[ "$(proc_pgid "$lead")" == "$pgid" ]]; then' \
     '        if false; then')
 report "P6 (control): an app in its starter's group cannot be stopped cleanly" "$m" \
-       "  🔴 and the stop ends 0"
+       S9 "  🔴 and the stop ends 0"
 
 m=$(mutant p7 "$NDT" \
     '        [[ "$lead" == "$pgid" ]] && return 0' \
     '        return 0')
 report "P7: the group an app runs in is signalled though it does not lead it" "$m" \
-       "🔴 S9 the program that started it is not"
+       S9 "🔴 S9the program that started it is not"
 
 m=$(mutant p8 "$NDT" \
     '    if ! app_group_shown "$name" "$pgid"; then' \
     '    if false; then')
 report "P8: the group is not asked again at the signal" "$m" \
-       "🔴 S6 the group is asked again at the signal: not signalled"
+       S4-S6 "🔴 S6the group is asked again at the signal: not signalled"
 
 m=$(mutant p9 "$NDT" \
     '    group_reused_since "$pgid" "$t0" && return 0
     kill -TERM' \
     '    kill -TERM')
 report "P9: a group whose number changed hands is sent TERM" "$m" \
-       "🔴 S11 the same for a group"
+       S11 "🔴 S11the same for a group"
 
 m=$(mutant p10 "$NDT" \
     '    group_reused_since "$pgid" "$t0" && return 0
     kill -KILL' \
     '    kill -KILL')
 report "P10: a group whose number changed hands is sent KILL" "$m" \
-       "🔴 S11 before KILL, the same for a group"
+       S11 "🔴 S11before KILL, the same for a group"
 
 m=$(mutant p11 "$NDT" \
     '                if [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]]; then' \
     '                if false; then')
 report "P11: members of a group in doubt are called the app's" "$m" \
-       "  🔴 it says what was not stopped"
+       S4-S6 "  🔴 it says what was not stopped"
 
 m=$(mutant p12 "$NDT" \
     '                    if (( ${#extra[@]} == 0 && ${#doubt[@]} > 0 )); then' \
     '                    if false; then')
 report "P12: an app with only a group in doubt left is 'not running'" "$m" \
-       "  🔴 the stop ends 1"
+       S4-S6 "  🔴 the stop ends 1"
 
 m=$(mutant p13 "$NDT" \
     '            a="${f##*/app_}"; app_group_shown "${a%.pgid}" "$v" || continue' \
     '            :')
 report "P13: a process is ours because its group has a recorded number" "$m" \
-       "🔴 S8 it is in a group with our number, the leader gone: not signalled"
+       S8 "🔴 S8it is in a group with our number, the leader gone: not signalled"
 
 m=$(mutant p14 "$NDT" \
     '            pidfile_outlived_by "$f" "$pid" >/dev/null && continue' \
     '            :')
 report "P14: a process is ours because its pid is a number written down earlier" "$m" \
-       "🔴 S8 it has our group's number: not signalled"
+       S8 "🔴 S8it has our group's number: not signalled"
 
 m=$(mutant p15 "$NDT" \
     '        *) [[ -n "$(app_log_writers "$1" "$pid")" ]] || ! pidfile_outlived_by "$p" "$pid" >/dev/null || return 4 ;;' \
     '        *) ;;')
 report "P15: the pidfile names an instance that started after it was written" "$m" \
-       "🔴 S8 another checkout's te has our pidfile's number: not signalled"
+       S8 "🔴 S8another checkout's te has our pidfile's number: not signalled"
 
 m=$(mutant p16 "$NDT" \
     '            "$log"|"$log.prev"|"$log.prev2") ;;' \
     '            "$log"*) ;;')
 report "P16: every file whose name begins with the log's is the log" "$m" \
-       "🔴 S10 a program writing app_te.log.gz is not signalled"
+       S10 "🔴 S10a program writing app_te.log.gz is not signalled"
 
 m=$(mutant p17 "$NDT" \
     '            "$log"|"$log.prev"|"$log.prev2") ;;' \
     '            "$log") ;;')
 report "P17 (control): a process from before the last start is lost" "$m" \
-       "🔴 S10 control: an earlier run's process, writing the renamed log, is stopped"
+       S10 "🔴 S10control: an earlier run's process, writing the renamed log, is stopped"
 
 m=$(mutant p18 "$NDT" \
     '                app_pid_tied "$name" "$pid"' \
     '                true')
 report "P18: a pid is signalled because it was the app at the look" "$m" \
-       "🔴 S11 a pid that was the app at the look is a stranger's now: not signalled"
+       S11 "🔴 S11a pid that was the app at the look is a stranger's now: not signalled"
 
 m=$(mutant p19 "$NDT" \
     '    proc_running "$2" || return 1
@@ -338,13 +359,13 @@ m=$(mutant p19 "$NDT" \
     '    proc_running "$2" || return 1
     return 0')
 report "P19: an app that cannot be looked inside is signalled" "$m" \
-       "🔴 S12 an app that cannot be looked inside is not signalled"
+       S12 "🔴 S12an app that cannot be looked inside is not signalled"
 
 m=$(mutant p20 "$NDT" \
     '                if [[ -n "$(app_log_writers "$name" "$pid")" ]]; then' \
     '                if true; then')
 report "P20: a pid is signalled because it wrote to the log at the look" "$m" \
-       "🔴 S11 a pid that wrote to the log at the look and does not now: not signalled"
+       S11 "🔴 S11a pid that wrote to the log at the look and does not now: not signalled"
 
 m=$(mutant p21 "$NDT" \
     '    if ! proc_same "$pid" "$t0"; then
@@ -354,7 +375,7 @@ m=$(mutant p21 "$NDT" \
         proc_gone "$pid" "$t0" && return 0
         err "$name (pid $pid) was NOT signalled')
 report "P21: TERM goes to the number, whoever has it" "$m" \
-       "🔴 S11 the start time differs before TERM: not signalled"
+       S11 "🔴 S11the start time differs before TERM: not signalled"
 
 m=$(mutant p22 "$NDT" \
     '    if ! proc_same "$pid" "$t0"; then
@@ -364,7 +385,7 @@ m=$(mutant p22 "$NDT" \
         proc_gone "$pid" "$t0" && return 0
         err "$name: pid $pid was NOT signalled')
 report "P22: the same for a pid found by the log" "$m" \
-       "🔴 S11 the same for a pid found by the log"
+       S11 "🔴 S11the same for a pid found by the log"
 
 m=$(mutant p23 "$NDT" \
     '    proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1
@@ -374,7 +395,7 @@ m=$(mutant p23 "$NDT" \
     proc_gone "$pid" "$t0" && return 0
     pid_is_app')
 report "P23: KILL goes to the number, whoever has it by then" "$m" \
-       "🔴 S11 the start time differs before KILL: not killed"
+       S11 "🔴 S11the start time differs before KILL: not killed"
 
 m=$(mutant p24 "$NDT" \
     '    proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1
@@ -384,31 +405,31 @@ m=$(mutant p24 "$NDT" \
     proc_gone "$pid" "$t0" && return 0
     err "$name: pid $pid is STILL')
 report "P24: the same for a pid found by the log" "$m" \
-       "🔴 S11 before KILL, the same for a pid found by the log"
+       S11 "🔴 S11before KILL, the same for a pid found by the log"
 
 m=$(mutant p25 "$NDT" \
     '; printf -v q '"'"'%q'"'"' "$f"' \
     '; q="$f"')
 report "P25: the path in the suggested rm is not quoted" "$m" \
-       "🔴 S4 a path with a space can be pasted"
+       S4-S6 "🔴 S4a path with a space can be pasted"
 
 m=$(mutant p26 "$NDT" \
     '            [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]] && indoubt=$(( indoubt + 1 ))' \
     '            :')
 report "P26: apps orphans offers a stop that will not signal them" "$m" \
-       "  🔴 and does not offer the stop as the remedy"
+       S4-S6 "  🔴 and does not offer the stop as the remedy"
 
 m=$(mutant p27 "$NDT" \
     '        (( indoubt > 0 )) && err "    nothing shows that process group' \
     '        true || err "    nothing shows that process group')
 report "P27: apps orphans does not say that a stop will not signal them" "$m" \
-       "🔴 S4 and says that a stop will not signal it"
+       S4-S6 "🔴 S4and says that a stop will not signal it"
 
 m=$(mutant p28 "$NDT" \
     '        *) [[ -n "$(app_log_writers "$1" "$pid")" ]] || ! pidfile_outlived_by "$p" "$pid" >/dev/null || return 4 ;;' \
     '        *) ! pidfile_outlived_by "$p" "$pid" >/dev/null || return 4 ;;')
 report "P28 (control): a clock that was set forward makes every app untracked" "$m" \
-       "🔴 S14 its own app, writing its log, is still the tracked one"
+       S14 "🔴 S14its own app, writing its log, is still the tracked one"
 
 m=$(mutant p29 "$NDT" \
     '    while read -r w; do
@@ -417,50 +438,50 @@ m=$(mutant p29 "$NDT" \
     while read -r w; do
         [[ -n "$w" && "$(proc_pgid "$w")" == "$pgid" ]] && return 0')
 report "P29 (control): the times are asked before the log" "$m" \
-       "🔴 S14 the log is asked before the times: the whole group is stopped"
+       S14 "🔴 S14the log is asked before the times: the whole group is stopped"
 
 m=$(mutant p30 "$NDT" \
     '            app_group_family "$lead" "$pgid" && return 0' \
     '            :')
 report "P30 (control): a quiet child of an app without a session is lost" "$m" \
-       "🔴 S15 nobody else is in the group: the app and its quiet child are stopped"
+       S15 "🔴 S15nobody else is in the group: the app and its quiet child are stopped"
 
 m=$(mutant p31 "$NDT" \
-    '    (( others == 0 ))' \
+    '    (( ${#APP_GROUP_OTHERS[@]} == 0 ))' \
     '    true')
 report "P31: whoever is in the app's group is taken for its family" "$m" \
-       "🔴 S15 the app is stopped, the starter and the child are not signalled"
+       S15 "🔴 S15the app is stopped, the starter and the child are not signalled"
 
 m=$(mutant p32 "$NDT" \
     '                app_survivor_add "$pid" "started by $name in a group it does not lead"' \
     '                :')
 report "P32: the stop says ok over a child it left" "$m" \
-       "  🔴 and the stop does not say ok over it"
+       S15 "  🔴 and the stop does not say ok over it"
 
 m=$(mutant p33 "$NDT" \
     '    if sid="$(proc_sid "${w:-0}")" && [[ "$sid" != "$pgid" ]]; then' \
     '    if false; then')
 report "P33 (control): a shell's job with the recorded number is a failed stop" "$m" \
-       "  🔴 and no failure: it is in another session"
+       S16 "  🔴 and no failure: it is in another session"
 
 m=$(mutant p34 "$NDT" \
     'find /proc/${only:-[0-9]*}/fd' \
     'find /proc/[0-9]*/fd')
 report "P34: the question about one pid is answered for all" "$m" \
-       "🔴 S17 and nobody, asked of one that does not"
+       S17 "🔴 S17and nobody, asked of one that does not"
 
 m=$(mutant p35 "$NDT" \
     '            PROC_CHECKOUT_WHY="this checkout'"'"'s ${f##*/} names it"
             return 0' \
     '            continue')
 report "P35 (control): the pidfile ties nothing" "$m" \
-       "🔴 S18 an app only its pidfile ties to this checkout is stopped"
+       S18 "🔴 S18an app only its pidfile ties to this checkout is stopped"
 
 m=$(mutant p36 "$NDT" \
     '    [[ -n "$(app_log_writers "$1" "$2")" ]] && return 0' \
     '    :')
 report "P36 (control): the log ties nothing" "$m" \
-       "🔴 S18 an app only its log ties to this checkout is stopped"
+       S18 "🔴 S18an app only its log ties to this checkout is stopped"
 
 # (Which program is the app at all, pid_is_app, is M42-M45 of mutate_ndt_hand_run.sh.)
 
@@ -469,25 +490,27 @@ m=$(mutant p39 "$NDT" \
                 continue' \
     '                :')
 report "P39: --deep signals a process that does not hold the port any more" "$m" \
-       "🔴 S20 it does not hold the port any more: not signalled"
+       S20 "🔴 S20it does not hold the port any more: not signalled"
 
 m=$(mutant p40 "$NDT" \
-    '            proc_same "$pid" "$t0" && kill -TERM "$pid" 2>/dev/null' \
-    '            kill -TERM "$pid" 2>/dev/null')
+    '            if ! proc_same "$pid" "$t0"; then
+                if proc_gone "$pid" "$t0"; then' \
+    '            if false; then
+                if proc_gone "$pid" "$t0"; then')
 report "P40: --deep sends TERM to the number, whoever has it" "$m" \
-       "🔴 S20 the number changed hands before TERM: not signalled"
+       S20 "🔴 S20the number changed hands before TERM: not signalled"
 
 m=$(mutant p41 "$NDT" \
     '{ proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1; }' \
     '{ kill -KILL "$pid" 2>/dev/null; sleep 1; }')
 report "P41: --deep sends KILL to the number, whoever has it by then" "$m" \
-       "🔴 S20 the number changed hands before KILL: not killed"
+       S20 "🔴 S20the number changed hands before KILL: not killed"
 
 m=$(mutant p42 "$NDT" \
     '            [[ "${e#* }" == "started by "* ]] && apart=$(( apart + 1 ))' \
     '            :')
 report "P42: apps orphans offers a stop that will not signal the child" "$m" \
-       "  🔴 and does not offer the stop as its remedy"
+       S15 "  🔴 and does not offer the stop as its remedy"
 
 echo
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }

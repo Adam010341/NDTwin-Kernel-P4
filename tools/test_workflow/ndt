@@ -280,7 +280,7 @@ deep_sweep() {
             fi
             # [Co-developed with claude code -- Adam] The start time first, then whether it still holds the
             # port, then the signal: a number that went to another process in between is not signalled, at
-            # TERM or at KILL (proc_same).
+            # TERM or at KILL (proc_same). Then nothing says "killing" and nothing is counted as removed.
             local i t0
             t0="$(proc_start_ticks "$pid")" || t0=unread
             if [[ $'\n'"$(ndt_port_listener_pids "$port" "$proto")"$'\n' != *$'\n'"$pid"$'\n'* ]]; then
@@ -288,9 +288,18 @@ deep_sweep() {
                 continue
             fi
             comm="$(cat "/proc/$pid/comm" 2>/dev/null || echo '?')"
+            if ! proc_same "$pid" "$t0"; then
+                if proc_gone "$pid" "$t0"; then
+                    info "  pid $pid, which held :$port, has ended -- not signalled"
+                else
+                    err "  pid $pid holds :$port and was NOT signalled: its start time could not be read"
+                    blind=1
+                fi
+                continue
+            fi
+            kill -TERM "$pid" 2>/dev/null
             warn "  killing $comm (pid $pid) holding :$port ($proto) -- not started by this stack"
             warn "     $consequence"
-            proc_same "$pid" "$t0" && kill -TERM "$pid" 2>/dev/null
             for i in 1 2 3 4 5 6 7 8 9 10; do
                 proc_gone "$pid" "$t0" && break
                 sleep 0.5
@@ -11034,27 +11043,28 @@ app_recorded_pgid() {
 # it cannot make a stranger write to the app's log.
 #
 # APP_GROUP_KIDS: in the first case of rc 1, the processes in that group that the app started. They are the
-# app's, and the group cannot be signalled for them.
+# app's, and the group cannot be signalled for them. APP_GROUP_OTHERS: the rest of it, for APP_GROUP_WHY.
 APP_GROUP_WHY=""
 APP_GROUP_KIDS=()
-app_group_family() {   # <pid> <pgid> -- rc 0: nobody is in that group but <pid> and what it started. Sets APP_GROUP_KIDS.
-    local out m others=0
+APP_GROUP_OTHERS=()
+app_group_family() {   # <pid> <pgid> -- rc 0: nobody is in that group but <pid> and what it started. Sets APP_GROUP_KIDS and APP_GROUP_OTHERS.
+    local out m
     out="$(app_group_pids "$2")" && [[ -n "$out" ]] || return 1
     proc_descendants "$1"
     while read -r m; do
         [[ "$m" != "$1" && -d "/proc/$m" ]] || continue
-        if [[ " ${PROC_KIDS[*]-} " == *" $m "* ]]; then APP_GROUP_KIDS+=("$m"); else others=1; fi
+        if [[ " ${PROC_KIDS[*]-} " == *" $m "* ]]; then APP_GROUP_KIDS+=("$m"); else APP_GROUP_OTHERS+=("$m"); fi
     done <<<"$out"
-    (( others == 0 ))
+    (( ${#APP_GROUP_OTHERS[@]} == 0 ))
 }
 app_group_shown() {
     local name="$1" pgid="$2" lead f late w sid
-    APP_GROUP_WHY=""; APP_GROUP_KIDS=()
+    APP_GROUP_WHY=""; APP_GROUP_KIDS=(); APP_GROUP_OTHERS=()
     if lead="$(app_pidfile_pid "$name")"; then
         [[ "$lead" == "$pgid" ]] && return 0
         if [[ "$(proc_pgid "$lead")" == "$pgid" ]]; then
             app_group_family "$lead" "$pgid" && return 0
-            APP_GROUP_WHY="$name (pid $lead) runs in it and does not lead it, and other programs are in it"
+            APP_GROUP_WHY="$name (pid $lead) runs in it and does not lead it, and other programs are in it${APP_GROUP_OTHERS[*]:+ (pid ${APP_GROUP_OTHERS[*]})}"
             return 1
         fi
     fi
