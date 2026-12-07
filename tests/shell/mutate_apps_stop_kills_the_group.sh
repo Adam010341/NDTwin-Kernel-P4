@@ -623,8 +623,10 @@ report_down "D13: the last word after 'verify clean' is clean" "$m" \
 m=$(mutant d14 "$NDT" \
     '            (( left == 1 )) && continue' \
     '            :')
+# Named on the step and not on the comparison before it: the teardown that comparison is made with does not ask
+# what was left, but it runs the mutated line too, so both print the step and are equal.
 report_down "D14 (control): an app that left nothing is reported" "$m" \
-       "🔴 nothing left: the output is exactly as before"
+       "  and the apps step is not shown"
 
 m=$(mutant d15 "$NDT" \
     '                   left_apps="${left_apps:+$left_apps, }$a"; down_rc=1' \
