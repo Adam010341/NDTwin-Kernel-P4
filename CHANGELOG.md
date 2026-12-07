@@ -260,6 +260,8 @@ repository.
 - The checks on the half-stack note and on the note about another checkout's processes now fail on
   a stale line left in a test's quotation of them, and on an internal label or date put back in a
   form other than the one that was removed. (#183)
+- When CI's Python unit tests fail, the run keeps the full log of every suite and the lane's own
+  output as an artifact for 14 days (`python-unit-test-logs-…`); a green run uploads nothing. (#193)
 
 #### Docs
 
@@ -303,6 +305,12 @@ repository.
   not flag it (F-19); the user guide's `ndt check` paragraph points to it. (#192)
 - The fixed case of `doc/KNOWN-ISSUES.md` B-2, renewing a lock whose lease had already run out,
   now has a row of its own, B-2①, in `doc/FIXED-ISSUES.md`. (#192)
+- `doc/KNOWN-ISSUES.md` F-9 no longer says a link that carries traffic was not seen reading 0. It
+  now says, as the API reference and the user guide do, that a link credited no sample in a
+  one-second pass reads 0 in that read, and that a lightly loaded link does so in some seconds.
+  (#194)
+- The B-2① row in `doc/FIXED-ISSUES.md` also names the HTTP handler that answers 412 with the
+  reason `expired` and the endpoint test that checks the 412. (#194)
 - The code locations in `doc/KNOWN-ISSUES.md` now refer to the current `main`; eight line
   numbers that had moved are updated. (#179)
 - The user guide's section 4.8 and the entries for `ndt apps`' exit status and picker now state
