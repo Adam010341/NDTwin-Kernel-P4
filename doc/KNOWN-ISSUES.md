@@ -834,8 +834,17 @@ Link usage comes from 1-in-256 packet sampling, and each sampled packet is credi
 its length times the sampling rate (256 by default; it can be changed, see the user guide's section 4.6)
 (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1539`, `:1556`, `:1567`, `:1576`, `:1588`). A link with
 little traffic (roughly under 3 Mbit/s with 1,400-byte frames) therefore shows a reading that is a whole
-multiple of one sample's worth rather than a smooth value. A link that carries traffic was not seen
-reading 0 for this reason.
+multiple of one sample's worth rather than a smooth value. Under Mininet the figure is recomputed
+about once a second from the samples credited since the previous pass and is not averaged across
+passes, so a link that was credited no sample in that second reads 0 although it carries traffic
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2174`, `:2289`, `:2051`;
+`src/ndt_core/collection/TopologyAndFlowMonitor.cpp:3297`, `:3327`; `doc/2026-01-02_ndt_api.md`,
+section 3). At the default rate, one sample a second on average is 256 packets a second, about
+2.9 Mbit/s with 1,400-byte frames; a link carrying fewer packets than that reads 0 in some seconds,
+and the fewer it carries, the more often it does. In the run recorded under F-19, 22 of 42 reads of
+a switch's link to a host were 0 while about 1 Mbit/s was being sent into the port. An earlier
+measurement on an OVS fabric, in 2026-08, found no loaded host link reading 0, but each figure there
+was a total over a whole measurement window; it does not show that a single read cannot be 0.
 
 ### F-bmv2 The software switch forwards at a limited packet rate
 
