@@ -384,6 +384,18 @@ m=$(mutant p25 "$NDT" \
 report "P25: the path in the suggested rm is not quoted" "$m" \
        "🔴 S4 a path with a space can be pasted"
 
+m=$(mutant p26 "$NDT" \
+    '            [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]] && indoubt=$(( indoubt + 1 ))' \
+    '            :')
+report "P26: apps orphans offers a stop that will not signal them" "$m" \
+       "  🔴 and does not offer the stop as the remedy"
+
+m=$(mutant p27 "$NDT" \
+    '        (( indoubt > 0 )) && err "    nothing shows that process group' \
+    '        true || err "    nothing shows that process group')
+report "P27: apps orphans does not say that a stop will not signal them" "$m" \
+       "🔴 S4 and says that a stop will not signal it"
+
 echo
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }
 echo "baseline byte-identical: yes (tools/test_workflow/ndt)"

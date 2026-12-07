@@ -680,6 +680,9 @@ s_ticks() { printf 'proc_start_ticks() { echo x >> "$S_N"; if (( $(wc -l < "$S_N
 s_reset
 s_leave "$S_STRANGER" / "$S_LOG" /dev/null
 printf '%s\n' "$S_GROUP" > "$S_PGIDF"
+S_ORPH="$(apps_orphans 2>&1)"
+check "S1 control: apps orphans says how to stop them"          yes "$(has "stop it with:  ndt apps stop te" "$S_ORPH")"
+check "  and that nothing is in doubt"                          no  "$(has "does not signal them" "$S_ORPH")"
 s_stop
 check "S1 control: the group a log writer is in is stopped"     "no no" "$(s_alive "${S_KIDS[0]}") $(s_alive "${S_KIDS[1]}")"
 check "  and the stop ends 0"                                   0 "$S_RC"
@@ -691,7 +694,7 @@ s_old "$S_PGIDF" "$STR"
 s_stop
 check "🔴 S2 a stranger has the recorded group's number: not signalled" yes "$(s_lives "$STR")"
 check "  🔴 it is no failure: nothing was running (rc 2)"        2 "$S_RC"
-check "  it is said"                                            yes "$(has "process group $STR is not te's and was not signalled: process $STR started" "$S_OUT")"
+check "  it is said"                                            yes "$(has "process group $STR was not signalled: process $STR started" "$S_OUT")"
 check "  and the record is removed"                             no  "$(yn test -e "$S_PGIDF")"
 printf '%s\n' "$STR" > "$S_PGIDF"; s_old "$S_PIDF" "$STR"
 s_stop
@@ -711,6 +714,10 @@ check "  the stop ends 0"                                       0 "$S_RC"
 s_reset
 s_leave "$S_STRANGER" / /dev/null; Q="${S_KIDS[0]}"
 printf '%s\n' "$S_GROUP" > "$S_PGIDF"
+S_ORPH="$(apps_orphans 2>&1)"; RC=$?
+check "S4 apps orphans still counts it and names it"            "1 yes" "$RC $(has "pid $Q  (process group $S_GROUP)" "$S_ORPH")"
+check "🔴 S4 and says that a stop will not signal it"            yes "$(has "nothing shows that process group $S_GROUP is te's: 'ndt apps stop te' names its processes and what to do, and does not signal them" "$S_ORPH")"
+check "  🔴 and does not offer the stop as the remedy"           no  "$(has "stop it with:  ndt apps stop te" "$S_ORPH")"
 s_stop
 check "🔴 S4 a group nothing ties to the app: not signalled"     yes "$(s_lives "$Q")"
 check "  🔴 the stop ends 1"                                     1 "$S_RC"

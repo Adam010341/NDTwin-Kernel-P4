@@ -952,10 +952,13 @@ of them writes to its log. The number of a group that has ended can be used agai
 when nothing shows that the recorded group is still the app's, `ndt` names its processes with their pids
 (`NOT stopped`), signals none of them and exits 1. Look at them with the `ps -fp <pids>` it prints. If they
 are the app's, stop them with `kill <pid>`; if the recorded group is not the app's, remove the file the
-number is recorded in, `.test_run/pids/app_<name>.pgid`. A group shown to be another program's is left alone,
-with a line that says so, and does not count as a failure. An app `ndt` cannot look inside, because it
-belongs to another user, is named and not signalled, and the exit code is 1. `ndt down` stops apps in the
-same way. The tests for this use stand-in processes only; it has not been verified on a live fabric.
+number is recorded in, `.test_run/pids/app_<name>.pgid`. A group shown not to be the app's, or one the app
+only runs in without leading it, is left alone with a line that says why, and does not count as a failure.
+An app `ndt` cannot look inside, for example because it belongs to another user, is named and not signalled
+when neither its pidfile names it nor its log shows it, and the exit code is 1. `ndt down` signals by the
+same rules. It does not print these lists: it says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to
+see why`, and its exit code does not count it. The tests for this use stand-in processes only; it has not
+been verified on a live fabric.
 Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper
