@@ -670,8 +670,9 @@ report_down "D21: a child the stop could only name is a clean teardown" "$m" \
        "🔴 a child the stop could only name: the teardown ends 1"
 
 m=$(mutant d22 "$NDT" \
-    '    [[ "$APP_STATE" == not-running ]] || return 0' \
-    '    :')
+    '    app_probe "$1"
+    [[ "$APP_STATE" == not-running ]] || return 0' \
+    '    app_probe "$1"')
 report_down "D22: an app that is still running is not asked for again" "$m" \
        "🔴 an app that could not be stopped: the teardown ends 1"
 
