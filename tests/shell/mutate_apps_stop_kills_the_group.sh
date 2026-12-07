@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
-# Mutation gate for tests/shell/test_apps_stop_kills_the_group.sh.
+# Mutation gate for tests/shell/test_apps_stop_kills_the_group.sh, and for what `ndt down` does about
+# processes an app left running after it ended (D1-D14: sections 4 to 10 of
+# tests/shell/test_ndt_down_stops_only_ours.sh, through the same channels).
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -28,6 +30,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 NDT="$REPO/tools/test_workflow/ndt"
 TEST="$HERE/test_apps_stop_kills_the_group.sh"
+TEST_DOWN="$HERE/test_ndt_down_stops_only_ours.sh"
 BK=$(mktemp -d "${TMPDIR:-/tmp}/ndt-appsgroup-mutate-XXXXXX")
 trap 'rm -rf "$BK"' EXIT
 BASE_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
@@ -36,6 +39,7 @@ SURVIVORS=0
 MUTATIONS=0
 
 run_against() { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$TEST" 2>&1; }
+run_down_against() { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$TEST_DOWN" 2>&1; }
 
 report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
     local out rc
@@ -46,6 +50,23 @@ report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail
     else
         SURVIVORS=$((SURVIVORS+1))
         printf '  SURVIVED %-58s (%s stayed green -- that case proves nothing)\n' "$1" "$3"
+        grep -E '^  FAILED|^Ran ' <<<"$out" | sed 's/^/             /'
+    fi
+}
+
+# report_down <mutation name> <mutant dir> <case that must fail> -- the same, for a mutation that
+# tests/shell/test_ndt_down_stops_only_ours.sh must catch. A run that did not reach its end is a
+# survivor here: it must print the same "Ran N checks" as the baseline. [Co-developed with claude code -- Adam]
+report_down() {
+    local out rc ran
+    MUTATIONS=$((MUTATIONS+1))
+    out=$(run_down_against "$2"); rc=$?
+    ran="$(grep -oE '^Ran [0-9]+ checks' <<<"$out" | tail -1)"
+    if [[ "$rc" -ne 0 && "$ran" == "$BASE_DOWN_RAN" ]] && grep -qF "FAILED   $3" <<<"$out"; then
+        printf '  caught   %-58s (%s went red)\n' "$1" "$3"
+    else
+        SURVIVORS=$((SURVIVORS+1))
+        printf '  SURVIVED %-58s (%s stayed green, or the run did not end: "%s")\n' "$1" "$3" "$ran"
         grep -E '^  FAILED|^Ran ' <<<"$out" | sed 's/^/             /'
     fi
 }
@@ -83,6 +104,10 @@ cp "$REPO/tools/test_workflow/sudo_surface.sh" "$base/sudo_surface.sh"
 cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
 run_against "$base" | tail -1
 run_against "$base" >/dev/null 2>&1 || { echo "  baseline is RED -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
+BASE_DOWN_OUT="$(run_down_against "$base")" \
+    || { tail -1 <<<"$BASE_DOWN_OUT"; echo "  the baseline of test_ndt_down_stops_only_ours.sh is RED -- fix that first"; exit 2; }
+BASE_DOWN_RAN="$(grep -oE '^Ran [0-9]+ checks' <<<"$BASE_DOWN_OUT" | tail -1)"
+tail -1 <<<"$BASE_DOWN_OUT"
 echo
 
 # --- the defect itself: a wrapper is not the app ------------------------------------------------
@@ -383,6 +408,97 @@ m=$(mutant p25 "$NDT" \
     '; q="$f"')
 report "P25: the path in the suggested rm is not quoted" "$m" \
        "🔴 S4 a path with a space can be pasted"
+
+# --- what `ndt down` does about processes an app left running after it ended --------------------
+# [Co-developed with claude code -- Adam]
+# What may be signalled at all is app_stop's, and P1 to P25 above are its guards.
+
+m=$(mutant d1 "$NDT" \
+    '            app_left_behind "$a"; left=$?' \
+    '            left=1')
+report_down "D1: ndt down passes an app that is not running" "$m" \
+       "🔴 the child that writes to the log is gone"
+
+m=$(mutant d2 "$NDT" \
+    '        app_stop "$name" >/dev/null 2>&1' \
+    '        true')
+report_down "D2: what is left is named and not stopped" "$m" \
+       "🔴 the child only the process group names is gone"
+
+m=$(mutant d3 "$NDT" \
+    '        if [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]]; then
+            APP_LEFT_DOUBT' \
+    '        if false; then
+            APP_LEFT_DOUBT')
+report_down "D3: a group in doubt is called the app's" "$m" \
+       "🔴 it is named as not stopped"
+
+m=$(mutant d4 "$NDT" \
+    '            APP_LEFT_DOUBT+=("$e")' \
+    '            :')
+report_down "D4: a group in doubt is passed silently" "$m" \
+       "🔴 the one that cannot be looked inside is named"
+
+m=$(mutant d5 "$NDT" \
+    '                down_rc=1; left_apps="${left_apps:+$left_apps, }$a"' \
+    '                left_apps="${left_apps:+$left_apps, }$a"')
+report_down "D5: what was not stopped does not reach the exit status" "$m" \
+       "🔴 the teardown ends 1 over it"
+
+m=$(mutant d6 "$NDT" \
+    '        app_group_doubt "$name" "${APP_LEFT_DOUBT[@]}"
+        rc=1' \
+    '        app_group_doubt "$name" "${APP_LEFT_DOUBT[@]}"')
+report_down "D6: a group in doubt is named and the teardown is clean" "$m" \
+       "🔴 and the teardown ends 1 over what is left"
+
+m=$(mutant d7 "$NDT" \
+    '        if ! proc_running "${e%% *}"; then continue; fi' \
+    '        :')
+report_down "D7 (control): a process that has ended is counted" "$m" \
+       "🔴 one that has ended by then changes no byte"
+
+m=$(mutant d8 "$NDT" \
+    '    case "$name" in nsr|viz|te) ;; *) return 1 ;; esac' \
+    '    :')
+report_down "D8 (control): energy and sim are asked too" "$m" \
+       "🔴 sim is not asked: no byte changes"
+
+m=$(mutant d9 "$NDT" \
+    '    (( ${#APP_SURVIVORS[@]} == 0 )) && [[ -n "$APP_SURVIVOR_BLIND" ]] && return 2' \
+    '    :')
+report_down "D9: a search that could not be made reads as nothing left" "$m" \
+       "🔴 a search that could not be made is said"
+
+m=$(mutant d10 "$NDT" \
+    '            *) for e in "${APP_LEFT[@]}"; do proc_running "${e%% *}" && rc=1; done' \
+    '            *) :')
+report_down "D10: a stop that failed is not a failed teardown" "$m" \
+       "🔴 a stop that failed: the teardown ends 1"
+
+m=$(mutant d11 "$NDT" \
+    '            *) for e in "${APP_LEFT[@]}"; do proc_running "${e%% *}" && rc=1; done' \
+    '            *) rc=1')
+report_down "D11 (control): what was stopped beside a group in doubt is a failed stop" "$m" \
+       "  the stop is not called a failure"
+
+m=$(mutant d12 "$NDT" \
+    '                not_verified "what $a left running"' \
+    '                :')
+report_down "D12: the claim note is not told" "$m" \
+       "  🔴 the claim note is told what was not verified"
+
+m=$(mutant d13 "$NDT" \
+    '    [[ -n "$left_apps" ]] && err "not clean: what an app left running (named under [0/3]) is still running: $left_apps"' \
+    '    :')
+report_down "D13: the last word after 'verify clean' is clean" "$m" \
+       "  🔴 and after 'verify clean' it says not clean"
+
+m=$(mutant d14 "$NDT" \
+    '            (( left == 1 )) && continue' \
+    '            :')
+report_down "D14 (control): an app that left nothing is reported" "$m" \
+       "🔴 nothing left: the output is exactly as before"
 
 echo
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }

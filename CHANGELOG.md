@@ -660,6 +660,15 @@ repository.
   begins with the log's, such as `gzip` writing `app_viz.log.gz`, is no longer taken for the app. This
   was found by reading the code and was not seen on a live fabric; the fix was not run on one
   either. (#N)
+- `ndt down` no longer passes over what an app left running after it ended. It looked for an app by
+  its pidfile and its command line only. When the visualiser's launcher had ended and its Java
+  programs had not, it neither stopped nor named them, and said `clean`, while `ndt apps orphans`
+  did report them. For `nsr`, `viz` and `te` it now also looks at who writes to the app's log and at
+  the process group recorded when the app was started, and stops those processes as `ndt apps stop`
+  does. Those that are not shown to be the app's are named and not signalled, and it exits 1; it also
+  exits 1 when it could not stop what an app left. When nothing was left behind and every lookup could
+  be made, its output and exit status are unchanged. This was found by reading the code and was not
+  seen on a live fabric; the fix was not run on one either. (#N)
 
 #### P4 proxy
 

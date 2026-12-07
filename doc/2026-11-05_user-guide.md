@@ -990,7 +990,8 @@ ndt down          # stop everything and prove the machine is clean
 ndt clean         # the assertion only; it stops nothing
 ```
 
-`ndt down` prints its steps: `[0/3] apps` (only if an app is running, or a program started by hand from
+`ndt down` prints its steps: `[0/3] apps` (only if an app is running, an app that has ended left
+processes running, or a program started by hand from
 `examples/` is, which it names and leaves running: 4.8), `[1/3] kernel + proxy/Ryu`
 (the processes registered in `.test_run/pids/`), `[2/3] topology session` (the helper's `topo-stop`,
 which closes Mininet), `[3/3] sweep` (the helper's `cleanup`: stray topology and bmv2 processes, `mn -c`,
@@ -1007,6 +1008,15 @@ it, the next `ndt up` that builds a fabric replaces it (one that refuses leaves 
 once the fabric is gone you can remove it yourself (`rm .test_run/up.target`). When the topo session
 could not be read, restore the sudo grant `ndt down` printed (3.2) and run `ndt down` again. Anything
 else `verify clean` reports, such as a stranger holding a port, does not keep it.
+
+An app can end and leave processes it started running: the visualiser is a launcher script and the Java
+programs under it, and killing only the launcher leaves those. For `nsr`, `viz` and `te`, `ndt down`
+looks for such processes by the app's log and by the process group it recorded when it started the app,
+and stops them as `ndt apps stop` does (`viz has ended, but what it started is still running (pid ...) --
+stopping it`). Those that are not shown to be the app's are named and not signalled, with what to do about
+them (4.8), and `ndt down` ends with rc 1. It ends with rc 1 too when it could not stop what an app left.
+The tests for this use stand-in processes only; it has not been verified on a live fabric or with the
+visualiser itself.
 
 `ndt clean` checks bmv2 processes, host/switch processes, the `topo` session, the switch manifest and
 every port in the table of `tools/test_workflow/ports.sh`; `ndt help` prints that table's size and port
@@ -1082,6 +1092,7 @@ qdisc tree came back unchanged.
   Read the `[1/3]` block, which names the component. A port held at `[1/3]` is not by itself a failed
   teardown: on a live P4 fabric it can only be naming the bmv2 ports about to be removed, so those
   ports are read again after `verify clean` and the rc follows the second reading.
+- `ndt down` exits 1 as well when processes that an app left behind were not stopped (4.9).
 - The codes cover only these three verbs. `ndt status --check` (4.5), `ndt check` (4.5), `ndt apps
   orphans` and `ndt apps stop` (4.8) have their own, and the same number means something else there.
 
@@ -1224,7 +1235,7 @@ Logs are in `.test_run/logs/` of the checkout: `kernel.log`, `p4_proxy.log`, `ry
 | `ndt status` shows `an 'ndt up' (pid N) was not verified ...`, or `ndt up` says `the lab has not been verified since: that fabric is rebuilt, not reused` | an earlier `ndt up` was killed, interrupted, stopped by a shell error or by the reader of its output going away, abandoned or could not finish its rollback, or came up and did not verify, so the lab has not been verified since (4.3). `ndt down` takes it down and removes the record; or run `ndt up p4` again, which rebuilds the fabric and, once it verifies, removes the record |
 | `ndt up` says `a topo session is running that this bring-up did not see when it decided to build` (rc 5) | a topology session that this `ndt up` did not start is there: one started by a helper call run by hand, by a script that calls the helper, or by an older `ndt`. It is not this run's to stop, so it was left running. The files the bring-up had written are put back (on P4, over a fabric it had already taken down to build its own, `up.target` is cleared instead and the claim note says the fabric was replaced and not restored), and on OVS the Ryu it had started is stopped; the sweep of leftover processes that ran before `[1/3]` is not undone (`KNOWN-ISSUES.md`, G-65). `ndt status` shows that a session is there (it names no owner); end it where it was started (`sudo ndtwin-lab topo-stop` for one started by hand), then run `ndt up` again (4.3) |
 | `ndt down` returns 5 | read the lines it prints: another claim, a declared measurement, a measurement in flight or another teardown. They name the owner and the command to retry |
-| `ndt down` returns 1 and the fabric is gone | see the note on earlier sessions in 4.10 |
+| `ndt down` returns 1 and the fabric is gone | see the note on earlier sessions in 4.10; or processes an app left behind were not stopped, which `[0/3]` names (4.9) |
 | `ndt apps ...` says `viz is a JavaFX GUI and there is no display` | `viz` needs `DISPLAY` or `WAYLAND_DISPLAY` |
 | nothing helps | `ndt status --check`, then the logs above |
 

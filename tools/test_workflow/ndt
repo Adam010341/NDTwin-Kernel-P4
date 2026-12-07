@@ -7800,11 +7800,26 @@ cmd_down() {
     # restore log from that afternoon has this teardown printing `!! sim is running untracked (pid 1166836)
     # -- stopping it by pid` about a fixture belonging to a test another worktree was running.
     # app_probe no longer hands those over (app_claims_pid), and they are named below instead.
-    local a started=0
+    #
+    # [Co-developed with claude code -- Adam]
+    # app_probe finds an app by its pidfile and its command line, and that is not all an app can be:
+    # when viz's launcher has ended, the Java programs it started carry neither. So an app that is not
+    # running is asked one question more, what it left running (app_left_behind).
+    local a started=0 left left_apps=""
     app_elsewhere_reset; APP_ATTRIB_BLIND=""
     for a in $APP_NAMES; do
         app_probe "$a"
-        [[ "$APP_STATE" == not-running ]] && continue
+        if [[ "$APP_STATE" == not-running ]]; then
+            app_left_behind "$a"; left=$?
+            (( left == 1 )) && continue
+            (( started == 0 )) && say "[0/3] apps"
+            started=1
+            down_left_behind "$a" || {
+                down_rc=1; left_apps="${left_apps:+$left_apps, }$a"
+                not_verified "what $a left running"
+            }
+            continue
+        fi
         (( started == 0 )) && say "[0/3] apps"
         started=1
         [[ "$APP_STATE" == pidfile-lost-but-alive ]] &&
@@ -8027,6 +8042,8 @@ cmd_down() {
     # when this teardown had no subject either -- DOWN_SUBJECT is what it was given -- and that
     # case is answered at the single exit below, not by calling a clean machine dirty.
     (( clean_rc != 0 && clean_rc != 3 )) && { down_rc=1; not_verified "the residue check"; }
+    # `verify clean` looks at the fabric and the ports, not at apps. [Co-developed with claude code -- Adam]
+    [[ -n "$left_apps" ]] && err "not clean: what an app left running (named under [0/3]) is still running: $left_apps"
     # [Co-developed with claude code -- Adam]
     # The baseline `status --check` compares against goes when the lab is no longer being asked for
     # anything -- and whether the fabric is gone is decided by THIS assertion, not before it. It used
@@ -12510,6 +12527,70 @@ app_stop() {
     esac
 }
 
+# app_left_behind <name> -- what an app that is not running any more left running. Asked by `ndt down`.
+#
+# [Co-developed with claude code -- Adam]
+# viz is a launcher script and the Java programs under it. When only the launcher has ended,
+# app_probe answers not-running, and the programs go on. app_survivors finds them, by the app's log
+# and by its process group, as `ndt apps stop` and `ndt apps orphans` do. Only nsr, viz and te are
+# asked: they are the ones app_spawn gives a log and a group of this checkout. energy and sim are not
+# asked: the lab helper runs them, and a listener left on sim's port is read by `verify clean`.
+#
+# rc 0  something is running: APP_LEFT is what a stop will signal, APP_LEFT_DOUBT the members of a group
+#       that nothing shows to be the app's, which it will not ("<pid> <channel>" per entry)
+#    1  nothing is
+#    2  nothing was found, but a channel could not look (APP_SURVIVOR_BLIND says which)
+APP_LEFT=()
+APP_LEFT_DOUBT=()
+app_left_behind() {
+    local name="$1" e
+    APP_LEFT=(); APP_LEFT_DOUBT=()
+    case "$name" in nsr|viz|te) ;; *) return 1 ;; esac
+    app_survivors "$name"
+    for e in ${APP_SURVIVORS[@]+"${APP_SURVIVORS[@]}"}; do
+        if ! proc_running "${e%% *}"; then continue; fi
+        if [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]]; then
+            APP_LEFT_DOUBT+=("$e")
+        else
+            APP_LEFT+=("$e")
+        fi
+    done
+    (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} > 0 )) && return 0
+    (( ${#APP_SURVIVORS[@]} == 0 )) && [[ -n "$APP_SURVIVOR_BLIND" ]] && return 2
+    return 1
+}
+
+# down_left_behind <name> -- what `ndt down` does about the answer above when it was not "nothing":
+# stop what is the app's as `ndt apps stop` does, and name what is not shown to be. rc 1 when something it
+# named is still running. [Co-developed with claude code -- Adam]
+down_left_behind() {
+    local name="$1" e rc=0
+    if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )); then
+        warn "$name is not running; whether it left something running could not be checked everywhere: $APP_SURVIVOR_BLIND"
+        return 0
+    fi
+    if (( ${#APP_LEFT[@]} > 0 )); then
+        warn "$name has ended, but what it started is still running (pid ${APP_LEFT[*]%% *}) -- stopping it"
+        app_stop "$name" >/dev/null 2>&1
+        case $? in
+            0) info "stopped what $name left running" ;;
+            2) info "what $name left running had already exited" ;;
+            # It answers 1 as well when all it could not stop is the group in doubt, which is named below.
+            *) for e in "${APP_LEFT[@]}"; do proc_running "${e%% *}" && rc=1; done
+               if (( rc == 0 )); then
+                   info "stopped what $name left running"
+               else
+                   err "could NOT stop what $name left running -- rerun 'ndt apps stop $name' to see why"
+               fi ;;
+        esac
+    fi
+    if (( ${#APP_LEFT_DOUBT[@]} > 0 )); then
+        app_group_doubt "$name" "${APP_LEFT_DOUBT[@]}"
+        rc=1
+    fi
+    return "$rc"
+}
+
 # apps_orphans -- "is anything from this stack still running that nothing is tracking?"
 #
 # [Co-developed with claude code -- Adam]
@@ -15360,6 +15441,13 @@ usage: ndt <command>
                   'ndt up' warns about one before it builds ('hand-run: pid <pid> ...',
                   and does not stop it either), and 'ndt status' shows it in a
                   'hand-run' row.
+                  An app that has ended can leave processes it started running
+                  (the visualiser's Java programs, when only its launcher was
+                  killed). For nsr, viz and te, 'ndt down' looks for them by the
+                  app's log and its process group and stops them as 'ndt apps
+                  stop' does. Those that are not shown to be the app's (see 'apps
+                  stop') are named ('NOT stopped', with their pids), not signalled,
+                  and the exit code is 1.
                   exit 0 the teardown finished and the machine verified clean; 1 any
                   of: stack.sh's half exited non-zero, the sweep did not finish, or
                   the assertion found something still running -- or, since 09-25, a
@@ -15371,7 +15459,8 @@ usage: ndt <command>
                   11-05, the topo session could not be read because the
                   'ndtwin-lab status' call failed (the assertion cannot tell, and an
                   unreadable lab is not an empty one) -- or, since 11-06, the [2/3]
-                  topo-stop exited non-zero. A stop or sweep that sudo refused says
+                  topo-stop exited non-zero -- or, since 12-07, what an app that has
+                  ended left running was not stopped. A stop or sweep that sudo refused says
                   it did NOT run and why; only a sweep that ran says it ran 'mn -c'.
                   The 'ndt up' record (.test_run/up.target) is cleared unless
                   'verify clean' still finds the fabric itself -- bmv2 switches,
