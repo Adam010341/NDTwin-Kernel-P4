@@ -479,6 +479,9 @@ check "🔴 one that cannot be looked inside is not signalled" "yes" "$(alive "$
 has   "🔴 the one that cannot be looked inside is named"  "pid $HIDDEN  (process group $LEFT_GROUP)" "$OUT"
 has   "  with what could not be read"                     "CANNOT READ /proc/$HIDDEN/fd" "$OUT"
 check "  🔴 and the teardown ends 1 over it too"          "1" "$(rc_of "$OUT")"
+# It has our viz's log open for writing, and a deleted log counts too: every teardown after this one that can
+# look inside it would stop it, and the next section is about a field with nothing of ours on it.
+kill -KILL "$HIDDEN" 2>/dev/null; while [[ -d "/proc/$HIDDEN" ]]; do sleep 0.1; done
 
 # =============================================================================================
 section "8. 🔴 another checkout's processes are neither signalled nor counted"
