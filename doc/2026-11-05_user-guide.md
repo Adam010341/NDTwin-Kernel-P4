@@ -945,7 +945,12 @@ picker, answered `3 9`, started `nsr`, said `no app is numbered '9'` and exited 
 fabric: `energy` and `sim`, an app found alive some other way, and a number that names no app placed
 before a good one in the picker's reply.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
-was nothing to stop. Both `stop` and `orphans` list the flow rules and locks an app may have left on the
+was nothing to stop. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
+app and is neither counted nor stopped (one that is itself a Python or shell program is not told apart). If
+`TE_PY` or `NTG_PY` names an interpreter whose file is not called `python...` or `pypy...`, `ndt` recognises
+the app by its log, which it writes to when `ndt apps` started it. The tests for this use stand-in processes
+only; it has not been verified on a live fabric.
+Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper
 started an app, because it runs as root and `/proc/<pid>/fd` is unreadable); 4 processes clean but a

@@ -121,6 +121,7 @@ cleanup_fixtures() {
     # and that run still ends 0 or 1, not 130 or 143.
     trap '' INT TERM
     [[ -f "$FIXTURE_REG" ]] && reap_fixtures >/dev/null
+    declare -F reap_args >/dev/null && reap_args >/dev/null
     declare -F reap_hr >/dev/null && reap_hr >/dev/null
     [[ -n "${HR_FIFODIR:-}" && "$HR_FIFODIR" == /tmp/ndt-hr-fifo-* ]] && rm -rf "$HR_FIFODIR"
     [[ -n "${HR_OTHER:-}" && "$HR_OTHER" == /tmp/ndt-hr-other-* ]] && rm -rf "$HR_OTHER"
@@ -211,15 +212,52 @@ TE_SIG=Traffic-engineering-App.py
 # A plausible orphan: the shape app_spawn leaves behind, with an unmistakable path so that a
 # leaked fixture cannot be mistaken for a real TE-App by a human or by `ndt status`.
 FIX_ARGV="python3 /nonexistent/NDT-TEST-FIXTURE/$TE_SIG"
-# A decoy that MENTIONS the signature without being it -- the shape that made the first draft of
-# app_scan_pids match every fork of its own shell (2026-08-31, reproduced before it shipped).
-DECOY_ARGV="bash -c echo restarting $TE_SIG now"
+
+# [Co-developed with claude code -- Adam]
+# spawn_args <argv0> <output file> <shell code> [argument]... -- a process with that argv[0] and arguments of
+# their own, in this checkout, in a session of its own; its pid is left in ARGS_PID. The fixtures above have
+# one argv element with spaces in it, and which program has the app's file as an ARGUMENT needs several. It is
+# bash waiting on a fifo: `<argv0> -c "<wait>; <shell code>" <fifo> <argument>...`. The code is there to be
+# read in the command line; it is not reached before FIXTURE_TTL. Called as a plain command only.
+ARGS_FIFO="$TMPROOT/args.fifo"; mkfifo "$ARGS_FIFO"
+ARGS_REG="$TMPROOT/args.pids"; : > "$ARGS_REG"
+ARGS_PID=""
+spawn_args() {
+    [[ $BASHPID == "$$" ]] || { echo "  FAILED   ${FUNCNAME[0]} called outside this suite's own shell (BASHPID $BASHPID, suite $$): ending the run" >&2; kill -TERM "$$"; exit 1; }
+    local a0="$1" out="$2" code="read -r -t $FIXTURE_TTL _ <>\"\$0\"; $3" end=$(( SECONDS + FIXTURE_ARGV_WAIT )) up=no
+    shift 3
+    ARGS_PID="$( setsid bash -c 'cd "$1" || exit 1; fifo="$2"; a0="$3"; code="$4"; out="$5"; shift 5
+                                 exec -a "$a0" bash -c "$code" "$fifo" "$@" >>"$out" 2>&1 </dev/null' \
+                 _ "$TMPROOT" "$ARGS_FIFO" "$a0" "$code" "$out" "$@" >/dev/null 2>&1 </dev/null \
+                 & echo "$!" >> "$ARGS_REG"; echo "$!" )"
+    while (( SECONDS < end )); do
+        [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$ARGS_PID/cmdline")" == "$a0 -c read -r -t "* ]] && { up=yes; break; }
+        sleep 0.1
+    done
+    check "premise: stand-in $ARGS_PID runs as $a0"   yes "$up"
+}
+# args_alive <pid> -- is that pid still a stand-in THIS run started (its argv carries this run's fifo)?
+args_alive() { [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline")" == *"$ARGS_FIFO"* ]] && echo yes || echo no; }
+end_args() { local p; for p in "$@"; do [[ "$(args_alive "$p")" == yes ]] && kill -KILL "$p" 2>/dev/null; done; return 0; }
+# reap_args -- end every stand-in of spawn_args by exact pid; echo how many are still there.
+reap_args() {
+    local p left=0
+    local -a all=()
+    mapfile -t all < "$ARGS_REG"
+    end_args ${all[@]+"${all[@]}"}
+    sleep 0.3
+    for p in ${all[@]+"${all[@]}"}; do [[ "$(args_alive "$p")" == yes ]] && left=$((left + 1)); done
+    echo "$left"
+}
 
 # --- 1. identity: /proc decides, and it decides argument-wise ----------------------
 echo "identity (pid_is_app reads /proc; a mention is not a match)"
 
 spawn_fixture "$FIX_ARGV"; FIX="$FIXTURE_PID"
-spawn_fixture "$DECOY_ARGV"; DECOY="$FIXTURE_PID"
+# A decoy that MENTIONS the signature without being it -- the shape that made the first draft of
+# app_scan_pids match every fork of its own shell (2026-08-31, reproduced before it shipped). A real one:
+# argv[0] is bash, which can run an app, and the name is in the middle of the -c argument.
+spawn_args bash /dev/null "echo restarting $TE_SIG now"; DECOY="$ARGS_PID"
 spawn_fixture "sleep-with-no-signature-at-all"; PLAIN="$FIXTURE_PID"
 
 check "the fixture is te"                        yes "$(yn pid_is_app "$FIX" te)"
@@ -229,6 +267,30 @@ check "an unrelated process is not te"           no  "$(yn pid_is_app "$PLAIN" t
 check "a pid that does not exist is not te"      no  "$(yn pid_is_app 999999 te)"
 check "pid 1 is refused outright"                no  "$(yn pid_is_app 1 te)"
 check "an empty pid is refused"                  no  "$(yn pid_is_app '' te)"
+
+# [Co-developed with claude code -- Adam]
+# Who runs the file. nsr, viz and te are scripts, so the name is an argument of an editor that has one open
+# too. What `ndt` does about such an editor is section 5b. Found by reading the code.
+TE_FILE="/nonexistent/NDT-TEST-FIXTURE-FILE/$TE_SIG"
+for a0 in /opt/env/bin/python python3 /usr/bin/python3.10 /bin/bash sh env setsid nohup "$TE_FILE"; do
+    spawn_args "$a0" /dev/null : "$TE_FILE"
+    check "run by $a0 -> it is the app"          yes "$(yn pid_is_app "$ARGS_PID" te)"
+    end_args "$ARGS_PID"
+done
+for a0 in /usr/bin/less git /usr/share/code/code sudo; do
+    spawn_args "$a0" /dev/null : "$TE_FILE"
+    check "🔴 the file is an argument of $a0 -> not the app" no "$(yn pid_is_app "$ARGS_PID" te)"
+    end_args "$ARGS_PID"
+done
+# TE_PY may point to an interpreter with any name. What `ndt apps te` starts writes to the app's log, and that
+# is asked of the process itself: the second one runs while the first one writes there.
+mkdir -p "$TMPROOT/.test_run/logs"
+spawn_args /opt/te/bin/te-python "$(app_logfile te)" : "$TE_FILE"; TEPY="$ARGS_PID"
+spawn_args /opt/te/bin/te-python /dev/null : "$TE_FILE"; TEPY2="$ARGS_PID"
+check "🔴 an interpreter of another name that writes to the app's log -> it is the app" yes "$(yn pid_is_app "$TEPY" te)"
+check "🔴 one that does not write to the log -> not the app" no "$(yn pid_is_app "$TEPY2" te)"
+end_args "$TEPY" "$TEPY2"
+rm -f "$(app_logfile te)"
 
 # --- 2. the scan finds a real process on the real machine -------------------------
 #
@@ -376,6 +438,27 @@ check "  the link is left for the operator"       yes "$(yn test -L "$PIDDIR/app
 check "  and /etc/hostname was not read as a pid" no  "$(has "$(cat /etc/hostname)" "$out")"
 check "  but the app was still stopped"           no  "$(yn pid_is_app "$VICTIM2" te)"
 rm -f "$PIDDIR/app_te.pid"
+
+# --- 5b. an editor that has the app's file open ------------------------------------
+#
+# [Co-developed with claude code -- Adam]
+# Started in this checkout, so whose it is does not save it: it was counted as a running app nobody tracks,
+# and a stop, and with it `ndt down`, ended it.
+echo "an editor on the app's file (it is not the app, and it is not signalled)"
+
+rm -f "$PIDDIR"/app_*.pid
+spawn_args /usr/bin/vim /dev/null : "$TE_FILE"; VIM="$ARGS_PID"
+SNAPSHOT_LINES="$(fix_line "$VIM" "vim $TE_FILE")"
+app_probe te
+check "🔴 an editor on the app's file, started here: no app is running" not-running "$APP_STATE"
+out="$(apps_orphans 2>&1)"; rc=$?
+check "  🔴 and apps orphans does not count it"   0 "$rc"
+out="$(app_stop te 2>&1)"; rc=$?
+sleep 0.5                                       # a signal that was sent has ended it by then
+check "🔴 the editor is not signalled"            yes "$(args_alive "$VIM")"
+check "  and there was nothing to stop (rc 2)"    2 "$rc"
+end_args "$VIM"
+SNAPSHOT_LINES=""
 
 # --- 6. the pre-run check ---------------------------------------------------------
 echo "apps orphans (the gate a measurement runs before it starts)"
@@ -1198,6 +1281,7 @@ rm -f "${PIDDIR:?}"/*.pid
 # reaped nothing and every run leaked three TE-shaped processes onto the machine.
 echo "the suite reaps its own fixtures"
 check "no fixture survives this run"              0 "$(reap_fixtures)"
+check "nor does a stand-in with real arguments"   0 "$(reap_args)"
 
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"

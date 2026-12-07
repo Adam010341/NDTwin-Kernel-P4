@@ -10599,6 +10599,20 @@ pid_alive() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 > 1 )) && [[ -d "/proc/$1" ]]; }
 # An empty cmdline is NOT read as a mismatch. A zombie has one, and reporting "not running" for
 # a pid that plainly exists would be inventing a second false negative to fix the first. In that
 # case this asserts existence only -- the same strength `kill -0` had, without its EPERM hole.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 AND THE PROGRAM HAS TO BE ONE THAT RUNS IT, for nsr, viz and te. Those three are scripts, so the
+# file's name is an argument of whatever opens it: `vim .../Traffic-engineering-App.py`, started in this
+# checkout, was counted as the app and sent TERM by `ndt down`. argv[0] has to be the interpreter the
+# script is run by, the script itself, or one of the three programs that replace themselves with it.
+#   app_spawn      setsid nohup <env>/bin/python <script>.py      -> setsid, nohup, then python
+#                  setsid nohup ./network_traffic_visualizer.sh   -> setsid, nohup, then /bin/bash (its #! line)
+#   by hand        python3 <script>, <venv>/bin/python3.x, env python3 <script>, ./<script>, bash or sh <script>
+# An interpreter's file can have any other name (TE_PY and NTG_PY may point to one). Then the process is the
+# app when it writes to the app's log, where app_spawn sends the output of what it starts; an editor does not.
+# A program that stays in front of it (sudo, timeout) is not the app; the interpreter it starts is, and is
+# found by itself. It is asked here and not where a signal is sent, so that status, `apps orphans`, the start
+# of an app and the stop count the same processes. energy and sim are programs of their own and not asked.
 pid_is_app() {
     local pid="$1" name="$2" sig comm el
     local -a argv=()
@@ -10619,6 +10633,11 @@ pid_is_app() {
     # [Co-developed with claude code -- Adam]
     mapfile -d '' -t argv 2>/dev/null < "/proc/$pid/cmdline"
     if (( ${#argv[@]} > 0 )); then
+        case "$name:${argv[0]##*/}" in
+            energy:*|sim:*|*:"$sig") ;;
+            *:python*|*:pypy*|*:bash|*:sh|*:dash|*:ksh|*:zsh|*:env|*:setsid|*:nohup) ;;
+            *) [[ -n "$(app_log_writers "$name" "$pid")" ]] || return 1 ;;
+        esac
         for el in "${argv[@]}"; do
             [[ "$el" == "$sig" || "$el" == */"$sig" ]] && return 0
         done
@@ -10844,7 +10863,8 @@ app_group_pids() {
     return 0
 }
 
-# app_log_writers <name> -- pids holding a WRITABLE fd on this app's log, one per line.
+# app_log_writers <name> [pid] -- pids holding a WRITABLE fd on this app's log, one per line; with a
+# pid, that one or nothing.
 #
 # The fd, not the file's name in an argv: a JVM started by a wrapper inherits the wrapper's
 # stdout and never mentions it. `-lname "$log"*` also matches `<log> (deleted)` and the rotated
@@ -10858,7 +10878,7 @@ app_group_pids() {
 # rc 2 when find is missing: not being able to look is not the same answer as looking and
 # finding nothing.
 app_log_writers() {
-    local name="$1" log p pid fd flags junk
+    local name="$1" only="${2:-}" log p pid fd flags junk
     log="$(app_logfile "$name")"
     [[ -n "$log" ]] || return 0
     command -v find >/dev/null 2>&1 || return 2
@@ -10871,7 +10891,7 @@ app_log_writers() {
         [[ "$flags" =~ ^[0-7]+$ ]] || continue
         (( (flags & 3) != 0 )) || continue
         echo "$pid"
-    done < <(find /proc/[0-9]*/fd -maxdepth 1 -lname "$log*" -print 2>/dev/null)
+    done < <(find /proc/${only:-[0-9]*}/fd -maxdepth 1 -lname "$log*" -print 2>/dev/null)
     return 0
 }
 
@@ -15353,7 +15373,10 @@ usage: ndt <command>
                   ndt apps status  -- what is running; starts nothing, exit 0
                     (a bare 'ndt apps' that is not on a terminal is the same)
                   ndt apps stop: exit 0 at least one was running and is now
-                    stopped; 1 one could not be stopped; 2 none of them was running
+                    stopped; 1 one could not be stopped; 2 none of them was running.
+                    A program that only has the file of nsr, viz or te open (an
+                    editor, a pager) is not the app, for any command. One that is
+                    itself a Python or shell program cannot be told apart.
                   starting is refused at once (rc 1, no waiting) while an 'ndt up' or
                     'ndt down' of this checkout is running
                   ndt apps <names>: exit 0 every named app was started, or was already
