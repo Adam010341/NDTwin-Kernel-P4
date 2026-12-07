@@ -948,8 +948,23 @@ before a good one in the picker's reply.
 was nothing to stop. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
 app and is neither counted nor stopped (one that is itself a Python or shell program is not told apart). If
 `TE_PY` or `NTG_PY` names an interpreter whose file is not called `python...` or `pypy...`, `ndt` recognises
-the app by its log, which it writes to when `ndt apps` started it. The tests for this use stand-in processes
-only; it has not been verified on a live fabric.
+the app by its log, which it writes to when `ndt apps` started it.
+For the same three apps `ndt apps stop` signals only processes it can show to be the app's: one
+that runs the app's file and belongs to this checkout, one that writes to the app's log, and the app's
+process group, as long as the app leads it, everything else in it was started by the app, or it is the group
+`ndt` recorded when it started the app and one of its processes writes to the app's log. The number of a
+group that has ended can be used again by other programs. So when nothing shows that the recorded group is
+still the app's, `ndt` names its processes with their pids (`NOT stopped`), signals none of them and exits 1.
+Look at them with the `ps -fp <pids>` it prints. If they are the app's, stop them with `kill <pid>`; if the
+recorded group is not the app's, remove the file the number is recorded in, `.test_run/pids/app_<name>.pgid`.
+A group shown not to be the app's, or one the app only runs in beside other programs, is left alone with a
+line that says why, and does not count as a failure. If the app itself started a process in such a shared
+group, and that process does not write to the app's log, it is named, not signalled, and the exit code is 1.
+An app `ndt` cannot look inside, for example because it belongs to another user, is named and not signalled
+when neither its pidfile names it nor its log shows it, and the exit code is 1. `ndt down` signals by the
+same rules. It does not print these lists: it says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to
+see why`, and its exit code does not count it. The tests for this use stand-in processes only; it has not
+been verified on a live fabric.
 Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper

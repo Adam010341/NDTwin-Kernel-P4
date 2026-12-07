@@ -287,6 +287,24 @@ check "🔴 and a foreign process is not a refusal (rc is not 5)" "no" \
       "$([[ "$DOWN_RC" == 5 ]] && echo yes || echo no)"
 
 # =============================================================================================
+section "1b. 🔴 an untracked app of ours, and a program that has the number of its old process group"
+# =============================================================================================
+# [Co-developed with claude code -- Adam] The teardown stops the app through the same stop as 'ndt apps
+# stop', which used to signal every process in the group an old app_te.pgid names. The number was written
+# down an hour ago and is another tree's now. Found by reading the code, not seen on a live fabric.
+spawn "$OURS_ARGV" "$FIX"; OURS2="$FIXTURE_PID"
+spawn "NDT-TEST-FIXTURE-NDT11-LATER" "$OTHER_TREE"; LATER="$FIXTURE_PID"
+printf '%s %s\n' "$OURS2" "$OURS_ARGV" > "$FIX/snapshot"
+printf '%s\n' "$LATER" > "$FIX/.test_run/pids/app_te.pgid"
+touch -d '1 hour ago' "$FIX/.test_run/pids/app_te.pgid"
+OUT="$(NDT_OWNER=ndt11-test drive 'cmd_down')"
+has   "ours is stopped by pid"                            "te is running untracked (pid $OURS2) -- stopping it by pid" "$OUT"
+check "  and it is gone"                                  "no" "$(alive "$OURS2")"
+check "🔴 the program with the old group's number is alive" "yes" "$(alive "$LATER")"
+hasnt "  and the teardown does not call that a failure"   "could NOT stop te" "$OUT"
+rm -f "$FIX/.test_run/pids/app_te.pgid"
+
+# =============================================================================================
 section "2. the control -- with ONLY the foreign process on the field, nothing is stopped"
 # =============================================================================================
 # The 2026-09-12 post-fix teardown is this case and only this case. Kept as the control: a [0/3] that had

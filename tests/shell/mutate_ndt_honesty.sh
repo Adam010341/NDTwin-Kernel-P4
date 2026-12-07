@@ -635,6 +635,13 @@ m=$(mutant mc15 "$NDT" \
 report 'MC15: status says untracked apps survive a teardown again' "$m" \
        '🔴 the sentence that round'"'"'s teardown disproved is gone'
 
+# [Co-developed with claude code -- Adam] And the exception: an app that cannot be looked inside is not signalled.
+m=$(mutant mc19 "$NDT" \
+    '            [[ "; $APP_ATTRIB_BLIND" == *"; $a pid "* ]] || continue' \
+    '            continue')
+report 'MC19: status says a teardown stops an app it will not signal' "$m" \
+       '🔴 an app that cannot be looked inside is excepted'
+
 
 # [Co-developed with claude code -- Adam] G-32: the help says a claim blocks only the `ndt` verbs, and
 # that the API does not refuse because of it but reports it in a lab_claim object. A paragraph with
