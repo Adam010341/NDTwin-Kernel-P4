@@ -634,18 +634,20 @@ repository.
   the report, it says `N of 3 lock(s) could NOT be checked` instead. The first line of the row,
   the counts, the problem list and every exit code are unchanged. Seen with the test fixtures;
   not run on a live fabric. (#189)
-- A process that ends while `ndt` looks for running apps is no longer reported as one. `ndt` first
-  decides that a process is an app and then asks which checkout it belongs to. A process that had
-  ended in between could not be asked, and one that cannot be asked is counted as this checkout's.
-  So `ndt apps orphans` could report an app that was already gone as running with nothing tracking
-  it (exit 1), `ndt down`, `ndt status` and the start of an app could name it too, and a program
-  started by hand from `examples/` was affected the same way. A process that is gone, or has ended
-  and is waiting for its parent, is now left out: not counted, and not listed as another
-  checkout's. Nor is a process ID that went to another program in that moment counted as the app,
-  when the process was found by its command line or is a program started by hand. A process that
-  is alive but belongs to another user, so that `ndt` cannot see which checkout it is from, is
-  still counted, with the reason. This was found by reading the code and was not seen on a live
-  fabric; the fix was not run on one either. (#N)
+- A process that ends while `ndt` looks at it is no longer reported as a running app, when `ndt`
+  found it by its command line, by the port it listens on, or as a program started by hand from
+  `examples/`. `ndt` first finds such a process and then asks which checkout it belongs to. A
+  process that had ended in between could not be asked, and one that cannot be asked is counted as
+  this checkout's. So `ndt apps orphans` could report an app that was already gone as running with
+  nothing tracking it (exit 1), `ndt down`, `ndt status` and the start of an app could name it too,
+  and a program started by hand was affected the same way. A process found in one of these three
+  ways that is gone by then, or has ended and is waiting for its parent, is now left out: not
+  counted, and not listed as another checkout's. A process found only through an app's log, process
+  group or pidfile is reported as before. Nor is a process ID that went to another program in that
+  moment counted as the app, when the process was found by its command line or is a program started
+  by hand. A process that is alive but belongs to another user, so that `ndt` cannot see which
+  checkout it is from, is still counted, with the reason. This was found by reading the code and was
+  not seen on a live fabric; the fix was not run on one either. (#N)
 
 #### P4 proxy
 

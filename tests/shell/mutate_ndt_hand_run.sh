@@ -3,7 +3,7 @@
 # Mutation gate for the "program run by hand from examples/" channel of `ndt apps orphans`,
 # `ndt down` and `ndt up` -- cells HR1-HR7 and C1-C5 (what `ndt status` says about it) of
 # tests/shell/test_ndt_app_orphans.sh, and HR5 of tests/shell/test_orphans_verdict.sh -- and for what
-# both process scans do with a process that ends while they look at it (cells E1-E9, M25-M37).
+# both process scans do with a process that ends while they look at it (cells E1-E9, M25-M41).
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -49,6 +49,10 @@
 #   M35 "still running" is not asked of a hand-run program -> E7
 #   M36 its start time is not compared               -> E8 (the number went to another process)
 #   M37 a start time that cannot be read drops it    -> E9 control
+#   M38 "still running" is asked only after "could not tell" -> E3 (its directory was read as another tree's)
+#   M39 both start times are read next to each other -> E8 (the number changed hands earlier)
+#   M40 the first start time is read after the command line -> E8 (the same)
+#   M41 "still running" is not asked after "another tree's" -> E7 (a hand-run program that ended by then)
 #
 # and three rewordings that change no behaviour and must stay green (W1-W3): a gate that went red
 # for any edit to this code would prove nothing when it went red for a mutation.
@@ -567,6 +571,52 @@ cat > "$A/m37.new" <<'EOF'
 EOF
 check_fires "M37: a hand-run program with no readable start time is dropped" m37 \
             "🔴 E9 control: a start time that cannot be read -> still counted"
+
+# --- M38: an answer that was given settles it: a process that ended after its directory was read is
+# --- listed as another tree's, or counted
+cat > "$A/m38.old" <<'EOF'
+    proc_running "$pid" || return 1
+EOF
+cat > "$A/m38.new" <<'EOF'
+    (( rc != 2 )) || proc_running "$pid" || return 1
+EOF
+check_fires "M38: 'still running' is asked only after 'could not tell'" m38 \
+            "🔴 E3 a zombie whose directory was read as another tree's -> not listed elsewhere"
+
+# --- M39: the two start times are read next to each other, so they always agree -------------------------
+cat > "$A/m39.old" <<'EOF'
+        t1="$(proc_start_ticks "$pid")" || t1=""
+EOF
+cat > "$A/m39.new" <<'EOF'
+        t0="$(proc_start_ticks "$pid")" || t0=""
+        t1="$(proc_start_ticks "$pid")" || t1=""
+EOF
+check_fires "M39: both start times are read after the owner was asked" m39 \
+            "🔴 E8 its number went to another process as its command line was read -> not counted"
+
+# --- M40: the first start time is read after the command line ---------------------------------------------
+cat > "$A/m40.old" <<'EOF'
+        t0="$(proc_start_ticks "$pid")" || t0=""
+        hargv=()
+        mapfile -d '' -t hargv 2>/dev/null < "/proc/$pid/cmdline"
+EOF
+cat > "$A/m40.new" <<'EOF'
+        hargv=()
+        mapfile -d '' -t hargv 2>/dev/null < "/proc/$pid/cmdline"
+        t0="$(proc_start_ticks "$pid")" || t0=""
+EOF
+check_fires "M40: the first start time is read after the command line" m40 \
+            "🔴 E8 its number went to another process as its command line was read -> not counted"
+
+# --- M41: a hand-run program that ended after it was found to be another tree's is listed as one --------
+cat > "$A/m41.old" <<'EOF'
+        proc_running "$pid" || continue
+EOF
+cat > "$A/m41.new" <<'EOF'
+        (( rc == 1 )) || proc_running "$pid" || continue
+EOF
+check_fires "M41: 'still running' is not asked after 'another tree's'" m41 \
+            "🔴 E7 another tree's ends after its owner was answered -> not listed elsewhere"
 
 # --- W1-W3: rewordings that change no behaviour ----------------------------------------------------------
 cat > "$A/w1.old" <<'EOF'

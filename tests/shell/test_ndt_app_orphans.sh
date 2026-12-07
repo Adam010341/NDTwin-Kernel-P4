@@ -1021,10 +1021,16 @@ apps_orphans; echo \"ORPHANS_RC=\$?\"")"
     e_state "$(sed -n 's/^ORPHANS_RC=//p' <<<"$o")" "$o"
 }
 # e_end_in <function> <pid> -- from now on that function of ndt first ends <pid> and reaps it, then does
-# its own work. e_restore <function> puts the original back.
+# its own work. e_restore <function> puts the original back, after either of the two.
 e_end_in() {
     eval "$(declare -f "$1" | sed "1s/.*/${1}_real ()/")"
     eval "$1() { kill -KILL $2 2>/dev/null; wait $2 2>/dev/null; ${1}_real \"\$@\"; }"
+}
+# e_end_after <function> <pid> -- the same, but the function does its work on the live process first, and
+# <pid> has ended when its answer comes back.
+e_end_after() {
+    eval "$(declare -f "$1" | sed "1s/.*/${1}_real ()/")"
+    eval "$1() { local e_rc; ${1}_real \"\$@\"; e_rc=\$?; kill -KILL $2 2>/dev/null; wait $2 2>/dev/null; return \$e_rc; }"
 }
 e_restore() { eval "$(declare -f "${1}_real" | sed "1s/.*/$1 ()/")"; unset -f "${1}_real"; }
 e_there() { yn test -d "/proc/$1"; }
@@ -1068,6 +1074,12 @@ check "E3 premise: the fixture's child is a zombie"               Z   "$(proc_st
 check "  premise: the first stage of the scan lets it through"    yes "$(yn pid_is_app "$E_Z" te)"
 check "🔴 E3 a zombie -> no process, here or elsewhere"           "$E_NONE" "$(e_child "" "$E_Z" "$E_TE_ARGS")"
 check "🔴 E3 a zombie that cannot be looked inside -> no process" "$E_NONE" "$(e_child "$blind_both" "$E_Z" "$E_TE_ARGS")"
+# A process can also end after its directory was read: whose it was is then answered, and it is still
+# no process. Nothing in the two answers below says "could not tell".
+check "🔴 E3 a zombie whose directory was read as another tree's -> not listed elsewhere" "$E_NONE" \
+      "$(e_child "proc_cwd_link() { echo '$HR_OTHER'; }" "$E_Z" "$E_TE_ARGS")"
+check "🔴 E3 a zombie whose directory was read as this checkout's -> not counted" "$E_NONE" \
+      "$(e_child "proc_cwd_link() { echo '$TMPROOT'; }" "$E_Z" "$E_TE_ARGS")"
 
 # E4: the number went to another program after the first stage of the scan.
 spawn_hr "$TMPROOT" python3 NDT-TEST-FIXTURE-STRANGER;  E_S="$HR_PID"
@@ -1129,6 +1141,12 @@ SNAPSHOT_LINES="$(fix_line "$E7B" "$HR_ARGS")"
 e_end_in proc_checkout "$E7B"; e_orphans; e_restore proc_checkout
 check "🔴 E7 another tree's is gone when its owner is asked -> no process" "$E_NONE" "$E_STATE"
 check "  premise: the scan did ask for its owner"                 no "$(e_there "$E7B")"
+# And one that ends when the answer "another tree's" has already been given.
+spawn_hr "$HR_OTHER" python3 "$HR_REL"; E7C="$HR_PID"
+SNAPSHOT_LINES="$(fix_line "$E7C" "$HR_ARGS")"
+e_end_after proc_checkout "$E7C"; e_orphans; e_restore proc_checkout
+check "🔴 E7 another tree's ends after its owner was answered -> not listed elsewhere" "$E_NONE" "$E_STATE"
+check "  premise: the scan did get that answer"                   no "$(e_there "$E7C")"
 SNAPSHOT_LINES=""
 
 # E8: a program run by hand that is a zombie by then, or whose number went to another process. A
@@ -1141,6 +1159,16 @@ check "🔴 E8 a hand-run program that is a zombie by then -> no process" "$E_NO
 check "🔴 E8 its number went to another process -> not counted"   "$E_NONE" \
       "$(e_child "proc_start_ticks() { echo x >> '$HR_FIFODIR/ticks'; wc -l < '$HR_FIFODIR/ticks'; }" "$E8" "$HR_ARGS")"
 check "  premise: the start time was read twice"                  2 "$(wc -l < "$HR_FIFODIR/ticks" | tr -d ' ')"
+# The first reading has to come before the command line: here the number changes hands at the very read
+# of the command line, so two readings that both come later agree with each other and see nothing.
+e_at_cmdline="mapfile() { builtin mapfile \"\$@\"; : > '$HR_FIFODIR/changed'; }"
+rm -f "$HR_FIFODIR/changed"
+check "E8 control: the command line is read through the stand-in -> counted" "$E_OURS" \
+      "$(e_child "$e_at_cmdline" "$E8" "$HR_ARGS")"
+rm -f "$HR_FIFODIR/changed"
+check "🔴 E8 its number went to another process as its command line was read -> not counted" "$E_NONE" \
+      "$(e_child "$e_at_cmdline
+proc_start_ticks() { if [[ -e '$HR_FIFODIR/changed' ]]; then echo 200; else echo 100; fi; }" "$E8" "$HR_ARGS")"
 
 # E9: its controls. (Alive with cwd and fds unreadable is HR7.)
 check "🔴 E9 control: a start time that cannot be read -> still counted" "$E_OURS" \
