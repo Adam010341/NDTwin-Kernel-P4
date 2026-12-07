@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Mutation gate for tests/shell/test_apps_stop_kills_the_group.sh, and for what `ndt down` does about
-# apps it cannot stop and what an ended app left running (D1-D18: sections 4 to 11 of
+# apps it cannot stop and what an ended app left running (D1-D23: sections 4 to 11 of
 # tests/shell/test_ndt_down_stops_only_ours.sh, through the same channels).
 #
 # [Co-developed with claude code -- Adam]
@@ -590,15 +590,18 @@ report_down "D9: a search that could not be made reads as nothing left" "$m" \
        "🔴 a search that could not be made is said"
 
 m=$(mutant d10 "$NDT" \
-    '            *) for e in "${APP_LEFT[@]}"; do proc_running "${e%% *}" && rc=1; done' \
-    '            *) :')
+    '        if (( ${#APP_LEFT[@]} > 0 )); then
+            err "could NOT stop what' \
+    '        if false; then
+            err "could NOT stop what')
 report_down "D10: a stop that failed is not a failed teardown" "$m" \
        "🔴 a stop that failed: the teardown ends 1"
 
 m=$(mutant d11 "$NDT" \
-    '            *) for e in "${APP_LEFT[@]}"; do proc_running "${e%% *}" && rc=1; done' \
-    '            *) rc=1')
-report_down "D11 (control): what was stopped beside a group in doubt is a failed stop" "$m" \
+    '        app_left_behind "$name"
+        if (( ${#APP_LEFT[@]} > 0 )); then' \
+    '        if (( ${#APP_LEFT[@]} > 0 )); then')
+report_down "D11 (control): what was stopped is still judged by the list from before" "$m" \
        "  the stop is not called a failure"
 
 m=$(mutant d12 "$NDT" \
@@ -626,14 +629,14 @@ report_down "D15: an app that could not be stopped does not reach the exit statu
        "🔴 an app that could not be stopped: the teardown ends 1"
 
 m=$(mutant d16 "$NDT" \
-    '               if [[ "$APP_STATE" != not-running ]] || app_left_behind "$a"; then' \
+    '               if down_still_there "$a"; then' \
     '               if true; then')
 report_down "D16 (control): a stop that answered 1 over an app that is gone is a failure" "$m" \
        "🔴 the stop answered 1 and nothing is left: not a failure"
 
 m=$(mutant d17 "$NDT" \
-    '               if [[ "$APP_STATE" != not-running ]] || app_left_behind "$a"; then' \
-    '               if [[ "$APP_STATE" != not-running ]]; then')
+    '    app_left_behind "$1" && return 0' \
+    '    :')
 report_down "D17: a group in doubt beside a stopped app is a clean teardown" "$m" \
        "🔴 a group in doubt beside a stopped app: the teardown ends 1"
 
@@ -642,6 +645,41 @@ m=$(mutant d18 "$NDT" \
     '                   :')
 report_down "D18: the claim note is not told about the app" "$m" \
        "  🔴 the claim note is told about the app"
+
+m=$(mutant d19 "$NDT" \
+    '        app_left_behind "$name"
+        if (( ${#APP_LEFT[@]} > 0 )); then' \
+    '        local e; local -a was=("${APP_LEFT[@]}"); APP_LEFT=()
+        for e in "${was[@]}"; do proc_running "${e%% *}" && APP_LEFT+=("$e"); done
+        if (( ${#APP_LEFT[@]} > 0 )); then')
+report_down "D19: a process that was started at the stop is not seen" "$m" \
+       "🔴 a successor started at the stop: the teardown ends 1"
+
+m=$(mutant d20 "$NDT" \
+    '        app_left_behind "$name"
+        if (( ${#APP_LEFT[@]} > 0 )); then' \
+    '        local -a was=(${APP_LEFT_DOUBT[@]+"${APP_LEFT_DOUBT[@]}"}); app_left_behind "$name"; APP_LEFT_DOUBT=(${was[@]+"${was[@]}"})
+        if (( ${#APP_LEFT[@]} > 0 )); then')
+report_down "D20 (control): a group in doubt that has ended is a failure" "$m" \
+       "  🔴 and is not a failure"
+
+m=$(mutant d21 "$NDT" \
+    '        proc_running "$p" && return 0' \
+    '        :')
+report_down "D21: a child the stop could only name is a clean teardown" "$m" \
+       "🔴 a child the stop could only name: the teardown ends 1"
+
+m=$(mutant d22 "$NDT" \
+    '    [[ "$APP_STATE" == not-running ]] || return 0' \
+    '    :')
+report_down "D22: an app that is still running is not asked for again" "$m" \
+       "🔴 an app that could not be stopped: the teardown ends 1"
+
+m=$(mutant d23 "$NDT" \
+    '                       err "   if it is another user'"'"'s, it is theirs to stop, and '"'"'ndt down'"'"' ends 1 while it runs"' \
+    '                       :')
+report "D23: the stop does not say whose the app may be" "$m" \
+       "  🔴 it says whose it may be, and what 'ndt down' does meanwhile"
 
 echo
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }

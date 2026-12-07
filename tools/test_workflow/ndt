@@ -7841,11 +7841,8 @@ cmd_down() {
             2) info "$a had already exited" ;;
             *) err "could NOT stop $a -- rerun 'ndt apps stop $a' to see why"
                # [Co-developed with claude code -- Adam]
-               # An app that was found and is still running is a teardown that did not finish. The stop
-               # answers 1 as well when the app is gone and only its pidfile was refused, so it is asked again
-               # what is there.
-               app_probe "$a"
-               if [[ "$APP_STATE" != not-running ]] || app_left_behind "$a"; then
+               # An app that was found and is still running is a teardown that did not finish.
+               if down_still_there "$a"; then
                    left_apps="${left_apps:+$left_apps, }$a"; down_rc=1
                    not_verified "stopping $a"
                fi ;;
@@ -12560,7 +12557,8 @@ app_stop() {
                     0) app_kill_pid "$pid" "$name" "$t0" || rc=1 ;;
                     1) info "  pid $pid is not shown to be $name's now -- not signalled" ;;
                     *) err "$name: pid $pid was NOT stopped: $PROC_CHECKOUT_WHY"
-                       err "   verify, then:  sudo kill -TERM $pid"
+                       err "   if it is another user's, it is theirs to stop, and 'ndt down' ends 1 while it runs"
+                       err "   if it is yours, verify, then:  sudo kill -TERM $pid"
                        rc=1 ;;
                 esac
             done
@@ -12650,34 +12648,50 @@ app_left_behind() {
 }
 
 # down_left_behind <name> -- what `ndt down` does about the answer above when it was not "nothing":
-# stop what is the app's as `ndt apps stop` does, and name what is not shown to be. rc 1 when something it
-# named is still running. [Co-developed with claude code -- Adam]
+# stop what is the app's as `ndt apps stop` does, and name what is not shown to be. rc 1 when something is
+# still running after that. [Co-developed with claude code -- Adam]
+#
+# 🔴 Asked again after the stop, and judged by that answer alone. What was found before it can have ended, and
+# a process that starts another one when it is told to end has left one that was not on the first list.
 down_left_behind() {
-    local name="$1" e rc=0
+    local name="$1" rc=0 src
     if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )); then
         warn "$name is not running; whether it left something running could not be checked everywhere: $APP_SURVIVOR_BLIND"
         return 0
     fi
     if (( ${#APP_LEFT[@]} > 0 )); then
         warn "$name has ended, but what it started is still running (pid ${APP_LEFT[*]%% *}) -- stopping it"
-        app_stop "$name" >/dev/null 2>&1
-        case $? in
-            0) info "stopped what $name left running" ;;
-            2) info "what $name left running had already exited" ;;
-            # It answers 1 as well when all it could not stop is the group in doubt, which is named below.
-            *) for e in "${APP_LEFT[@]}"; do proc_running "${e%% *}" && rc=1; done
-               if (( rc == 0 )); then
-                   info "stopped what $name left running"
-               else
-                   err "could NOT stop what $name left running -- rerun 'ndt apps stop $name' to see why"
-               fi ;;
-        esac
+        app_stop "$name" >/dev/null 2>&1; src=$?
+        app_left_behind "$name"
+        if (( ${#APP_LEFT[@]} > 0 )); then
+            err "could NOT stop what $name left running (pid ${APP_LEFT[*]%% *} now) -- rerun 'ndt apps stop $name' to see why"
+            rc=1
+        elif (( src == 2 )); then
+            info "what $name left running had already exited"
+        else
+            info "stopped what $name left running"
+        fi
     fi
     if (( ${#APP_LEFT_DOUBT[@]} > 0 )); then
         app_group_doubt "$name" "${APP_LEFT_DOUBT[@]}"
         rc=1
     fi
     return "$rc"
+}
+
+# down_still_there <name> -- after a stop of a running app that answered 1: is anything of it still running?
+# The stop answers 1 as well when the app is gone and only its pidfile was refused. rc 0: yes, the app, what it
+# left, a group in doubt, or a process the stop itself named and nothing can find again (APP_STOP_LEFT).
+# [Co-developed with claude code -- Adam]
+down_still_there() {
+    local p
+    app_probe "$1"
+    [[ "$APP_STATE" == not-running ]] || return 0
+    app_left_behind "$1" && return 0
+    for p in ${APP_STOP_LEFT[@]+"${APP_STOP_LEFT[@]}"}; do
+        proc_running "$p" && return 0
+    done
+    return 1
 }
 
 # apps_orphans -- "is anything from this stack still running that nothing is tracking?"

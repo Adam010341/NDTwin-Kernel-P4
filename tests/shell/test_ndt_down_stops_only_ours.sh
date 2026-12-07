@@ -158,7 +158,7 @@ cleanup() {
     [[ -f "${SPAWNED_REG:-}" ]] && mapfile -t spawned < "$SPAWNED_REG"
     for p in "${spawned[@]}"; do
         [[ "$p" =~ ^[0-9]+$ ]] || continue
-        [[ "$(cat "/proc/$p/comm" 2>/dev/null)" == sleep ]] && kill -KILL "$p" 2>/dev/null
+        [[ "$(cat "/proc/$p/comm" 2>/dev/null)" == sleep || "$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline")" == *"$FIX/"* ]] && kill -KILL "$p" 2>/dev/null
     done
     sleep 0.3
     for p in "${spawned[@]}"; do
@@ -526,12 +526,45 @@ viz_reset
 leave_behind / "$VIZ_LOG"
 WRITER="${LEFT_PIDS[0]:-none}"
 OUT="$(down_left 'app_stop() { return 1; }')"
-has   "🔴 a stop that failed is said"                     "could NOT stop what viz left running -- rerun 'ndt apps stop viz' to see why" "$OUT"
+has   "🔴 a stop that failed is said"                     "could NOT stop what viz left running (pid $WRITER now) -- rerun 'ndt apps stop viz' to see why" "$OUT"
 check "🔴 a stop that failed: the teardown ends 1"        "1" "$(rc_of "$OUT")"
-OUT="$(down_left 'app_stop() { return 2; }')"
+check "premise: the child was alive through it"           "yes" "$(alive "$WRITER")"
+OUT="$(down_left "app_stop() { kill -KILL $WRITER; while [[ -d /proc/$WRITER ]]; do sleep 0.1; done; return 2; }")"
 has   "a stop that found nothing any more says so"        "what viz left running had already exited" "$OUT"
 check "  and is not a failure"                            "3" "$(rc_of "$OUT")"
-check "premise: the child was alive through both"         "yes" "$(alive "$WRITER")"
+
+# What is there after the stop decides, not the list from before it. One that starts another process when it
+# is told to end, and that other one writes to the log too.
+cat > "$FIX/handoff.sh" <<'HANDOFF'
+#!/usr/bin/env bash
+# $1 seconds to live, $2 a fifo, $3 the register, $4 where the successor's pid goes, $5 the successor's argv0
+trap '( exec -a "$5" sleep "$1" ) & echo "$!" >> "$3"; echo "$!" > "$4"; exit 0' TERM
+while (( SECONDS < $1 )); do read -r -t 1 _ <> "$2"; done
+HANDOFF
+mkfifo "$FIX/handoff.fifo"
+viz_reset; rm -f "$FIX/successor.pid"
+FIRST="$( setsid bash "$FIX/handoff.sh" "$FIXTURE_TTL" "$FIX/handoff.fifo" "$SPAWNED_REG" "$FIX/successor.pid" "$LEFT_ARGV" \
+          >>"$VIZ_LOG" 2>&1 </dev/null & echo "$!" >> "$SPAWNED_REG"; echo "$!" )"
+HANDOFF_END=$(( SECONDS + FIXTURE_ARGV_WAIT ))
+# Its trap is set by its first command, and it is waiting on the fifo after that.
+until [[ "$(ls -l "/proc/$FIRST/fd" 2>/dev/null)" == *handoff.fifo* ]]; do (( SECONDS < HANDOFF_END )) || break; sleep 0.1; done
+OUT="$(down_left)"
+NEXT="$(cat "$FIX/successor.pid" 2>/dev/null)"; NEXT="${NEXT:-none}"
+check "premise: the first is gone and its successor runs" "no yes" "$(alive "$FIRST") $(alive "$NEXT")"
+has   "🔴 a successor started at the stop is named"       "could NOT stop what viz left running (pid $NEXT now)" "$OUT"
+check "🔴 a successor started at the stop: the teardown ends 1" "1" "$(rc_of "$OUT")"
+kill -KILL "$FIRST" "$NEXT" 2>/dev/null
+# And a group in doubt that ended while the other process was stopped is not named any more.
+viz_reset
+leave_behind / /dev/null
+QUIET="${LEFT_PIDS[0]:-none}"; printf '%s\n' "$LEFT_GROUP" > "$VIZ_PGID"
+leave_behind / "$VIZ_LOG"
+WRITER="${LEFT_PIDS[0]:-none}"
+OUT="$(down_left 'eval "real_$(declare -f app_stop)"
+app_stop() { kill -KILL '"$QUIET"'; while [[ -d /proc/'"$QUIET"' ]]; do sleep 0.1; done; real_app_stop "$@"; }')"
+check "premise: both are gone"                            "no no" "$(alive "$QUIET") $(alive "$WRITER")"
+hasnt "🔴 a group in doubt that ended during the stop is not named" "NOT stopped" "$OUT"
+check "  🔴 and is not a failure"                         "3" "$(rc_of "$OUT")"
 
 # =============================================================================================
 section "10. what is not a process left behind"
@@ -587,6 +620,33 @@ OUT="$(down_left 'APP_NAMES=te')"
 check "the untracked app is stopped, the group beside it is not signalled" "no yes" "$(alive "$OURS4") $(alive "$QUIET")"
 check "🔴 a group in doubt beside a stopped app: the teardown ends 1" "1" "$(rc_of "$OUT")"
 rm -f "$FIX/.test_run/pids/app_te.pgid"; : > "$FIX/snapshot"
+# An app in the group of whatever started it, and a child of its that does not write the log: the stop names the
+# child and leaves it, and once the app is gone nothing would find it again.
+cat > "$FIX/family.sh" <<'FAMILY'
+#!/usr/bin/env bash
+# $1 the app's argv0, $2 the others', $3 seconds to live, $4 the log, $5 the register, $6 prefix of the pid files
+( (   ( exec -a "$2" sleep "$3" >/dev/null 2>&1 </dev/null ) &
+      echo "$!" | tee -a "$5" > "$6.quiet"
+      exec -a "$1" sleep "$3" >>"$4" 2>&1 </dev/null ) &
+  echo "$!" | tee -a "$5" > "$6.app" )
+exec -a "$2" sleep "$3" >/dev/null 2>&1 </dev/null
+FAMILY
+STARTER="$( setsid bash "$FIX/family.sh" "$OURS_ARGV" "$LEFT_ARGV" "$FIXTURE_TTL" "$FIX/.test_run/logs/app_te.log" "$SPAWNED_REG" "$FIX/fam" \
+            >/dev/null 2>&1 </dev/null & echo "$!" >> "$SPAWNED_REG"; echo "$!" )"
+FAM_END=$(( SECONDS + FIXTURE_ARGV_WAIT ))
+until [[ -s "$FIX/fam.quiet" && -s "$FIX/fam.app" ]] && [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$FIX/fam.app")/cmdline")" == "$OURS_ARGV "* ]] \
+      && [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$FIX/fam.quiet")/cmdline")" == "$LEFT_ARGV "* ]]; do
+    (( SECONDS < FAM_END )) || break
+    sleep 0.1
+done
+OURS5="$(cat "$FIX/fam.app" 2>/dev/null)"; QUIET="$(cat "$FIX/fam.quiet" 2>/dev/null)"
+check "premise: the app and its child run in the starter's group" "$STARTER $STARTER" \
+      "$(ps -o pgid= -p "${OURS5:-0}" 2>/dev/null | tr -d ' ') $(ps -o pgid= -p "${QUIET:-0}" 2>/dev/null | tr -d ' ')"
+printf '%s\n' "$OURS5" > "$FIX/.test_run/pids/app_te.pid"; printf '%s %s\n' "$OURS5" "$OURS_ARGV" > "$FIX/snapshot"
+OUT="$(down_left 'APP_NAMES=te')"
+check "the app is stopped, its starter and its child are not signalled" "no yes yes" "$(alive "$OURS5") $(alive "$STARTER") $(alive "$QUIET")"
+check "🔴 a child the stop could only name: the teardown ends 1" "1" "$(rc_of "$OUT")"
+rm -f "$FIX/.test_run/pids/app_te.pid" "$FIX/.test_run/logs/app_te.log"; : > "$FIX/snapshot"
 
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"
