@@ -361,7 +361,9 @@ check "every descendant is in the app's group"     no  "$(has " $MY_PGID" "$KIDG
 SIGHITS=0
 for p in "${TREE[@]}"; do
     [[ "$p" == "$APP" ]] && continue
-    pid_is_app "$p" te && SIGHITS=$((SIGHITS + 1))
+    # One that has ended since the walk is not asked about: the fixture starts short sleeps all the time, and
+    # pid_is_app says yes to a pid it cannot read any more.
+    pid_is_app "$p" te && [[ -d "/proc/$p" ]] && SIGHITS=$((SIGHITS + 1))
 done
 check "no descendant carries the app's signature"  0 "$SIGHITS"
 
