@@ -409,9 +409,21 @@ m=$(mutant p25 "$NDT" \
 report "P25: the path in the suggested rm is not quoted" "$m" \
        "🔴 S4 a path with a space can be pasted"
 
+m=$(mutant p26 "$NDT" \
+    '            [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]] && indoubt=$(( indoubt + 1 ))' \
+    '            :')
+report "P26: apps orphans offers a stop that will not signal them" "$m" \
+       "  🔴 and does not offer the stop as the remedy"
+
+m=$(mutant p27 "$NDT" \
+    '        (( indoubt > 0 )) && err "    nothing shows that process group' \
+    '        true || err "    nothing shows that process group')
+report "P27: apps orphans does not say that a stop will not signal them" "$m" \
+       "🔴 S4 and says that a stop will not signal it"
+
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
-# What may be signalled at all is app_stop's, and P1 to P25 above are its guards.
+# What may be signalled at all is app_stop's, and P1 to P27 above are its guards.
 
 m=$(mutant d1 "$NDT" \
     '            app_left_behind "$a"; left=$?' \
