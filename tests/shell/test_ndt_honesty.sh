@@ -1503,6 +1503,15 @@ hasnt "🔴 the sentence that round's teardown disproved is gone" "these survive
 has   "🔴 and it says what a teardown really does to them" "'ndt down' does stop these" "$OUT"
 has   "  with the reason it can"                         "scans" "$OUT"
 has   "  and why to stop them now anyway"                "keep polling" "$OUT"
+hasnt "  and makes no exception for an app it can look inside" "cannot be looked inside" "$OUT"
+# [Co-developed with claude code -- Adam] An app nobody can look inside is counted, and not signalled.
+OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
+$STUBS
+app_probe() { APP_STATE=pidfile-lost-but-alive; APP_LIVE_PIDS=(2666802)
+              [[ \$1 != nsr ]] || APP_ATTRIB_BLIND=\"\${APP_ATTRIB_BLIND:+\$APP_ATTRIB_BLIND; }nsr pid 2666802: cannot read /proc/2666802/cwd\"; }
+cmd_status" 2>&1)"
+has   "🔴 an app that cannot be looked inside is excepted" "not nsr: it cannot be looked inside, so neither command signals it" "$OUT"
+hasnt "  and only that one"                              "not te: it cannot be looked inside" "$OUT"
 # 🔴 The sentence is checked against the code, not only against itself: a text-only assertion
 # would go on passing if cmd_down went back to the pidfile.
 check "  cmd_down still stops an untracked app by pid"   "1" \
