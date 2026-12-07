@@ -7831,7 +7831,16 @@ cmd_down() {
         case "$src" in
             0) info "stopped $a" ;;
             2) info "$a had already exited" ;;
-            *) err "could NOT stop $a -- rerun 'ndt apps stop $a' to see why" ;;
+            *) err "could NOT stop $a -- rerun 'ndt apps stop $a' to see why"
+               # [Co-developed with claude code -- Adam]
+               # An app that was found and is still running is a teardown that did not finish. The stop
+               # answers 1 as well when the app is gone and only its pidfile was refused, so it is asked again
+               # what is there.
+               app_probe "$a"
+               if [[ "$APP_STATE" != not-running ]] || app_left_behind "$a"; then
+                   left_apps="${left_apps:+$left_apps, }$a"; down_rc=1
+                   not_verified "stopping $a"
+               fi ;;
         esac
     done
     # A program run by hand from examples/ has no pidfile and no app name, so nothing here can
@@ -8043,7 +8052,7 @@ cmd_down() {
     # case is answered at the single exit below, not by calling a clean machine dirty.
     (( clean_rc != 0 && clean_rc != 3 )) && { down_rc=1; not_verified "the residue check"; }
     # `verify clean` looks at the fabric and the ports, not at apps. [Co-developed with claude code -- Adam]
-    [[ -n "$left_apps" ]] && err "not clean: what an app left running (named under [0/3]) is still running: $left_apps"
+    [[ -n "$left_apps" ]] && err "not clean: an app or what it left running (named under [0/3]) is still running: $left_apps"
     # [Co-developed with claude code -- Adam]
     # The baseline `status --check` compares against goes when the lab is no longer being asked for
     # anything -- and whether the fabric is gone is decided by THIS assertion, not before it. It used
@@ -15458,8 +15467,9 @@ usage: ndt <command>
                   11-05, the topo session could not be read because the
                   'ndtwin-lab status' call failed (the assertion cannot tell, and an
                   unreadable lab is not an empty one) -- or, since 11-06, the [2/3]
-                  topo-stop exited non-zero -- or, since 12-07, what an app that has
-                  ended left running was not stopped. A stop or sweep that sudo refused says
+                  topo-stop exited non-zero -- or, since 12-07, an app that was found, or
+                  what an app that has ended left running, was not stopped (one that
+                  had already exited counts as stopped). A stop or sweep that sudo refused says
                   it did NOT run and why; only a sweep that ran says it ran 'mn -c'.
                   The 'ndt up' record (.test_run/up.target) is cleared unless
                   'verify clean' still finds the fabric itself -- bmv2 switches,

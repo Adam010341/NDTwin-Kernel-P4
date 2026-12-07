@@ -13,8 +13,9 @@
 # support it: somebody who changed that gate back to `app_running` would leave every orphans
 # cell green. This file is the one report with one of each in it.
 #
-# Sections 4 to 10 are the same question one step later: the app has ended, and processes it started
-# have not. Those of this checkout are stopped; one that nothing ties to the app is named and left.
+# Sections 4 to 11 are the same question one step later: the app has ended, and processes it started
+# have not. Those of this checkout are stopped; one that nothing ties to the app is named and left. What
+# was found and not stopped is in the exit status (11).
 #
 # What went wrong before the 2026-09-12 checkout-attribution change, verbatim from the 15:4x restore log of 2026-09-12:
 #     !!  sim is running untracked (pid 1166836) -- stopping it by pid
@@ -451,7 +452,7 @@ has   "  and the file to remove when it is not viz's"     "remove its record:  $
 hasnt "  nothing says it was stopped"                     "stopped what viz left running" "$OUT"
 check "🔴 the teardown ends 1 over it"                    "1" "$(rc_of "$OUT")"
 has   "  🔴 the claim note is told what was not verified" "NOTE rc=1 unverified=[what viz left running]" "$OUT"
-has   "  🔴 and after 'verify clean' it says not clean"   "not clean: what an app left running (named under [0/3]) is still running: viz" "$OUT"
+has   "  🔴 and after 'verify clean' it says not clean"   "not clean: an app or what it left running (named under [0/3]) is still running: viz" "$OUT"
 check "  the records that name it are kept"               "present present" "$(there "$VIZ_PID") $(there "$VIZ_PGID")"
 has   "  the teardown carried on to the sweep"            "[3/3] sweep" "$OUT"
 # Beside it, one that writes to the log from another group: that one is viz's and is stopped.
@@ -551,6 +552,41 @@ $NOT_ASKED")"
 OUT="$(down_left 'APP_NAMES=sim')"
 check "🔴 sim is not asked: no byte changes"              "$OFF" "$OUT"
 check "  and its child is not signalled"                  "yes" "$(alive "$SIM_KID")"
+
+# =============================================================================================
+section "11. 🔴 an app that was found and could not be stopped is a teardown that did not finish"
+# =============================================================================================
+# [Co-developed with claude code -- Adam] It said so and ended 0, or 3 on a lab that was down.
+viz_reset
+spawn "$OURS_ARGV" "$FIX"; OURS3="$FIXTURE_PID"
+printf '%s %s\n' "$OURS3" "$OURS_ARGV" > "$FIX/snapshot"
+OUT="$(down_left 'APP_NAMES=te
+app_stop() { return 1; }
+claim_note_down() { echo "NOTE rc=$1 unverified=[$2]"; }')"
+has   "it is said, as before"                             "could NOT stop te -- rerun 'ndt apps stop te' to see why" "$OUT"
+check "🔴 an app that could not be stopped: the teardown ends 1" "1" "$(rc_of "$OUT")"
+has   "  🔴 the claim note is told about the app"         "NOTE rc=1 unverified=[stopping te]" "$OUT"
+has   "  🔴 and 'verify clean' is not the last word"      "not clean: an app or what it left running (named under [0/3]) is still running: te" "$OUT"
+has   "  the teardown carried on to the sweep after it"   "[3/3] sweep" "$OUT"
+OUT="$(down_left 'APP_NAMES=te
+app_stop() { return 2; }')"
+has   "an app that had already exited is said"            "te had already exited" "$OUT"
+check "  and is not a failure: the exit status of a lab that was down" "3" "$(rc_of "$OUT")"
+# The stop answers 1 and the app is gone: a pidfile it refused to read, for one.
+OUT="$(down_left "APP_NAMES=te
+app_stop() { kill -KILL $OURS3; while [[ -d /proc/$OURS3 ]]; do sleep 0.1; done; return 1; }")"
+check "🔴 the stop answered 1 and nothing is left: not a failure" "3" "$(rc_of "$OUT")"
+hasnt "  and nothing is called not clean"                 "not clean:" "$OUT"
+# An untracked app that is stopped, and a recorded group beside it that nothing ties to it.
+spawn "$OURS_ARGV" "$FIX"; OURS4="$FIXTURE_PID"
+printf '%s %s\n' "$OURS4" "$OURS_ARGV" > "$FIX/snapshot"
+leave_behind / /dev/null
+QUIET="${LEFT_PIDS[0]:-none}"
+printf '%s\n' "$LEFT_GROUP" > "$FIX/.test_run/pids/app_te.pgid"
+OUT="$(down_left 'APP_NAMES=te')"
+check "the untracked app is stopped, the group beside it is not signalled" "no yes" "$(alive "$OURS4") $(alive "$QUIET")"
+check "🔴 a group in doubt beside a stopped app: the teardown ends 1" "1" "$(rc_of "$OUT")"
+rm -f "$FIX/.test_run/pids/app_te.pgid"; : > "$FIX/snapshot"
 
 printf '\n'
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"

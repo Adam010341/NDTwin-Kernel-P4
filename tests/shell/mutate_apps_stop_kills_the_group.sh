@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Mutation gate for tests/shell/test_apps_stop_kills_the_group.sh, and for what `ndt down` does about
-# processes an app left running after it ended (D1-D14: sections 4 to 10 of
+# apps it cannot stop and what an ended app left running (D1-D18: sections 4 to 11 of
 # tests/shell/test_ndt_down_stops_only_ours.sh, through the same channels).
 #
 # [Co-developed with claude code -- Adam]
@@ -501,7 +501,7 @@ report_down "D12: the claim note is not told" "$m" \
        "  🔴 the claim note is told what was not verified"
 
 m=$(mutant d13 "$NDT" \
-    '    [[ -n "$left_apps" ]] && err "not clean: what an app left running (named under [0/3]) is still running: $left_apps"' \
+    '    [[ -n "$left_apps" ]] && err "not clean: an app or what it left running (named under [0/3]) is still running: $left_apps"' \
     '    :')
 report_down "D13: the last word after 'verify clean' is clean" "$m" \
        "  🔴 and after 'verify clean' it says not clean"
@@ -511,6 +511,30 @@ m=$(mutant d14 "$NDT" \
     '            :')
 report_down "D14 (control): an app that left nothing is reported" "$m" \
        "🔴 nothing left: the output is exactly as before"
+
+m=$(mutant d15 "$NDT" \
+    '                   left_apps="${left_apps:+$left_apps, }$a"; down_rc=1' \
+    '                   left_apps="${left_apps:+$left_apps, }$a"')
+report_down "D15: an app that could not be stopped does not reach the exit status" "$m" \
+       "🔴 an app that could not be stopped: the teardown ends 1"
+
+m=$(mutant d16 "$NDT" \
+    '               if [[ "$APP_STATE" != not-running ]] || app_left_behind "$a"; then' \
+    '               if true; then')
+report_down "D16 (control): a stop that answered 1 over an app that is gone is a failure" "$m" \
+       "🔴 the stop answered 1 and nothing is left: not a failure"
+
+m=$(mutant d17 "$NDT" \
+    '               if [[ "$APP_STATE" != not-running ]] || app_left_behind "$a"; then' \
+    '               if [[ "$APP_STATE" != not-running ]]; then')
+report_down "D17: a group in doubt beside a stopped app is a clean teardown" "$m" \
+       "🔴 a group in doubt beside a stopped app: the teardown ends 1"
+
+m=$(mutant d18 "$NDT" \
+    '                   not_verified "stopping $a"' \
+    '                   :')
+report_down "D18: the claim note is not told about the app" "$m" \
+       "  🔴 the claim note is told about the app"
 
 echo
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }
