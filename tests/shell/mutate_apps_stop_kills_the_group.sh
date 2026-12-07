@@ -94,13 +94,11 @@ report "M1: app_spawn leaves the app in ndt's own process group" "$m" \
        "the app is its own process group leader"
 
 m=$(mutant m2 "$NDT" \
-    '                app_kill_group "$pgid" "$name" "$corr"; grc=$?' \
+    '                app_kill_group "$pgid" "$name"; grc=$?' \
     '                grc=0')
-# Named on the GROUP and not on the tree: the mutant still kills every pid the survivor scan
-# listed, so "nothing of the tree survives" stays green. What it cannot reach is the child the
-# fixture hands off to when the worker is TERMed -- born after that list was taken, and in the
-# group. That is the difference between a group signal and a pid list, and it is the only case
-# in the suite that can see it. (Measured: with the case named on the tree, M2 survived.)
+# Named on the GROUP and not on the tree: what the mutant cannot reach is the child the fixture
+# hands off to when the worker is TERMed -- born after the survivor scan made its list, and in the
+# group. That is the difference between a group signal and a pid list.
 report "M2: stop signals the leader and not the group" "$m" \
        "🔴 the app's process group is empty"
 
@@ -135,7 +133,7 @@ report "M6: the log is opened without O_APPEND again" "$m" \
 
 m=$(mutant m7 "$NDT" \
     '    for i in 1 2 3 4 5 6 7 8 9 10; do
-        [[ -d "/proc/$pid" ]] || return 0
+        proc_gone "$pid" "$t0" && return 0
         sleep 0.5
     done' \
     '    for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -158,11 +156,14 @@ report "M8: a channel that names the whole machine is believed" "$m" \
 m=$(mutant n1 "$NDT" \
     '    if [[ -n "$mine" && "$pgid" == "$mine" ]]; then' \
     '    if false; then')
-report "N1 (control): the group signal is sent to ndt's own group" "$m" \
-       "🔴 app_kill_group refuses its own group -- the caller lives"
+# [Co-developed with claude code -- Adam] app_kill_group now reads the group's members before it signals,
+# and app_group_pids refuses this shell's own group, so the caller lives without this test too. What is
+# lost is the reason, and that is the case this mutation is named on.
+report "N1 (control): ndt's own group is refused without a word" "$m" \
+       "  the group signal is refused, with a reason"
 
 m=$(mutant n2 "$NDT" \
-    '    if (( corroborated == 0 )); then' \
+    '    if ! app_group_shown "$name" "$pgid"; then' \
     '    if false; then')
 report "N2 (control): a group id known only from a stale file is signalled" "$m" \
        "an uncorroborated .pgid group is refused"
@@ -198,6 +199,190 @@ m=$(mutant n5 "$NDT" \
     '        found=$(( found + 1 ))')
 report "N5 (control): every app is reported as an orphan, always" "$m" \
        "a clean machine has no orphans (rc 0)"
+
+# --- a stop signals only what it can show to be the app's (section 9b of the suite) --------------
+# [Co-developed with claude code -- Adam]
+# One mutation per guard. The stand-in each one lets be signalled, or the answer it changes, is named.
+
+m=$(mutant p1 "$NDT" \
+    '        APP_GROUP_WHY="process $pgid started ${late}s after the number was written down"
+        return 1
+    fi
+    return 2' \
+    '        APP_GROUP_WHY="process $pgid started ${late}s after the number was written down"
+        return 1
+    fi
+    return 0')
+report "P1: a recorded group that nothing ties to the app is signalled" "$m" \
+       "🔴 S4 a group nothing ties to the app: not signalled"
+
+m=$(mutant p2 "$NDT" \
+    '        [[ -n "$w" && "$(proc_pgid "$w")" == "$pgid" ]] && return 0' \
+    '        [[ -n "$w" ]] && return 0')
+report "P2: any writer of the log vouches for the recorded group" "$m" \
+       "🔴 S5 a writer vouches only for a group it is in"
+
+m=$(mutant p3 "$NDT" \
+    '        [[ -n "$w" && "$(proc_pgid "$w")" == "$pgid" ]] && return 0' \
+    '        :')
+report "P3 (control): a writer vouches for no group, so a viz is half stopped" "$m" \
+       "S1 control: the group a log writer is in is stopped"
+
+m=$(mutant p4 "$NDT" \
+    '    if late="$(pidfile_outlived_by "$f" "$pgid")"; then' \
+    '    if false; then')
+report "P4 (control): a number that is shown to be a stranger's is a failed stop" "$m" \
+       "  🔴 it is no failure: nothing was running (rc 2)"
+
+m=$(mutant p5 "$NDT" \
+    '    if [[ "$PF_STATE" == stale ]]; then APP_GROUP_WHY="$PF_WHY"; return 1; fi' \
+    '    :')
+report "P5 (control): a stale pidfile does not clear the group" "$m" \
+       "  🔴 and no failure either"
+
+m=$(mutant p6 "$NDT" \
+    '        if [[ "$(proc_pgid "$lead")" == "$pgid" ]]; then' \
+    '        if false; then')
+report "P6 (control): an app in its starter's group cannot be stopped cleanly" "$m" \
+       "  🔴 and the stop ends 0"
+
+m=$(mutant p7 "$NDT" \
+    '        [[ "$lead" == "$pgid" ]] && return 0' \
+    '        return 0')
+report "P7: the group an app runs in is signalled though it does not lead it" "$m" \
+       "🔴 S9 the program that started it is not"
+
+m=$(mutant p8 "$NDT" \
+    '    if ! app_group_shown "$name" "$pgid"; then' \
+    '    if false; then')
+report "P8: the group is not asked again at the signal" "$m" \
+       "🔴 S6 the group is asked again at the signal: not signalled"
+
+m=$(mutant p9 "$NDT" \
+    '    group_reused_since "$pgid" "$t0" && return 0
+    kill -TERM' \
+    '    kill -TERM')
+report "P9: a group whose number changed hands is sent TERM" "$m" \
+       "🔴 S11 the same for a group"
+
+m=$(mutant p10 "$NDT" \
+    '    group_reused_since "$pgid" "$t0" && return 0
+    kill -KILL' \
+    '    kill -KILL')
+report "P10: a group whose number changed hands is sent KILL" "$m" \
+       "🔴 S11 before KILL, the same for a group"
+
+m=$(mutant p11 "$NDT" \
+    '                if [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]]; then' \
+    '                if false; then')
+report "P11: members of a group in doubt are called the app's" "$m" \
+       "  🔴 it says what was not stopped"
+
+m=$(mutant p12 "$NDT" \
+    '                    if (( ${#extra[@]} == 0 && ${#doubt[@]} > 0 )); then' \
+    '                    if false; then')
+report "P12: an app with only a group in doubt left is 'not running'" "$m" \
+       "  🔴 the stop ends 1"
+
+m=$(mutant p13 "$NDT" \
+    '            a="${f##*/app_}"; app_group_shown "${a%.pgid}" "$v" || continue' \
+    '            :')
+report "P13: a process is ours because its group has a recorded number" "$m" \
+       "🔴 S8 it is in a group with our number, the leader gone: not signalled"
+
+m=$(mutant p14 "$NDT" \
+    '            pidfile_outlived_by "$f" "$pid" >/dev/null && continue' \
+    '            :')
+report "P14: a process is ours because its pid is a number written down earlier" "$m" \
+       "🔴 S8 it has our group's number: not signalled"
+
+m=$(mutant p15 "$NDT" \
+    '    pidfile_outlived_by "$p" "$pid" >/dev/null && return 4' \
+    '    :')
+report "P15: the pidfile names an instance that started after it was written" "$m" \
+       "🔴 S8 another checkout's te has our pidfile's number: not signalled"
+
+m=$(mutant p16 "$NDT" \
+    '            "$log"|"$log.prev"|"$log.prev2") ;;' \
+    '            "$log"*) ;;')
+report "P16: every file whose name begins with the log's is the log" "$m" \
+       "🔴 S10 a program writing app_te.log.gz is not signalled"
+
+m=$(mutant p17 "$NDT" \
+    '            "$log"|"$log.prev"|"$log.prev2") ;;' \
+    '            "$log") ;;')
+report "P17 (control): a process from before the last start is lost" "$m" \
+       "🔴 S10 control: an earlier run's process, writing the renamed log, is stopped"
+
+m=$(mutant p18 "$NDT" \
+    '                app_pid_tied "$name" "$pid"' \
+    '                true')
+report "P18: a pid is signalled because it was the app at the look" "$m" \
+       "🔴 S11 a pid that was the app at the look is a stranger's now: not signalled"
+
+m=$(mutant p19 "$NDT" \
+    '    proc_running "$2" || return 1
+    return "$rc"' \
+    '    proc_running "$2" || return 1
+    return 0')
+report "P19: an app that cannot be looked inside is signalled" "$m" \
+       "🔴 S12 an app that cannot be looked inside is not signalled"
+
+m=$(mutant p20 "$NDT" \
+    '                if [[ -n "$(app_log_writers "$name" "$pid")" ]]; then' \
+    '                if true; then')
+report "P20: a pid is signalled because it wrote to the log at the look" "$m" \
+       "🔴 S11 a pid that wrote to the log at the look and does not now: not signalled"
+
+m=$(mutant p21 "$NDT" \
+    '    proc_same "$pid" "$t0" && kill -TERM "$pid" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        proc_gone "$pid" "$t0" && return 0
+        pid_is_app' \
+    '    kill -TERM "$pid" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        proc_gone "$pid" "$t0" && return 0
+        pid_is_app')
+report "P21: TERM goes to the number, whoever has it" "$m" \
+       "🔴 S11 the start time differs before TERM: not signalled"
+
+m=$(mutant p22 "$NDT" \
+    '    proc_same "$pid" "$t0" && kill -TERM "$pid" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        proc_gone "$pid" "$t0" && return 0
+        sleep' \
+    '    kill -TERM "$pid" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        proc_gone "$pid" "$t0" && return 0
+        sleep')
+report "P22: the same for a pid found by the log" "$m" \
+       "🔴 S11 the same for a pid found by the log"
+
+m=$(mutant p23 "$NDT" \
+    '    proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_gone "$pid" "$t0" && return 0
+    pid_is_app' \
+    '    kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_gone "$pid" "$t0" && return 0
+    pid_is_app')
+report "P23: KILL goes to the number, whoever has it by then" "$m" \
+       "🔴 S11 the start time differs before KILL: not killed"
+
+m=$(mutant p24 "$NDT" \
+    '    proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_gone "$pid" "$t0" && return 0
+    err "$name: pid $pid is STILL' \
+    '    kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_gone "$pid" "$t0" && return 0
+    err "$name: pid $pid is STILL')
+report "P24: the same for a pid found by the log" "$m" \
+       "🔴 S11 before KILL, the same for a pid found by the log"
+
+m=$(mutant p25 "$NDT" \
+    '; printf -v q '"'"'%q'"'"' "$f"' \
+    '; q="$f"')
+report "P25: the path in the suggested rm is not quoted" "$m" \
+       "🔴 S4 a path with a space can be pasted"
 
 echo
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }

@@ -945,7 +945,18 @@ picker, answered `3 9`, started `nsr`, said `no app is numbered '9'` and exited 
 fabric: `energy` and `sim`, an app found alive some other way, and a number that names no app placed
 before a good one in the picker's reply.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
-was nothing to stop. Both `stop` and `orphans` list the flow rules and locks an app may have left on the
+was nothing to stop. For `nsr`, `viz` and `te` it signals only processes it can show to be the app's: one
+with the app's command line that belongs to this checkout, one that writes to the app's log, and the
+processes of the group `ndt` recorded when it started the app, as long as the app leads that group or one
+of them writes to its log. The number of a group that has ended can be used again by other programs. So
+when nothing shows that the recorded group is still the app's, `ndt` names its processes with their pids
+(`NOT stopped`), signals none of them and exits 1. Look at them with the `ps -fp <pids>` it prints. If they
+are the app's, stop them with `kill <pid>`; if the recorded group is not the app's, remove the file the
+number is recorded in, `.test_run/pids/app_<name>.pgid`. A group shown to be another program's is left alone,
+with a line that says so, and does not count as a failure. An app `ndt` cannot look inside, because it
+belongs to another user, is named and not signalled, and the exit code is 1. `ndt down` stops apps in the
+same way. The tests for this use stand-in processes only; it has not been verified on a live fabric.
+Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper
 started an app, because it runs as root and `/proc/<pid>/fd` is unreadable); 4 processes clean but a

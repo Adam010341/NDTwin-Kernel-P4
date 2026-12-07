@@ -605,6 +605,240 @@ check "trim leaves an under-cap log alone"         yes "$(has "left alone" "$OUT
 
 app_stop te >/dev/null 2>&1
 
+# --- 9b. a stop signals only what it can show to be the app's ---------------------
+#
+# [Co-developed with claude code -- Adam]
+# A pid, a process group's number and a file name are all things another program can have later. A stop
+# used to signal every member of the group written in app_<name>.pgid, one pid at a time, after refusing to
+# signal the group as a whole; every process writing a file whose name began with the log's; and whatever
+# had an app's pid by the time of the signal. Found by reading the code; not seen on a live fabric.
+#
+# Each case has a stand-in that must SURVIVE, and beside most of them one of the app's own that must not.
+# The stand-ins are `sleep`s in sessions of their own, never children of this shell, so one that ends is
+# collected at once and /proc shows it. A launcher that has ended was waited for before anything is asked.
+# A number that changes hands between two readings is a reading that changes: the function that makes it
+# is replaced in a subshell, so nothing here depends on the kernel handing out a number again in time.
+echo "a stop signals only what it can show to be the app's"
+
+S_STRANGER="ndt-groupfix-$$-stranger"
+S_TE="/nonexistent/$FIXSIG"
+S_OUTSIDE="$TMPROOT/scratch/wt-other"; mkdir -p "$S_OUTSIDE"; echo "gitdir: /nowhere" > "$S_OUTSIDE/.git"      # another checkout, nested
+S_TTL=600      # the section is longer than a fixture of the others lives
+S_LOG="$(app_logfile te)"; S_PIDF="$(app_pidfile te)"; S_PGIDF="$(app_pgidfile te)"
+S_PID=""; S_GROUP=""; S_KIDS=()
+S_N="$TMPROOT/s.calls"
+# s_up <pid> <argv0> -- wait (30 s at most) until that process has its own command line.
+s_up() {
+    local end=$(( SECONDS + 30 ))
+    until [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline")" == "$2 "* ]]; do
+        (( SECONDS < end )) || return 1
+        sleep 0.1
+    done
+}
+# s_spawn <argv0> <cwd> <output file> [ignore-term] -- a process leading a group of its own; S_PID.
+s_spawn() {
+    S_PID="$( setsid bash -c '[[ -z "$5" ]] || trap "" TERM
+                              cd "$2" && exec -a "$1" sleep "$3" >>"$4" 2>&1 </dev/null' \
+              _ "$1" "$2" "$S_TTL" "$3" "${4:-}" >/dev/null 2>&1 </dev/null & echo "$!" )"
+    echo "$S_PID" >> "$FIXTURE_REG"
+    check "premise: stand-in $S_PID runs and leads its own group" "yes $S_PID" \
+          "$(yn s_up "$S_PID" "$1") $(ps -o pgid= -p "$S_PID" 2>/dev/null | tr -d ' ')"
+}
+# s_leave <argv0> <cwd> <output file>... -- a launcher that starts one process per file and ends; S_GROUP, S_KIDS.
+s_leave() {
+    local a0="$1" dir="$2" p n=0; shift 2
+    : > "$TMPROOT/s.kids"
+    S_GROUP="$( setsid bash -c 'cd "$1" || exit 1; a0="$2"; ttl="$3"; kids="$4"; shift 4
+                                for out in "$@"; do
+                                    ( exec -a "$a0" sleep "$ttl" >>"$out" 2>&1 </dev/null ) &
+                                    echo "$!" >> "$kids"
+                                done' _ "$dir" "$a0" "$S_TTL" "$TMPROOT/s.kids" "$@" \
+                >/dev/null 2>&1 </dev/null & p=$!; wait "$p"; echo "$p" )"
+    mapfile -t S_KIDS < "$TMPROOT/s.kids"
+    cat "$TMPROOT/s.kids" >> "$FIXTURE_REG"
+    for p in "${S_KIDS[@]}"; do
+        s_up "$p" "$a0" && [[ "$(ps -o pgid= -p "$p" | tr -d ' ')" == "$S_GROUP" ]] && n=$((n + 1))
+    done
+    check "premise: the launcher $S_GROUP is gone and $# of its processes run in its group" "no $#" \
+          "$(yn test -d "/proc/$S_GROUP") $n"
+}
+s_alive() { [[ -d "/proc/$1" ]] && echo yes || echo no; }
+# s_lives <pid> -- for a process that must not have been signalled: a signal sent a moment ago has ended it by now.
+s_lives() { sleep 0.5; s_alive "$1"; }
+s_old() { printf '%s\n' "$2" > "$1"; touch -d '1 hour ago' "$1"; }
+s_reset() { rm -f "$S_PIDF" "$S_PGIDF" "$TMPROOT/.test_run/logs"/app_te.log*; SNAP=""; : > "$S_N"; }
+s_end() { local p; for p in "$@"; do kill -KILL "$p" 2>/dev/null; done; s_reset; }
+# s_stop [shell code] -- app_stop in a subshell where the code has replaced what a case replaces; S_OUT, S_RC.
+s_stop() {
+    S_OUT="$( eval "${1:-}"; app_stop te 2>&1; echo "RC=$?" )"
+    S_RC="$(sed -n 's/^RC=//p' <<<"$S_OUT" | tail -1)"
+}
+# s_ticks <n> -- code for a start time that reads 100 the first <n> times and 200 after that.
+s_ticks() { printf 'proc_start_ticks() { echo x >> "$S_N"; if (( $(wc -l < "$S_N") <= %s )); then echo 100; else echo 200; fi; }' "$1"; }
+
+# S1: the control. A recorded group with a writer of the log in it is the app's, all of it.
+s_reset
+s_leave "$S_STRANGER" / "$S_LOG" /dev/null
+printf '%s\n' "$S_GROUP" > "$S_PGIDF"
+s_stop
+check "S1 control: the group a log writer is in is stopped"     "no no" "$(s_alive "${S_KIDS[0]}") $(s_alive "${S_KIDS[1]}")"
+check "  and the stop ends 0"                                   0 "$S_RC"
+
+# S2: the recorded number is a stranger's group now. Shown by the start time, or by the stale pidfile.
+s_reset
+s_spawn "$S_STRANGER" "$S_OUTSIDE" /dev/null; STR="$S_PID"
+s_old "$S_PGIDF" "$STR"
+s_stop
+check "🔴 S2 a stranger has the recorded group's number: not signalled" yes "$(s_lives "$STR")"
+check "  🔴 it is no failure: nothing was running (rc 2)"        2 "$S_RC"
+check "  it is said"                                            yes "$(has "process group $STR is not te's and was not signalled: process $STR started" "$S_OUT")"
+check "  and the record is removed"                             no  "$(yn test -e "$S_PGIDF")"
+printf '%s\n' "$STR" > "$S_PGIDF"; s_old "$S_PIDF" "$STR"
+s_stop
+check "🔴 S2 the same, told by a stale pidfile: not signalled"   yes "$(s_lives "$STR")"
+check "  🔴 and no failure either"                               2 "$S_RC"
+
+# S3: ours, writing to the log, beside a stranger with the old group's number.
+s_reset
+s_spawn "$S_STRANGER" / "$S_LOG"; OUR="$S_PID"
+s_old "$S_PGIDF" "$STR"
+s_stop
+check "S3 a log writer outside the recorded group is stopped"   no  "$(s_alive "$OUR")"
+check "🔴 S3 and does not vouch for a stranger's group"          yes "$(s_lives "$STR")"
+check "  the stop ends 0"                                       0 "$S_RC"
+
+# S4: a recorded group nobody writes the log from, its leader gone: whose it is cannot be told.
+s_reset
+s_leave "$S_STRANGER" / /dev/null; Q="${S_KIDS[0]}"
+printf '%s\n' "$S_GROUP" > "$S_PGIDF"
+s_stop
+check "🔴 S4 a group nothing ties to the app: not signalled"     yes "$(s_lives "$Q")"
+check "  🔴 the stop ends 1"                                     1 "$S_RC"
+check "  🔴 it says what was not stopped"                        yes "$(has "what may be left of te is still running and was NOT stopped:" "$S_OUT")"
+check "  with the pid and the group"                            yes "$(has "pid $Q  (process group $S_GROUP)" "$S_OUT")"
+check "  and the file the group is recorded in"                 yes "$(has "process group $S_GROUP is recorded for te in $S_PGIDF," "$S_OUT")"
+check "  and how to look"                                       yes "$(has "ps -fp $Q" "$S_OUT")"
+check "  and what to remove"                                    yes "$(has "remove its record:  $(printf 'rm %q' "$S_PGIDF")" "$S_OUT")"
+check "  nothing says that te was stopped"                      no  "$(has "te stopped" "$S_OUT")"
+check "  and the record is kept"                                yes "$(yn test -e "$S_PGIDF")"
+mkdir -p "$TMPROOT/a dir"; cp "$S_PGIDF" "$TMPROOT/a dir/app_te.pgid"
+s_stop 'app_pgidfile() { echo "$REPO/a dir/app_$1.pgid"; }'
+check "🔴 S4 a path with a space can be pasted"                  yes "$(has "rm $TMPROOT/a\\ dir/app_te.pgid" "$S_OUT")"
+
+# S5: the same beside a log writer that is not in that group: ours is stopped, the group is named.
+s_spawn "$S_STRANGER" / "$S_LOG"; OUR="$S_PID"
+s_stop
+check "S5 the log writer beside it is stopped"                  no  "$(s_alive "$OUR")"
+check "🔴 S5 a writer vouches only for a group it is in"         yes "$(s_lives "$Q")"
+check "  🔴 and the stop ends 1 over what is left"               1 "$S_RC"
+
+# S6: the group was the app's at the look and is not shown to be at the signal.
+s_stop 'eval "real_$(declare -f app_group_shown)"
+app_group_shown() { [[ -e "$S_N.shown" ]] || { : > "$S_N.shown"; return 0; }; real_app_group_shown "$@"; }'
+check "🔴 S6 the group is asked again at the signal: not signalled" yes "$(s_lives "$Q")"
+check "  and the stop ends 1"                                   1 "$S_RC"
+s_end "$Q"
+
+# S7: an app that runs without its pidfile, and an old group number that a stranger has now.
+s_spawn "$S_TE" "$TMPROOT" /dev/null; OUR="$S_PID"
+SNAP="$OUR $S_TE"; s_old "$S_PGIDF" "$STR"
+s_stop
+check "S7 the untracked app is stopped"                         no  "$(s_alive "$OUR")"
+check "🔴 S7 the stranger with the old number is not"            yes "$(s_lives "$STR")"
+check "  the stop ends 0"                                       0 "$S_RC"
+
+# S8: another checkout's instance of the same app has a number this checkout wrote down.
+s_reset
+s_spawn "$S_TE" "$S_OUTSIDE" /dev/null; THEIRS="$S_PID"
+SNAP="$THEIRS $S_TE"; s_old "$S_PIDF" "$THEIRS"
+s_stop
+check "🔴 S8 another checkout's te has our pidfile's number: not signalled" yes "$(s_lives "$THEIRS")"
+check "  and nothing of ours was running (rc 2)"                2 "$S_RC"
+s_reset; SNAP="$THEIRS $S_TE"; s_old "$S_PGIDF" "$THEIRS"
+s_stop
+check "🔴 S8 it has our group's number: not signalled"           yes "$(s_lives "$THEIRS")"
+s_end "$THEIRS"
+s_leave "$S_TE" "$S_OUTSIDE" /dev/null; THEIRS="${S_KIDS[0]}"
+SNAP="$THEIRS $S_TE"; printf '%s\n' "$S_GROUP" > "$S_PGIDF"
+s_stop
+check "🔴 S8 it is in a group with our number, the leader gone: not signalled" yes "$(s_lives "$THEIRS")"
+s_end "$THEIRS"
+
+# S9: an app started without a session of its own, in the group of whatever started it.
+STARTER="$( setsid bash -c '( cd "$1"; exec -a "$2" sleep "$4" >>"$5" 2>&1 </dev/null & echo "$!" > "$6" )
+                                   exec -a "$3" sleep "$4"' \
+                   _ "$TMPROOT" "$S_TE" "$S_STRANGER" "$S_TTL" "$S_LOG" "$TMPROOT/s.kids" \
+                   >/dev/null 2>&1 </dev/null & echo "$!" )"
+echo "$STARTER" >> "$FIXTURE_REG"
+check "premise: the starter runs"                               yes "$(yn s_up "$STARTER" "$S_STRANGER")"
+OUR="$(cat "$TMPROOT/s.kids")"; echo "$OUR" >> "$FIXTURE_REG"
+check "premise: the app runs in the starter's group"            "yes $STARTER" "$(yn s_up "$OUR" "$S_TE") $(ps -o pgid= -p "$OUR" | tr -d ' ')"
+printf '%s\n' "$OUR" > "$S_PIDF"; SNAP="$OUR $S_TE"
+s_stop
+check "S9 the app is stopped"                                   no  "$(s_alive "$OUR")"
+check "🔴 S9 the program that started it is not"                 yes "$(s_lives "$STARTER")"
+check "  it is said"                                            yes "$(has "runs in it and does not lead it" "$S_OUT")"
+check "  🔴 and the stop ends 0"                                 0 "$S_RC"
+s_end "$STARTER"
+
+# S10: files whose names only begin with the log's, and the log's own earlier generations.
+s_spawn "$S_STRANGER" "$S_OUTSIDE" "$S_LOG.gz"; GZ="$S_PID"
+s_spawn "$S_STRANGER" "$S_OUTSIDE" "$S_LOG.prev.txt"; TXT="$S_PID"
+s_stop
+check "🔴 S10 a program writing app_te.log.gz is not signalled"  "yes yes" "$(s_lives "$GZ") $(s_alive "$TXT")"
+check "  and nothing was running (rc 2)"                        2 "$S_RC"
+s_spawn "$S_STRANGER" / "$S_LOG.prev"; OUR="$S_PID"
+s_spawn "$S_STRANGER" / "$S_LOG.prev2"; OUR2="$S_PID"
+s_spawn "$S_STRANGER" / "$S_LOG"; OUR3="$S_PID"; rm -f "$S_LOG"
+s_stop
+check "🔴 S10 control: an earlier run's process, writing the renamed log, is stopped" "no no" "$(s_alive "$OUR") $(s_alive "$OUR2")"
+check "  and one whose log was deleted"                         no  "$(s_alive "$OUR3")"
+check "  the stop ends 0, and the other two still run"          "0 yes yes" "$S_RC $(s_alive "$GZ") $(s_alive "$TXT")"
+s_end "$GZ" "$TXT"
+
+# S11: the number went to another process between the look and the signal.
+s_stop "app_probe() { APP_STATE=pidfile-lost-but-alive; APP_LIVE_PIDS=($STR); }"
+check "🔴 S11 a pid that was the app at the look is a stranger's now: not signalled" yes "$(s_lives "$STR")"
+s_stop "app_log_writers() { [[ -n \"\${2:-}\" ]] || echo $STR; }"
+check "🔴 S11 a pid that wrote to the log at the look and does not now: not signalled" yes "$(s_lives "$STR")"
+check "  🔴 it is named and the stop ends 1"                     "yes 1" "$(has "pid $STR was NOT stopped" "$S_OUT") $S_RC"
+s_reset
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG"; OUR="$S_PID"
+app_kill_pid "$OUR" te 1 >/dev/null 2>&1
+check "🔴 S11 the start time differs before TERM: not signalled" yes "$(s_lives "$OUR")"
+app_kill_by_existence "$OUR" te "a test" 1 >/dev/null 2>&1
+check "🔴 S11 the same for a pid found by the log"               yes "$(s_lives "$OUR")"
+printf '%s\n' "$OUR" > "$S_PGIDF"
+: > "$S_N"; ( eval "$(s_ticks 1)"; app_kill_group "$OUR" te ) >/dev/null 2>&1
+check "🔴 S11 the same for a group"                              yes "$(s_lives "$OUR")"
+s_end "$OUR"
+# And between TERM and KILL. The stand-in ignores TERM, so it is there when KILL is due; the start time
+# changes at the last reading before it (one at the start, one before TERM, ten in the wait).
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG" ignore-term; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PGIDF"
+: > "$S_N"; ( sleep() { :; }; eval "$(s_ticks 12)"; app_kill_pid "$OUR" te ) >/dev/null 2>&1
+check "🔴 S11 the start time differs before KILL: not killed"    yes "$(s_lives "$OUR")"
+: > "$S_N"; ( sleep() { :; }; eval "$(s_ticks 12)"; app_kill_by_existence "$OUR" te "a test" ) >/dev/null 2>&1
+check "🔴 S11 before KILL, the same for a pid found by the log"  yes "$(s_lives "$OUR")"
+: > "$S_N"; ( sleep() { :; }; eval "$(s_ticks 12)"; app_kill_group "$OUR" te ) >/dev/null 2>&1
+check "🔴 S11 before KILL, the same for a group"                 yes "$(s_lives "$OUR")"
+s_stop
+check "S11 control: with its own start time it is killed"       "no 0" "$(s_alive "$OUR") $S_RC"
+
+# S12: the app by its command line, and nothing else of it can be read.
+s_reset
+s_spawn "$S_TE" "$TMPROOT" /dev/null; OUR="$S_PID"; SNAP="$OUR $S_TE"
+s_stop 'proc_cwd_link() { return 1; }; proc_fd_links() { return 2; }'
+check "🔴 S12 an app that cannot be looked inside is not signalled" yes "$(s_lives "$OUR")"
+check "  🔴 it is named, with the reason"                        yes "$(has "pid $OUR was NOT stopped: cannot read /proc/$OUR/cwd" "$S_OUT")"
+check "  🔴 and the stop ends 1"                                 1 "$S_RC"
+s_stop
+check "S12 control: the same app, readable, is stopped"         "no 0" "$(s_alive "$OUR") $S_RC"
+
+check "premise: the stranger was alive to the end of the section" yes "$(s_alive "$STR")"
+s_end "$STR"
+sleep 0.5
+
 # --- 10. and the same verb on a clean machine -------------------------------------
 #
 # The other direction for group 7: a pre-run gate that answers "orphan" for every app is as

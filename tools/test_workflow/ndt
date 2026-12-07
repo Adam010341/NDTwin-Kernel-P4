@@ -10844,12 +10844,18 @@ app_group_pids() {
     return 0
 }
 
-# app_log_writers <name> -- pids holding a WRITABLE fd on this app's log, one per line.
+# app_log_writers <name> [pid] -- pids holding a WRITABLE fd on this app's log, one per line; with a
+# pid, that one or nothing.
 #
 # The fd, not the file's name in an argv: a JVM started by a wrapper inherits the wrapper's
-# stdout and never mentions it. `-lname "$log"*` also matches `<log> (deleted)` and the rotated
-# `<log>.prev`, which is exactly right -- an instance from before the last start is still
-# writing into the generation it opened, and that instance is the orphan.
+# stdout and never mentions it. `<log>.prev` and `<log>.prev2` count too: app_spawn renames the log to
+# them, and an instance from before the last start is still writing into the file it opened, and that
+# instance is the orphan. So does any of the three after it was deleted.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 Those names exactly, and no other file whose name only begins with the log's. What is found here
+# is signalled, and a `gzip` writing app_viz.log.gz beside the log is not the app. The names are
+# compared as text, so a character in the path that means something to `find` matches only itself.
 #
 # WRITABLE, from /proc/<pid>/fdinfo: `flags & 3` is the access mode, so O_RDONLY drops out and
 # a `tail -f` or a pager on the log is not reported as the app. flags is printed in octal and
@@ -10858,11 +10864,15 @@ app_group_pids() {
 # rc 2 when find is missing: not being able to look is not the same answer as looking and
 # finding nothing.
 app_log_writers() {
-    local name="$1" log p pid fd flags junk
+    local name="$1" only="${2:-}" log p target pid fd flags junk
     log="$(app_logfile "$name")"
     [[ -n "$log" ]] || return 0
     command -v find >/dev/null 2>&1 || return 2
-    while read -r p; do
+    while read -r p target; do
+        case "${target% (deleted)}" in
+            "$log"|"$log.prev"|"$log.prev2") ;;
+            *) continue ;;
+        esac
         pid="${p#/proc/}"; pid="${pid%%/*}"
         fd="${p##*/}"
         [[ "$pid" =~ ^[0-9]+$ && "$fd" =~ ^[0-9]+$ ]] || continue
@@ -10871,7 +10881,7 @@ app_log_writers() {
         [[ "$flags" =~ ^[0-7]+$ ]] || continue
         (( (flags & 3) != 0 )) || continue
         echo "$pid"
-    done < <(find /proc/[0-9]*/fd -maxdepth 1 -lname "$log*" -print 2>/dev/null)
+    done < <(find /proc/${only:-[0-9]*}/fd -maxdepth 1 -lname "*/app_$name.log*" -printf '%p %l\n' 2>/dev/null)
     return 0
 }
 
@@ -10964,12 +10974,11 @@ app_port_pids() {
 # guard it exists to be. A value that must survive a command substitution has to be ON STDOUT.
 #
 # The distinction matters because when the leader is dead the recorded number is all there is,
-# and an empty group's id can be recycled like any pid: a group known only from the file may be
-# REPORTED but is signalled only with corroboration -- see app_kill_group.
+# and an empty group's id can be recycled like any pid: the number alone may be REPORTED, and
+# app_group_shown decides whether it may be signalled.
 app_recorded_pgid() {
     local name="$1" pid pgid f
-    pid="$(cat "$(app_pidfile "$name")" 2>/dev/null)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && (( pid > 1 )) && pid_is_app "$pid" "$name"; then
+    if pid="$(app_pidfile_pid "$name")"; then
         pgid="$(proc_pgid "$pid")" && { echo "$pgid proc"; return 0; }
     fi
     f="$(app_pgidfile "$name")"
@@ -10979,6 +10988,48 @@ app_recorded_pgid() {
     echo "$pgid file"
 }
 
+# app_group_shown <name> <pgid> -- is that process group the app's? The one answer a signal to a group
+# may follow from, and the one a member of a recorded group is attributed by.
+#
+# [Co-developed with claude code -- Adam]
+# A group number is written down once and can be in use again later, by other programs, as soon as the
+# group has ended. So the number proves nothing by itself:
+#
+#   rc 0  the app's: the process the pidfile names is the app and leads the group, or the group is the one
+#         in app_<name>.pgid and a process that writes to the app's log is in it. A writer that is NOT in
+#         the group says nothing about it.
+#   rc 1  shown not to be the app's: the app runs in a group it does not lead (it was started without a
+#         session of its own), the app's pidfile is stale (pidfile_judge), or the number is now that of
+#         a process that started after it was written down. APP_GROUP_WHY says which.
+#   rc 2  neither was shown.
+#
+# The log is asked before the times: a step of the machine's clock can make a start time look late, and
+# it cannot make a stranger write to the app's log.
+APP_GROUP_WHY=""
+app_group_shown() {
+    local name="$1" pgid="$2" lead f late w
+    APP_GROUP_WHY=""
+    if lead="$(app_pidfile_pid "$name")"; then
+        [[ "$lead" == "$pgid" ]] && return 0
+        if [[ "$(proc_pgid "$lead")" == "$pgid" ]]; then
+            APP_GROUP_WHY="$name (pid $lead) runs in it and does not lead it, so other programs may be in it"
+            return 1
+        fi
+    fi
+    f="$(app_pgidfile "$name")"
+    [[ -f "$f" && ! -L "$f" && "$(cat "$f" 2>/dev/null)" == "$pgid" ]] || return 2
+    while read -r w; do
+        [[ -n "$w" && "$(proc_pgid "$w")" == "$pgid" ]] && return 0
+    done < <(app_log_writers "$name")
+    pidfile_judge "$(app_pidfile "$name")"
+    if [[ "$PF_STATE" == stale ]]; then APP_GROUP_WHY="$PF_WHY"; return 1; fi
+    if late="$(pidfile_outlived_by "$f" "$pgid")"; then
+        APP_GROUP_WHY="process $pgid started ${late}s after the number was written down"
+        return 1
+    fi
+    return 2
+}
+
 # app_survivors <name> -- everything still alive that belongs to this app, by the channels
 # above. Sets APP_SURVIVORS ("<pid> <channel>" per entry) and APP_SURVIVOR_BLIND (a sentence
 # naming any channel that could not look, empty when all of them could).
@@ -10986,10 +11037,13 @@ app_recorded_pgid() {
 # Globals rather than stdout for app_probe's reason: a caller reading this through `< <(...)`
 # or `$(...)` runs it in a subshell, and the blindness -- the half that must not be lost -- is
 # the half that would not come back.
-# APP_SURVIVOR_CORROBORATED is 1 when at least one survivor was named by a channel OTHER than
-# the process group. It is what lets a group known only from the .pgid file be signalled: the
-# group says "these pids share an id we wrote down", and the log fd says "and this one is
-# holding our log open", which is the pair that was used by hand on 09-03.
+#
+# [Co-developed with claude code -- Adam]
+# APP_GROUP is the recorded process group and APP_GROUP_STATE what app_group_shown said about it:
+# shown, foreign (shown not to be the app's) or unshown; empty when no group is recorded, it has no
+# process left, or it could not be asked. The members of a foreign group are no survivors. Those of an
+# unshown one are listed, and app_stop does not signal them. energy and sim are run by the lab helper and
+# nothing here signals them, so their group is reported as it always was.
 #
 # 🔴 APP_SURVIVOR_MAX is a belt, and it is here because of what these pids are used for: they
 # are SIGNALLED. A channel that names half the machine is a broken channel, not a hundred
@@ -11001,13 +11055,14 @@ app_recorded_pgid() {
 APP_SURVIVOR_MAX="${NDT_APP_SURVIVOR_MAX:-64}"
 APP_SURVIVORS=()
 APP_SURVIVOR_BLIND=""
-APP_SURVIVOR_CORROBORATED=0
+APP_GROUP=""
+APP_GROUP_STATE=""
 app_survivors() {
     local name="$1" pgid rec out rc pid
-    APP_SURVIVORS=(); APP_SURVIVOR_BLIND=""; APP_SURVIVOR_CORROBORATED=0
+    APP_SURVIVORS=(); APP_SURVIVOR_BLIND=""; APP_GROUP=""; APP_GROUP_STATE=""
     # The narrow channels first, so a pid found by two of them is reported by the one that says
     # more -- "writing to .test_run/logs/app_viz.log" is evidence a person can check; "in
-    # process group 1320231" is a number. The corroboration flag does not depend on the order.
+    # process group 1320231" is a number.
     out="$(app_log_writers "$name")"; rc=$?
     if (( rc == 2 )); then
         APP_SURVIVOR_BLIND="log writers: find is not installed, so nobody was asked who holds $(app_logfile "$name")"
@@ -11016,25 +11071,34 @@ app_survivors() {
     elif [[ -n "$out" ]]; then
         while read -r pid; do
             [[ -n "$pid" ]] || continue
-            app_survivor_add "$pid" "writing to $(app_logfile "$name")" && APP_SURVIVOR_CORROBORATED=1
+            app_survivor_add "$pid" "writing to $(app_logfile "$name")"
         done <<<"$out"
     fi
     out="$(app_port_pids "$name")"
     if [[ -n "$out" ]]; then
         while read -r pid; do
             [[ -n "$pid" ]] || continue
-            # The other two channels start from a file under $REPO and are ours by
-            # construction; a listener on :9000 is whoever got there first, on any tree.
+            # A writer of our own log is ours, and a recorded group is asked app_group_shown;
+            # a listener on :9000 is whoever got there first, on any tree.
             app_claims_pid "$name" "$pid" || continue
-            app_survivor_add "$pid" "listening on :$(app_port "$name")" && APP_SURVIVOR_CORROBORATED=1
+            app_survivor_add "$pid" "listening on :$(app_port "$name")"
         done <<<"$out"
     fi
     rec="$(app_recorded_pgid "$name")" || rec=""
-    pgid="${rec%% *}"
+    pgid="${rec%% *}"; APP_GROUP="$pgid"
     if [[ -n "$pgid" ]]; then
         out="$(app_group_pids "$pgid")"; rc=$?
+        if (( rc == 0 )) && [[ -n "$out" ]]; then
+            case "$name" in
+                energy|sim) APP_GROUP_STATE=shown ;;
+                *) app_group_shown "$name" "$pgid"
+                   case $? in 0) APP_GROUP_STATE=shown ;; 1) APP_GROUP_STATE=foreign ;; *) APP_GROUP_STATE=unshown ;; esac ;;
+            esac
+        fi
         if (( rc == 2 )); then
             APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: $name is in this shell's own group ($pgid), so the group channel cannot be used"
+        elif [[ "$APP_GROUP_STATE" == foreign ]]; then
+            :
         elif [[ -n "$out" ]] && ! app_channel_sane "$out" "process group $pgid"; then
             :
         elif [[ -n "$out" ]]; then
@@ -11090,14 +11154,24 @@ app_survivor_add() {
 #     invoking shell is running. A stop that takes out its own caller is a worse failure than
 #     the one being fixed, so the mutation that removes setsid must land HERE, as a refusal
 #     with a reason, and not as a signal.
-#   * a group known only from the .pgid file, with nothing else confirming it. An empty group's
-#     id is a pid like any other and Linux will hand it out again; signalling it would be the
-#     recycled-pid mistake with a whole session as the target. Corroboration is any member that
-#     another channel also named.
+#   * a group that is not shown to be the app's (app_group_shown). An empty group's id is a pid like
+#     any other and Linux will hand it out again; signalling it would be the recycled-pid mistake
+#     with a whole session as the target.
+#
+# [Co-developed with claude code -- Adam]
+# The question is asked here, next to the signal, whatever the caller found out earlier. A group's number
+# belongs to whoever leads it: a process that has the number now and did not have it before the question
+# (group_reused_since) means the group ended and another one was started in between, so neither TERM nor
+# the KILL that follows a wait is sent. What is left is the moment between that reading and the signal.
 #
 # rc 0 the group is empty now; 1 members survived TERM and KILL; 2 refused (nothing signalled).
+group_reused_since() {   # <pgid> <start time of process <pgid> then, or nothing when there was none>
+    local now
+    now="$(proc_start_ticks "$1")" || return 1
+    [[ "$now" != "$2" ]]
+}
 app_kill_group() {
-    local pgid="$1" name="$2" corroborated="${3:-1}" mine i left
+    local pgid="$1" name="$2" mine i left t0
     if [[ ! "$pgid" =~ ^[0-9]+$ ]] || (( pgid < 2 )); then
         err "refusing to signal process group ${pgid:-empty}"
         return 2
@@ -11109,11 +11183,15 @@ app_kill_group() {
         err "   reach the pids it can name. Restart it with this version of ndt to get a group."
         return 2
     fi
-    if (( corroborated == 0 )); then
+    left="$(app_group_pids "$pgid")" || return 2
+    [[ -z "$left" ]] && return 0
+    t0="$(proc_start_ticks "$pgid")" || t0=""
+    if ! app_group_shown "$name" "$pgid"; then
         err "process group $pgid is recorded for $name, but nothing else confirms its members"
         err "   are $name -- an empty group's id gets reused, so this is not signalled."
         return 2
     fi
+    group_reused_since "$pgid" "$t0" && return 0
     kill -TERM "-$pgid" 2>/dev/null
     # 🔴 A failed re-read is rc 2, and rc 2 is NOT an empty group. Both of these were written
     # first as `|| break` and `|| return 0` -- i.e. "the scan could not answer" would have
@@ -11123,12 +11201,43 @@ app_kill_group() {
     for i in 1 2 3 4 5 6 7 8 9 10; do
         left="$(app_group_pids "$pgid")" || return 2
         [[ -z "$left" ]] && return 0
+        group_reused_since "$pgid" "$t0" && return 0
         sleep 0.5
     done
+    group_reused_since "$pgid" "$t0" && return 0
     kill -KILL "-$pgid" 2>/dev/null; sleep 1
     left="$(app_group_pids "$pgid")" || return 2
     [[ -z "$left" ]] && return 0
+    group_reused_since "$pgid" "$t0" && return 0
     return 1
+}
+
+# app_group_doubt <name> <"pid channel">... -- name the members of a recorded group that nothing shows to be
+# the app's, say that they were not signalled, and what to do. app_survivors has just been asked: the
+# group is APP_GROUP. The path in the rm is whole and quoted, because it is pasted from anywhere.
+# [Co-developed with claude code -- Adam]
+app_group_doubt() {
+    local name="$1" e pids f q
+    shift
+    pids="${*%% *}"
+    f="$(app_pgidfile "$name")"; printf -v q '%q' "$f"
+    err "what may be left of $name is still running and was NOT stopped:"
+    for e in "$@"; do err "    pid ${e%% *}  (${e#* })"; done
+    err "    process group $APP_GROUP is recorded for $name in $f,"
+    err "    but nothing shows that it is still $name's: no process of that group was seen writing to"
+    err "    $name's log. So the group was not signalled."
+    [[ -n "$APP_SURVIVOR_BLIND" ]] && err "    $APP_SURVIVOR_BLIND"
+    err "    look at them:  ps -fp ${pids// /,}"
+    err "    stop the ones that are $name's:  kill <pid>"
+    err "    if the recorded group is not $name's, remove its record:  rm $q"
+    return 0
+}
+
+# app_group_foreign_say <name> -- one line when the recorded group was shown to be somebody else's.
+# [Co-developed with claude code -- Adam]
+app_group_foreign_say() {
+    [[ "$APP_GROUP_STATE" == foreign ]] || return 0
+    info "  process group $APP_GROUP is not $1's and was not signalled: $APP_GROUP_WHY"
 }
 
 # app_verify_stopped <name> -- ask the independent channels whether anything is left.
@@ -11347,10 +11456,16 @@ path_under_this_checkout() {
 # matched against the pid's GROUP as well as against the pid, which is what keeps a JVM the
 # launcher started (its argv carries no signature at all) attributable here.
 #
+# [Co-developed with claude code -- Adam]
+# A number that was written down can be in use again by another process, and then the file says nothing
+# about it. A process that started after the file was written is not the one it names, and a process in a
+# recorded group is ours only when the group is shown to be the app's (app_group_shown). Neither makes it
+# another tree's: the other readings of proc_checkout decide.
+#
 # A symlink is skipped rather than followed, the same refusal app_pidfile_pid makes: a pidfile
 # that is a symlink is a file somebody else controls the target of.
 proc_registered_here() {
-    local pid="$1" f v pgid
+    local pid="$1" f v pgid a
     pgid="$(proc_pgid "$pid")" || pgid=""
     for f in "$REPO"/.test_run/pids/*.pid "$REPO"/.test_run/pids/*.pgid; do
         [[ -f "$f" && ! -L "$f" ]] || continue
@@ -11358,10 +11473,12 @@ proc_registered_here() {
         read -r v 2>/dev/null < "$f" || continue
         [[ "$v" =~ ^[0-9]+$ ]] || continue
         if [[ "$v" == "$pid" ]]; then
+            pidfile_outlived_by "$f" "$pid" >/dev/null && continue
             PROC_CHECKOUT_WHY="this checkout's ${f##*/} names it"
             return 0
         fi
         if [[ "$f" == *.pgid && -n "$pgid" && "$v" == "$pgid" ]]; then
+            a="${f##*/app_}"; app_group_shown "${a%.pgid}" "$v" || continue
             PROC_CHECKOUT_WHY="it is in the process group this checkout's ${f##*/} records"
             return 0
         fi
@@ -11636,7 +11753,9 @@ app_scan_here() {
 #   1  no pidfile
 #   2  refused: the pidfile is a symlink (one was followed and its target killed, with rc 0)
 #   3  unusable contents -- empty, non-numeric, or < 2 (kill -TERM -1 signals the whole session)
-#   4  readable, but /proc says that pid is not this app: stale, or recycled into a stranger
+#   4  readable, but /proc says that pid is not this app: stale, or recycled into a stranger -- one
+#      that is the same program counts as a stranger when it started after this file was written
+#      (another checkout's instance, say) [Co-developed with claude code -- Adam]
 #
 # Case 4 is not hypothetical here: .test_run/pids/app_viz.pid on this machine has named a dead
 # pid since 2026-08-30, and the pre-2026-08-31 app_stop would have sent SIGTERM to whatever now
@@ -11649,6 +11768,7 @@ app_pidfile_pid() {
     pid="$(cat "$p" 2>/dev/null)"
     [[ "$pid" =~ ^[0-9]+$ ]] && (( pid > 1 )) || return 3
     pid_is_app "$pid" "$1" || return 4
+    pidfile_outlived_by "$p" "$pid" >/dev/null && return 4
     echo "$pid"
 }
 
@@ -11732,7 +11852,49 @@ app_probe() {
     return 0
 }
 
-# app_kill_pid <pid> <name> -- TERM, wait, KILL, then PROVE it is gone.
+# --- a pid is a number, and a signal goes to whoever has it now ---------------------------------
+#
+# [Co-developed with claude code -- Adam]
+# Seconds pass between finding an app's processes and signalling them, and five more between TERM and
+# KILL. A process that ends in that time gives its number back, and the next program to get it would be
+# signalled. A pid together with its start time names one process, so both killers below take the start
+# time the caller read BEFORE it asked whose the process is, and compare it right before each signal.
+# What is left is the moment between that reading and the signal.
+#
+# proc_same <pid> <ticks> -- is that pid still the process with that start time? rc 1 also when it
+#                            cannot be read: no signal follows from a reading that was not made.
+# proc_gone <pid> <ticks> -- has that process ended? rc 1 also when it cannot be read: a process that is
+#                            there and cannot be read has not been shown to be gone.
+proc_same() {
+    local now
+    now="$(proc_start_ticks "$1")" || return 1
+    [[ -n "$2" && "$now" == "$2" ]]
+}
+proc_gone() {
+    local now
+    [[ -d "/proc/$1" ]] || return 0
+    [[ "$2" =~ ^[0-9]+$ ]] || return 1
+    now="$(proc_start_ticks "$1")" || { [[ ! -d "/proc/$1" ]]; return; }
+    [[ "$now" != "$2" ]]
+}
+
+# app_pid_tied <name> <pid> -- may app_stop signal this pid as the app? Asked right before the signal of a
+# pid that app_probe found by its command line. rc 0 yes: it carries the app's signature, and the pidfile
+# names it, it writes to the app's log, or proc_checkout says it is this checkout's. rc 1 it is not the
+# app's (any more). rc 2 it cannot be told, and PROC_CHECKOUT_WHY says why: app_probe counts such a process
+# and a report names it, but nothing ties it to this checkout, so it is not signalled.
+# [Co-developed with claude code -- Adam]
+app_pid_tied() {
+    local rc
+    pid_is_app "$2" "$1" || return 1
+    [[ "$(app_pidfile_pid "$1")" == "$2" ]] && return 0
+    [[ -n "$(app_log_writers "$1" "$2")" ]] && return 0
+    proc_checkout "$2"; rc=$?
+    proc_running "$2" || return 1
+    return "$rc"
+}
+
+# app_kill_pid <pid> <name> [start ticks] -- TERM, wait, KILL, then PROVE it is gone.
 #
 # pid_is_app on both sides of the signal, never `kill -0`. `kill -0` answers "may I signal
 # this", which is a different question and wrong in both directions: EPERM for a live
@@ -11740,17 +11902,20 @@ app_probe() {
 # stranger holding a recycled pid reads as "still there". /proc answers existence regardless of
 # owner; the cmdline comparison keeps a recycled pid from being mistaken for the app.
 app_kill_pid() {
-    local pid="$1" name="$2" i uid
+    local pid="$1" name="$2" t0="${3:-}" i uid
     if [[ ! "$pid" =~ ^[0-9]+$ ]] || (( pid < 2 )) || [[ "$pid" == "$$" || "$pid" == "$PPID" ]]; then
         err "refusing to signal pid ${pid:-empty}"
         return 1
     fi
-    kill -TERM "$pid" 2>/dev/null
+    [[ -n "$t0" ]] || t0="$(proc_start_ticks "$pid")" || t0=""
+    proc_same "$pid" "$t0" && kill -TERM "$pid" 2>/dev/null
     for i in 1 2 3 4 5 6 7 8 9 10; do
+        proc_gone "$pid" "$t0" && return 0
         pid_is_app "$pid" "$name" || return 0
         sleep 0.5
     done
-    kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_gone "$pid" "$t0" && return 0
     pid_is_app "$pid" "$name" || return 0
     # The one case the tool genuinely cannot finish, and naming it beats retrying: kill(2)
     # returned EPERM, not ESRCH, so the process is someone else's. Say whose, and hand over the
@@ -11763,8 +11928,8 @@ app_kill_pid() {
     return 1
 }
 
-# app_kill_by_existence <pid> <name> <channel> -- TERM, wait, KILL a pid that was identified by
-# something other than its command line, and prove it gone by EXISTENCE.
+# app_kill_by_existence <pid> <name> <channel> [start ticks] -- TERM, wait, KILL a pid that was identified
+# by something other than its command line, and prove it gone by EXISTENCE.
 #
 # [Co-developed with claude code -- Adam]
 # app_kill_pid asks pid_is_app on both sides of the signal. That is the right check when argv is
@@ -11773,23 +11938,24 @@ app_kill_pid() {
 # measurement counted zero occurrences in either JVM), so `pid_is_app || return 0` answers "gone" the
 # instant it is asked, about a process that is still running at 111% of a core.
 #
-# What identifies these pids is the channel that found them -- a process group we recorded, or a
-# writable fd on our own log file -- and that is named in the message so the operator can see
-# what is being signalled and why. What proves them stopped is /proc/<pid> disappearing.
+# What identifies these pids is the channel that found them -- a writable fd on our own log file --
+# and that is named in the message so the operator can see what is being signalled and why. What
+# proves them stopped is that the process with that pid and start time is gone.
 app_kill_by_existence() {
-    local pid="$1" name="$2" chan="$3" i
+    local pid="$1" name="$2" chan="$3" t0="${4:-}" i
     if [[ ! "$pid" =~ ^[0-9]+$ ]] || (( pid < 2 )) || [[ "$pid" == "$$" || "$pid" == "$PPID" ]]; then
         err "refusing to signal pid ${pid:-empty}"
         return 1
     fi
     info "  signalling pid $pid ($chan)"
-    kill -TERM "$pid" 2>/dev/null
+    [[ -n "$t0" ]] || t0="$(proc_start_ticks "$pid")" || t0=""
+    proc_same "$pid" "$t0" && kill -TERM "$pid" 2>/dev/null
     for i in 1 2 3 4 5 6 7 8 9 10; do
-        [[ -d "/proc/$pid" ]] || return 0
+        proc_gone "$pid" "$t0" && return 0
         sleep 0.5
     done
-    kill -KILL "$pid" 2>/dev/null; sleep 1
-    [[ -d "/proc/$pid" ]] || return 0
+    proc_same "$pid" "$t0" && kill -KILL "$pid" 2>/dev/null; sleep 1
+    proc_gone "$pid" "$t0" && return 0
     err "$name: pid $pid is STILL RUNNING after TERM and KILL ($chan)"
     err "   it is $(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | cut -c1-90)"
     err "   verify, then:  sudo kill -TERM $pid"
@@ -12081,7 +12247,9 @@ app_start() {
 #
 #     0  it was running, and it is not now
 #     2  there was nothing to stop -- earned by a scan, not inferred from a missing pidfile
-#     1  it could not be stopped, or the pidfile was poisoned, or the app is unknown
+#     1  it could not be stopped, or the pidfile was poisoned, or the app is unknown -- or processes that
+#        may be its own are running, and nothing shows that they are, so they were named and not
+#        signalled (app_group_doubt) [Co-developed with claude code -- Adam]
 #
 # 2 rather than 0 for the no-op is the user-visible behaviour change here: `ndt apps stop <app>`
 # on an app that is not running used to exit 0. Scripts that treat any non-zero as failure will
@@ -12185,17 +12353,29 @@ app_stop() {
             # turns "no live instance found by pid or by scan" from an answer into a question:
             # on 09-02 that exact sentence was printed while two JVMs ran for another two hours.
             app_survivors "$name"
-            local -a extra=()
-            local e epid
+            # `doubt`: members of a recorded group that nothing shows to be the app's. They are named at
+            # the end and never signalled. [Co-developed with claude code -- Adam]
+            local -a extra=() doubt=()
+            local e epid t0
             for e in ${APP_SURVIVORS[@]+"${APP_SURVIVORS[@]}"}; do
                 epid="${e%% *}"
                 for pid in ${APP_LIVE_PIDS[@]+"${APP_LIVE_PIDS[@]}"}; do
                     [[ "$pid" == "$epid" ]] && { epid=""; break; }
                 done
-                [[ -n "$epid" ]] && extra+=("$e")
+                [[ -n "$epid" ]] || continue
+                if [[ "$APP_GROUP_STATE" == unshown && "${e#* }" == "process group "* ]]; then
+                    doubt+=("$e")
+                else
+                    extra+=("$e")
+                fi
             done
             case "$APP_STATE" in
                 not-running)
+                    if (( ${#extra[@]} == 0 && ${#doubt[@]} > 0 )); then
+                        info "$name not running (nothing found by pid, by scan or by log)"
+                        app_group_doubt "$name" "${doubt[@]}"
+                        return 1
+                    fi
                     if (( ${#extra[@]} > 0 )); then
                         # The 09-02 state, named at last. Neither witness the old code had could
                         # see these: the pidfile names a dead launcher, and the JVM's own command
@@ -12217,6 +12397,7 @@ app_stop() {
                             rm -f "$p"
                             info "  discarded a pidfile whose pid is not $name"
                         fi
+                        app_group_foreign_say "$name"
                         rm -f "$(app_pgidfile "$name")"
                         # [Co-developed with claude code -- Adam]
                         # G-6. Was `return "$poisoned"`, i.e. 0 in the ordinary case -- the same
@@ -12245,34 +12426,67 @@ app_stop() {
             # app_kill_group refuses this shell's own group, so an app started by an older ndt
             # (or on a machine with no setsid) degrades to the per-pid path below with the
             # reason printed, instead of taking `ndt` down with it.
-            local rec="" pgid="" pgsrc="" grc=0 corr=1
-            rec="$(app_recorded_pgid "$name")" || rec=""
-            pgid="${rec%% *}"; pgsrc="${rec#* }"
-            if [[ -n "$pgid" ]]; then
-                # A group known only from the .pgid file needs a member that some OTHER channel
-                # also named; see app_kill_group for why an uncorroborated one is refused.
-                [[ "$pgsrc" == file ]] && corr="$APP_SURVIVOR_CORROBORATED"
-                app_kill_group "$pgid" "$name" "$corr"; grc=$?
+            #
+            # [Co-developed with claude code -- Adam]
+            # 🔴 Nothing below is signalled because it was found earlier. The group is asked again whose it
+            # is (app_kill_group), and so is every pid (app_pid_tied, or "does it write to the log now"),
+            # with its start time read first: what has its number by then may be another program.
+            local pgid="$APP_GROUP" grc=0
+            if [[ "$APP_GROUP_STATE" == foreign ]]; then
+                app_group_foreign_say "$name"
+            elif [[ -n "$pgid" && "$APP_GROUP_STATE" != unshown ]]; then
+                app_kill_group "$pgid" "$name"; grc=$?
                 case "$grc" in
                     0) info "  process group $pgid: empty" ;;
-                    1) err "  process group $pgid still has members after TERM and KILL"; rc=1 ;;
+                    1) err "  process group $pgid still has members after TERM and KILL:"; rc=1
+                       for pid in $(app_group_pids "$pgid"); do
+                           err "      $pid  uid $(proc_uid "$pid")  $(ps -o args= -p "$pid" 2>/dev/null | cut -c1-80)"
+                       done
+                       err "   verify, then:  sudo kill -TERM <pid>" ;;
                     # rc 2 is a refusal, and app_kill_group has already said why on stderr. It is
                     # not a failure on its own: the pid path below may still finish the job, and
                     # app_verify_stopped is what decides whether it did. What must not happen is
-                    # this becoming a silent rc 0, which is why the refusal prints.
+                    # this becoming a silent rc 0, which is why the refusal prints. Members of a group
+                    # that was the app's a moment ago and is not shown to be any more are in doubt too.
+                    *) if [[ "$APP_GROUP_STATE" == shown ]]; then
+                           for e in ${extra[@]+"${extra[@]}"}; do
+                               [[ "${e#* }" == "process group "* && -d "/proc/${e%% *}" ]] && doubt+=("$e")
+                           done
+                       fi ;;
                 esac
             fi
             for pid in ${APP_LIVE_PIDS[@]+"${APP_LIVE_PIDS[@]}"}; do
                 [[ -d "/proc/$pid" ]] || continue
-                app_kill_pid "$pid" "$name" || rc=1
+                t0="$(proc_start_ticks "$pid")" || t0=unread
+                app_pid_tied "$name" "$pid"
+                case $? in
+                    0) app_kill_pid "$pid" "$name" "$t0" || rc=1 ;;
+                    1) info "  pid $pid is not $name any more -- not signalled" ;;
+                    *) err "$name: pid $pid was NOT stopped: $PROC_CHECKOUT_WHY"
+                       err "   verify, then:  sudo kill -TERM $pid"
+                       rc=1 ;;
+                esac
             done
             # Whatever the group did not reach: a survivor found by the log fd whose group is a
-            # dead shell's, i.e. the orphan an ndt from before this fix left behind.
+            # dead shell's, i.e. the orphan an ndt from before this fix left behind. The members of the
+            # group have had their signals above.
             for e in ${extra[@]+"${extra[@]}"}; do
                 pid="${e%% *}"
-                [[ -d "/proc/$pid" ]] || continue
-                app_kill_by_existence "$pid" "$name" "${e#* }" || rc=1
+                [[ "${e#* }" != "process group "* ]] || continue
+                t0="$(proc_start_ticks "$pid")" || t0=unread
+                proc_running "${e%% *}" || continue
+                if [[ -n "$(app_log_writers "$name" "$pid")" ]]; then
+                    app_kill_by_existence "$pid" "$name" "${e#* }" "$t0" || rc=1
+                else
+                    err "$name: pid $pid was NOT stopped: it was found ${e#* }, and it is not any more"
+                    err "   look at it, then:  kill $pid"
+                    rc=1
+                fi
             done
+            if (( ${#doubt[@]} > 0 )); then
+                app_group_doubt "$name" "${doubt[@]}"
+                rc=1
+            fi
             if (( rc == 0 )); then
                 app_verify_stopped "$name"; local vrc=$?
                 # The same record as the energy|sim branch above and for the same reason:
@@ -15354,6 +15568,13 @@ usage: ndt <command>
                     (a bare 'ndt apps' that is not on a terminal is the same)
                   ndt apps stop: exit 0 at least one was running and is now
                     stopped; 1 one could not be stopped; 2 none of them was running
+                    for nsr, viz and te it signals only processes it can show to be
+                    the app's. When none of the processes in the app's recorded
+                    process group is seen writing to the app's log, nothing shows
+                    that the group is still the app's (a group's number is used
+                    again once the group has ended): its processes are named, not
+                    signalled, and the exit code is 1. A group shown to be another
+                    program's is said and is not a failure
                   starting is refused at once (rc 1, no waiting) while an 'ndt up' or
                     'ndt down' of this checkout is running
                   ndt apps <names>: exit 0 every named app was started, or was already

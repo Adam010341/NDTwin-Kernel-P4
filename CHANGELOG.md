@@ -648,6 +648,18 @@ repository.
   by hand. A process that is alive but belongs to another user, so that `ndt` cannot see which
   checkout it is from, is still counted, with the reason. This was found by reading the code and was
   not seen on a live fabric; the fix was not run on one either. (#N)
+- `ndt apps stop`, and `ndt down` when it stops an app, signal only processes they can show to be the
+  app's (`nsr`, `viz`, `te`). `ndt` writes down the number of the process group it starts an app in, and
+  the system can give that number to another program's group once the app's has ended. `ndt` could then
+  signal a process that was not the app's. It now signals a recorded group only when the app leads it or
+  a process that writes to the app's log is in it. When nothing shows whose the group is, its processes
+  are named with how to look at them and which file to remove, none is signalled, and the exit code is
+  1; a group shown to be another program's is left alone and is not a failure. The same holds for a
+  process ID: each one is checked again, with its start time, right before it is signalled, and an app
+  that cannot be looked inside is named and not signalled. A program that writes a file whose name only
+  begins with the log's, such as `gzip` writing `app_viz.log.gz`, is no longer taken for the app. This
+  was found by reading the code and was not seen on a live fabric; the fix was not run on one
+  either. (#N)
 
 #### P4 proxy
 
