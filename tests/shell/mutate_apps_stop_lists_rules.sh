@@ -682,6 +682,28 @@ m=$(mutant m62 "$NDT" \
 report "M62: the row prints the P4 lines when no rule could not be dated" "$m" \
        "🔴 9.8 P4, unreadable table: the P4 lines are not printed" row
 
+# [Co-developed with claude code -- Adam]
+# A pid that was gone when its owner was asked is claimed again, so the report says an app is
+# running whose start time could not be read, and 'apps orphans' exits 5. Both questions asked
+# after the owner go: either one alone answers for a scanned pid that no longer exists.
+m=$(mutant m63 "$NDT" \
+    '    proc_running "$pid" || return 1
+    [[ "$by" != argv ]] || pid_is_app "$pid" "$name" || return 1' \
+    '    :')
+report "M63: an app that ended during the scan is reported as running" "$m" \
+       "🔴 a te that ended during the scan is not reported as running"
+
+# (widening) A live app nobody can look inside is dropped from the scan, so the report that should
+# say its start time could not be read says there is no live process.
+m=$(mutant m64 "$NDT" \
+    '    if (( rc == 2 )); then
+        # Counted, and the reason travels with it: this is the branch where a check could not' \
+    '    if (( rc == 2 )); then
+        return 1
+        # Counted, and the reason travels with it: this is the branch where a check could not')
+report "M64 (widening): a live app nobody can look inside is dropped" "$m" \
+       "🔴 control: a live te that cannot be looked inside or dated is reported as running"
+
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.
 

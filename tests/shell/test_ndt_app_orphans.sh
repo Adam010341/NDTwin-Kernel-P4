@@ -978,6 +978,178 @@ check "C5 owner not established -> the row says so"               yes "$(has "wh
 check "  and --check still has the same rc and problem lines"     "$(st_rc "$ST2_0")|$(st_problems "$ST2_0")" "$(st_rc "$ST5")|$(st_problems "$ST5")"
 : > "$TMPROOT/st_snapshot"
 
+# --- 13. a process that ends during the scan is not a running app (E1-E9) ------------------
+#
+# [Co-developed with claude code -- Adam]
+# Found by reading the code, not seen on a live fabric. The scan first decides that a pid is an app
+# and then asks whose it is. A process that ended between the two has no cwd and no files to read,
+# which is also how a live process of another user looks, so it was counted as a running app nobody
+# tracks. A pid that is gone or a zombie by then is no process: not counted, not listed as another
+# checkout's, no "could not be established". A pid that went to another program is not the app.
+#
+# 🔴 THE OTHER HALF IS THE CONTROLS. "Cannot look inside it" must still be counted whenever the
+# process is alive, so every reading that drops a process here has a live one beside it that has to
+# stay: both channels unreadable, the state unreadable, a first thread that ended while others run,
+# a listener without the app's signature, a start time that cannot be read.
+#
+# 🔴 NOTHING HERE WAITS FOR A RACE. A process that has to end during the scan is a child of THIS
+# shell, ended and reaped from inside the function the scan calls at that point (e_end_in), so it is
+# gone when that function goes on; apps_orphans then runs in this shell, not in a $( ), because only
+# a process's own parent can reap it. The zombie is a child whose parent waits for its end without
+# collecting it (WNOWAIT). A number that went to another program is a live process with another
+# argv, handed over by the first stage of the scan as if it had been the app a moment ago.
+echo "a process that ends during the scan (E1-E9)"
+
+E_NONE='rc=0 counted=no elsewhere=no unattributed=no'
+E_OURS='rc=1 counted=yes elsewhere=no unattributed=no'
+E_BLIND='rc=1 counted=yes elsewhere=no unattributed=yes'
+e_state() {   # <rc> <output of apps_orphans> -> the four facts on one line
+    printf 'rc=%s counted=%s elsewhere=%s unattributed=%s' "$1" \
+           "$(has "running with nothing tracking them" "$2")" "$(has "seen elsewhere" "$2")" \
+           "$(has "could NOT be established" "$2")"
+}
+E_STATE=""
+e_orphans() {   # apps_orphans in THIS shell -> E_STATE
+    local rc
+    apps_orphans > "$HR_FIFODIR/e.out" 2>&1; rc=$?
+    E_STATE="$(e_state "$rc" "$(cat "$HR_FIFODIR/e.out")")"
+}
+e_child() {   # <extra shell> <pid> <args> -> the state in a child shell whose process list is that one line
+    local o
+    o="$(in_ndt "$1" "app_ps_snapshot() { printf '%s %s\n' $2 '$3'; }
+apps_orphans; echo \"ORPHANS_RC=\$?\"")"
+    e_state "$(sed -n 's/^ORPHANS_RC=//p' <<<"$o")" "$o"
+}
+# e_end_in <function> <pid> -- from now on that function of ndt first ends <pid> and reaps it, then does
+# its own work. e_restore <function> puts the original back.
+e_end_in() {
+    eval "$(declare -f "$1" | sed "1s/.*/${1}_real ()/")"
+    eval "$1() { kill -KILL $2 2>/dev/null; wait $2 2>/dev/null; ${1}_real \"\$@\"; }"
+}
+e_restore() { eval "$(declare -f "${1}_real" | sed "1s/.*/$1 ()/")"; unset -f "${1}_real"; }
+e_there() { yn test -d "/proc/$1"; }
+
+E_TE="/nonexistent/NDT-TEST-FIXTURE-ENDS/$TE_SIG"
+E_TE_ARGS="python3 -c x $E_TE"
+HR_ARGS="python3 -c x $HR_REL"
+rm -f "${PIDDIR:?}"/*.pid "${PIDDIR:?}"/*.pgid
+
+# E1: gone before the first read of its owner.
+spawn_hr "$TMPROOT" python3 "$E_TE"; E1="$HR_PID"
+SNAPSHOT_LINES="$(fix_line "$E1" "$E_TE_ARGS")"
+e_orphans
+check "E1 control: the app is alive -> counted"                   "$E_OURS" "$E_STATE"
+e_end_in proc_checkout "$E1"; e_orphans; e_restore proc_checkout
+check "🔴 E1 the app is gone when its owner is asked -> no process" "$E_NONE" "$E_STATE"
+check "  premise: the scan did reach that question"               no "$(e_there "$E1")"
+
+# E2: there at the first read of its owner, gone at the next ones.
+spawn_hr "$TMPROOT" python3 "$E_TE"; E2="$HR_PID"
+SNAPSHOT_LINES="$(fix_line "$E2" "$E_TE_ARGS")"
+e_end_in proc_registered_here "$E2"; e_orphans; e_restore proc_registered_here
+check "🔴 E2 the app ends while its owner is looked up -> no process" "$E_NONE" "$E_STATE"
+check "  premise: the scan did reach that lookup"                 no "$(e_there "$E2")"
+SNAPSHOT_LINES=""
+
+# E3: a zombie.
+E_ZCODE='import os, sys, time
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+open(sys.argv[3], "w").write("%d\n" % pid)
+open(sys.argv[1], "w").write("up\n")
+time.sleep(float(sys.argv[2]))'
+HR_CODE_PLAIN="$HR_CODE"; HR_CODE="$E_ZCODE"
+spawn_hr "$TMPROOT" python3 "$HR_FIFODIR/zombie.pid"
+HR_CODE="$HR_CODE_PLAIN"
+E_Z="$(cat "$HR_FIFODIR/zombie.pid" 2>/dev/null)"
+check "E3 premise: the fixture's child is a zombie"               Z   "$(proc_stat_rest "$E_Z" | cut -c1)"
+check "  premise: the first stage of the scan lets it through"    yes "$(yn pid_is_app "$E_Z" te)"
+check "🔴 E3 a zombie -> no process, here or elsewhere"           "$E_NONE" "$(e_child "" "$E_Z" "$E_TE_ARGS")"
+check "🔴 E3 a zombie that cannot be looked inside -> no process" "$E_NONE" "$(e_child "$blind_both" "$E_Z" "$E_TE_ARGS")"
+
+# E4: the number went to another program after the first stage of the scan.
+spawn_hr "$TMPROOT" python3 NDT-TEST-FIXTURE-STRANGER;  E_S="$HR_PID"
+spawn_hr "$HR_OTHER" python3 NDT-TEST-FIXTURE-STRANGER; E_S2="$HR_PID"
+check "E4 premise: the other program is alive and is not te"      "yes no" "$(e_there "$E_S") $(yn pid_is_app "$E_S" te)"
+check "  premise: and it is this checkout's"                      0 "$(proc_checkout "$E_S" >/dev/null; echo $?)"
+check "🔴 E4 the number went to another program of this checkout -> not the app" "$E_NONE" \
+      "$(e_child "app_scan_pids() { echo $E_S; }" "$E_S" x)"
+check "🔴 E4 to a program that cannot be looked inside -> not the app" "$E_NONE" \
+      "$(e_child "$blind_both
+app_scan_pids() { echo $E_S; }" "$E_S" x)"
+check "🔴 E4 to a program of another tree -> not listed as that tree's app" "$E_NONE" \
+      "$(e_child "app_scan_pids() { echo $E_S2; }" "$E_S2" x)"
+
+# E5: the controls. A live app is counted however little of it can be read.
+e_stat() {   # <state> <threads> -- /proc/<pid>/stat from the state field on, as proc_stat_rest gives it
+    printf "proc_stat_rest() { echo '%s 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 %s 0 5000 0 0'; }" "$1" "$2"
+}
+spawn_hr "$TMPROOT" python3 "$E_TE"; E_A="$HR_PID"
+check "🔴 E5 control: alive, cwd and fds unreadable -> counted, owner not established" "$E_BLIND" \
+      "$(e_child "$blind_both" "$E_A" "$E_TE_ARGS")"
+check "🔴 E5 control: alive, and its state cannot be read either -> still counted" "$E_BLIND" \
+      "$(e_child "$blind_both
+proc_stat_rest() { return 1; }" "$E_A" "$E_TE_ARGS")"
+check "🔴 E5 control: its first thread ended, two more run -> still counted" "$E_BLIND" \
+      "$(e_child "$blind_both
+$(e_stat Z 3)" "$E_A" "$E_TE_ARGS")"
+check "  the same reading with one thread is a zombie -> no process" "$E_NONE" \
+      "$(e_child "$blind_both
+$(e_stat Z 1)" "$E_A" "$E_TE_ARGS")"
+
+# E6: a pid found by the port it listens on (app_survivors). "<survivors> <elsewhere> [<not established>]"
+e_port() {   # <extra shell> <shell code that sets P>; the last line only, below any word of bash's on a child it lost
+    in_ndt "$1" "$2
+app_port_pids() { echo \$P; }
+app_survivors te
+echo \"\${#APP_SURVIVORS[@]} \${#APP_ELSEWHERE[@]} [\$APP_ATTRIB_BLIND]\"" | tail -1
+}
+check "🔴 E6 a listener that is gone -> no survivor"              "0 0 []" "$(e_port "" 'true & P=$!; wait $P')"
+check "🔴 E6 a listener that ends while its owner is looked up -> no survivor" "0 0 []" \
+      "$(e_port 'proc_registered_here() { kill -KILL $P; wait $P 2>/dev/null; return 1; }' \
+                "sleep $HR_TTL >/dev/null 2>&1 </dev/null & P=\$!")"
+check "🔴 E6 a listener that is a zombie -> no survivor, here or elsewhere" "0 0 []" "$(e_port "" "P=$E_Z")"
+check "🔴 E6 control: a live listener without te's signature -> a survivor" "1 0 []" "$(e_port "" "P=$E_S")"
+check "🔴 E6 control: and one that cannot be looked inside -> a survivor, and it says so" yes \
+      "$(has "1 0 [te pid $E_S: cannot read /proc/$E_S/cwd" "$(e_port "$blind_both" "P=$E_S")")"
+
+# E7: a program run by hand, gone before it is counted: this checkout's own, whose script path has
+# already said whose it is, and another tree's, whose owner has to be asked.
+spawn_hr "$TMPROOT" python3 "$HR_REL"; E7="$HR_PID"
+SNAPSHOT_LINES="$(fix_line "$E7" "$HR_ARGS")"
+e_orphans
+check "E7 control: the hand-run program is alive -> counted"      "$E_OURS" "$E_STATE"
+e_end_in path_under_this_checkout "$E7"; e_orphans; e_restore path_under_this_checkout
+check "🔴 E7 this checkout's hand-run program ends while it is looked at -> no process" "$E_NONE" "$E_STATE"
+check "  premise: the scan did look at its path"                  no "$(e_there "$E7")"
+spawn_hr "$HR_OTHER" python3 "$HR_REL"; E7B="$HR_PID"
+SNAPSHOT_LINES="$(fix_line "$E7B" "$HR_ARGS")"
+e_end_in proc_checkout "$E7B"; e_orphans; e_restore proc_checkout
+check "🔴 E7 another tree's is gone when its owner is asked -> no process" "$E_NONE" "$E_STATE"
+check "  premise: the scan did ask for its owner"                 no "$(e_there "$E7B")"
+SNAPSHOT_LINES=""
+
+# E8: a program run by hand that is a zombie by then, or whose number went to another process. A
+# number that went to another process is a start time that differs between the two readings.
+spawn_hr "$TMPROOT" python3 "$HR_REL"; E8="$HR_PID"
+check "E8 control: the hand-run program, nothing replaced -> counted" "$E_OURS" "$(e_child "" "$E8" "$HR_ARGS")"
+check "🔴 E8 a hand-run program that is a zombie by then -> no process" "$E_NONE" \
+      "$(e_child "$(e_stat Z 1)" "$E8" "$HR_ARGS")"
+: > "$HR_FIFODIR/ticks"
+check "🔴 E8 its number went to another process -> not counted"   "$E_NONE" \
+      "$(e_child "proc_start_ticks() { echo x >> '$HR_FIFODIR/ticks'; wc -l < '$HR_FIFODIR/ticks'; }" "$E8" "$HR_ARGS")"
+check "  premise: the start time was read twice"                  2 "$(wc -l < "$HR_FIFODIR/ticks" | tr -d ' ')"
+
+# E9: its controls. (Alive with cwd and fds unreadable is HR7.)
+check "🔴 E9 control: a start time that cannot be read -> still counted" "$E_OURS" \
+      "$(e_child "proc_start_ticks() { return 1; }" "$E8" "$HR_ARGS")"
+check "🔴 E9 control: its first thread ended, two more run -> still counted" "$E_OURS" \
+      "$(e_child "$(e_stat Z 3)" "$E8" "$HR_ARGS")"
+check "  premise: the live fixtures were alive to the end of the section" "yes yes yes yes" \
+      "$(hr_alive "$E_S") $(hr_alive "$E_S2") $(hr_alive "$E_A") $(hr_alive "$E8")"
+
 check "no hand-run fixture survives this section"                  0 "$(reap_hr)"
 
 # [Co-developed with claude code -- Adam] The energy example's README, which tells users to start

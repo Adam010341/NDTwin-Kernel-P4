@@ -634,6 +634,18 @@ repository.
   the report, it says `N of 3 lock(s) could NOT be checked` instead. The first line of the row,
   the counts, the problem list and every exit code are unchanged. Seen with the test fixtures;
   not run on a live fabric. (#189)
+- A process that ends while `ndt` looks for running apps is no longer reported as one. `ndt` first
+  decides that a process is an app and then asks which checkout it belongs to. A process that had
+  ended in between could not be asked, and one that cannot be asked is counted as this checkout's.
+  So `ndt apps orphans` could report an app that was already gone as running with nothing tracking
+  it (exit 1) or as an app whose start time could not be read (exit 5), `ndt down`, `ndt status` and
+  the start of an app could name it too, and a program started by hand from `examples/` was
+  affected the same way. A process that is gone, or has ended and is waiting for its parent, is
+  now left out: not counted, and not listed as another checkout's. Nor is a process ID that went
+  to another program in that moment counted as the app. A process that is alive but belongs to
+  another user, so that `ndt` cannot see which checkout it is from, is still counted, with the
+  reason. This was found by reading the code and was not seen on a live fabric; the fix was not
+  run on one either. (#N)
 
 #### P4 proxy
 

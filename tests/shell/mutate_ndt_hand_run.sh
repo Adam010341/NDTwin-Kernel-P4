@@ -2,7 +2,8 @@
 #
 # Mutation gate for the "program run by hand from examples/" channel of `ndt apps orphans`,
 # `ndt down` and `ndt up` -- cells HR1-HR7 and C1-C5 (what `ndt status` says about it) of
-# tests/shell/test_ndt_app_orphans.sh, and HR5 of tests/shell/test_orphans_verdict.sh.
+# tests/shell/test_ndt_app_orphans.sh, and HR5 of tests/shell/test_orphans_verdict.sh -- and for what
+# both process scans do with a process that ends while they look at it (cells E1-E9, M25-M37).
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -35,8 +36,21 @@
 #   M22 the clean page differs by a byte            -> C3 (the apps row is not exactly `none running`)
 #   M23 a tracked app is hidden behind `none started`   -> C1b (the apps row is not exactly the app)
 #   M24 an untracked app is hidden behind `none started` -> C1c (the apps row says none was started by ndt)
+#   M25 neither "still running" nor "still the app" is asked -> E1 (gone when its owner is asked)
+#   M26 neither is asked                             -> E2 (gone while its owner is looked up)
+#   M27 "still running" is not asked of a claim      -> E6 (a listener that is gone)
+#   M28 "still running" is asked before the owner    -> E6 (a listener that ends during the lookup)
+#   M29 a zombie counts as running                   -> E3
+#   M30 "still the app" is not asked of a scanned pid -> E4 (the number went to another program)
+#   M31 "still the app" is asked of a listener too   -> E6 control (a live listener is dropped)
+#   M32 a live app nobody can look inside is dropped -> E5 control
+#   M33 a state that cannot be read counts as ended  -> E5 control
+#   M34 a first thread that ended counts as a zombie -> E5 control
+#   M35 "still running" is not asked of a hand-run program -> E7
+#   M36 its start time is not compared               -> E8 (the number went to another process)
+#   M37 a start time that cannot be read drops it    -> E9 control
 #
-# and two rewordings that change no behaviour and must stay green (W1, W2): a gate that went red
+# and three rewordings that change no behaviour and must stay green (W1-W3): a gate that went red
 # for any edit to this code would prove nothing when it went red for a mutation.
 #
 # 🔴 A mutation that will not apply, a non-unique anchor, or the WRONG check going red counts as a
@@ -418,7 +432,143 @@ EOF
 check_fires "M24: the apps row hides an app ndt started with no pidfile" m24 \
             "C1c an app ndt started with no pidfile AND a hand-run one: the apps row does not say none was started by ndt"
 
-# --- W1, W2: rewordings that change no behaviour ---------------------------------------------------------
+# --- M25, M26: the two questions asked after the owner are gone. Either one alone answers for a scanned
+# --- pid that no longer exists, so both go; M27 to M30 take them away one at a time.
+cat > "$A/m25.old" <<'EOF'
+    proc_running "$pid" || return 1
+    [[ "$by" != argv ]] || pid_is_app "$pid" "$name" || return 1
+EOF
+cat > "$A/m25.new" <<'EOF'
+    :
+EOF
+check_fires "M25: an app that is gone when its owner is asked is counted" m25 \
+            "🔴 E1 the app is gone when its owner is asked -> no process"
+
+cat > "$A/m26.old" <<'EOF'
+    proc_running "$pid" || return 1
+    [[ "$by" != argv ]] || pid_is_app "$pid" "$name" || return 1
+EOF
+cat > "$A/m26.new" <<'EOF'
+    :
+EOF
+check_fires "M26: an app that ends while its owner is looked up is counted" m26 \
+            "🔴 E2 the app ends while its owner is looked up -> no process"
+
+# --- M27: "still running" is not asked --------------------------------------------------------------------
+cat > "$A/m27.old" <<'EOF'
+    proc_running "$pid" || return 1
+EOF
+cat > "$A/m27.new" <<'EOF'
+    :
+EOF
+check_fires "M27: a claim is not asked whether the process still runs" m27 \
+            "🔴 E6 a listener that is gone -> no survivor"
+
+# --- M28: asked too early: what ends during the lookup is counted again --------------------------------
+cat > "$A/m28.old" <<'EOF'
+    proc_checkout "$pid"; rc=$?
+    proc_running "$pid" || return 1
+EOF
+cat > "$A/m28.new" <<'EOF'
+    proc_running "$pid" || return 1
+    proc_checkout "$pid"; rc=$?
+EOF
+check_fires "M28: 'still running' is asked before the owner, not after" m28 \
+            "🔴 E6 a listener that ends while its owner is looked up -> no survivor"
+
+# --- M29: existence is all that is asked ------------------------------------------------------------------
+cat > "$A/m29.old" <<'EOF'
+    [[ "${f[0]:-}" == [ZX] ]] || return 0
+EOF
+cat > "$A/m29.new" <<'EOF'
+    return 0
+EOF
+check_fires "M29: a zombie counts as running" m29 "🔴 E3 a zombie -> no process, here or elsewhere"
+
+# --- M30: a number that went to another program is still the app -----------------------------------------
+cat > "$A/m30.old" <<'EOF'
+        app_claims_pid "$name" "$pid" argv || continue
+EOF
+cat > "$A/m30.new" <<'EOF'
+        app_claims_pid "$name" "$pid" || continue
+EOF
+check_fires "M30: a scanned pid is not asked whether it is still the app" m30 \
+            "🔴 E4 the number went to another program of this checkout -> not the app"
+
+# --- M31: the signature is demanded of a listener, which need not carry it ------------------------------
+cat > "$A/m31.old" <<'EOF'
+    [[ "$by" != argv ]] || pid_is_app "$pid" "$name" || return 1
+EOF
+cat > "$A/m31.new" <<'EOF'
+    pid_is_app "$pid" "$name" || return 1
+EOF
+check_fires "M31: a live listener without the signature is dropped" m31 \
+            "🔴 E6 control: a live listener without te's signature -> a survivor"
+
+# --- M32: the fail-closed branch: "could not tell" about a live process reads as "not ours" ---------
+cat > "$A/m32.old" <<'EOF'
+    if (( rc == 2 )); then
+        # Counted, and the reason travels with it: this is the branch where a check could not
+EOF
+cat > "$A/m32.new" <<'EOF'
+    if (( rc == 2 )); then
+        return 1
+        # Counted, and the reason travels with it: this is the branch where a check could not
+EOF
+check_fires "M32: a live app nobody can look inside is dropped" m32 \
+            "🔴 E5 control: alive, cwd and fds unreadable -> counted, owner not established"
+
+# --- M33: "could not read its state" reads as "it has ended" --------------------------------------------
+cat > "$A/m33.old" <<'EOF'
+    rest="$(proc_stat_rest "$1")" || { pid_alive "$1"; return; }
+EOF
+cat > "$A/m33.new" <<'EOF'
+    rest="$(proc_stat_rest "$1")" || return 1
+EOF
+check_fires "M33: a live app whose state cannot be read is dropped" m33 \
+            "🔴 E5 control: alive, and its state cannot be read either -> still counted"
+
+# --- M34: the state alone decides: a process whose first thread ended is dropped while it runs ------
+cat > "$A/m34.old" <<'EOF'
+    [[ "${f[17]:-}" =~ ^[01]$ ]] && return 1      # field 20 of stat: the number of threads
+EOF
+cat > "$A/m34.new" <<'EOF'
+    return 1
+EOF
+check_fires "M34: a process whose first thread ended is a zombie" m34 \
+            "🔴 E5 control: its first thread ended, two more run -> still counted"
+
+# --- M35: a hand-run program that has ended is counted ------------------------------------------------------
+cat > "$A/m35.old" <<'EOF'
+        proc_running "$pid" || continue
+EOF
+cat > "$A/m35.new" <<'EOF'
+        :
+EOF
+check_fires "M35: a hand-run program is not asked whether it still runs" m35 \
+            "🔴 E7 this checkout's hand-run program ends while it is looked at -> no process"
+
+# --- M36: the start times are not compared --------------------------------------------------------------------
+cat > "$A/m36.old" <<'EOF'
+        [[ -n "$t0" && -n "$t1" && "$t0" != "$t1" ]] && continue
+EOF
+cat > "$A/m36.new" <<'EOF'
+        :
+EOF
+check_fires "M36: a hand-run pid that went to another process is counted" m36 \
+            "🔴 E8 its number went to another process -> not counted"
+
+# --- M37: a start time nobody could read drops a live program --------------------------------------------
+cat > "$A/m37.old" <<'EOF'
+        [[ -n "$t0" && -n "$t1" && "$t0" != "$t1" ]] && continue
+EOF
+cat > "$A/m37.new" <<'EOF'
+        [[ -z "$t0" || "$t0" != "$t1" ]] && continue
+EOF
+check_fires "M37: a hand-run program with no readable start time is dropped" m37 \
+            "🔴 E9 control: a start time that cannot be read -> still counted"
+
+# --- W1-W3: rewordings that change no behaviour ----------------------------------------------------------
 cat > "$A/w1.old" <<'EOF'
         err "    started from this checkout and tracked by nothing; ndt does not stop it, and it acts on"
 EOF
@@ -436,6 +586,14 @@ cat > "$A/w2.new" <<'EOF'
         if [[ "$mode" != down ]]; then
 EOF
 check_control "W2: hand_run_warn tests 'not down' instead of 'up'" w2
+
+cat > "$A/w3.old" <<'EOF'
+    [[ "$by" != argv ]] || pid_is_app "$pid" "$name" || return 1
+EOF
+cat > "$A/w3.new" <<'EOF'
+    if [[ "$by" == argv ]] && ! pid_is_app "$pid" "$name"; then return 1; fi
+EOF
+check_control "W3: 'still the app' is asked with an if" w3
 
 echo
 if [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" != "$BASE_SUM" ]]; then
