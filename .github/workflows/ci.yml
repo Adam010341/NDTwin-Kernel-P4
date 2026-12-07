@@ -167,8 +167,17 @@ jobs:
           && p4_proxy/venv/bin/pip install -r p4_proxy/requirements.txt
           && p4_proxy/venv/bin/python p4_proxy/regen_p4runtime_pb2.py
 
+      # [Co-developed with claude code -- Adam]
+      # The lane writes each suite's full output to .test_run/logs/ (LOG_DIR in
+      # tools/test_workflow/components.env) and prints only a summary and a few failed lines here.
+      # tee copies that printed output into the same directory, so the step after this one can keep
+      # both; pipefail keeps the lane's own exit status as the step's.
       - name: Python unit tests
-        run: bash tools/test_workflow/l1_unit_tests.sh
+        id: python_tests
+        run: |
+          set -o pipefail
+          mkdir -p .test_run/logs
+          bash tools/test_workflow/l1_unit_tests.sh 2>&1 | tee .test_run/logs/l1_lane_output.log
         # l1_unit_tests.sh never counts a skip as a pass. What it will report here without failing,
         # each because it checked the machine itself:
         #   * test_p4_client.py: all skipped, declares NDTWIN_L1_OPT_IN (needs a live switch);
@@ -189,6 +198,22 @@ jobs:
         # The mutation-gate anchor check at the start of the lane is advisory here: this step does not
         # set NDTWIN_GATE_ANCHORS, so a broken anchor is reported and does not fail the job; setting
         # `NDTWIN_GATE_ANCHORS: strict` in this step's env makes it fail.
+
+      # [Co-developed with claude code -- Adam]
+      # Only when the step above failed: keep every log in .test_run/logs/ (each suite's full output,
+      # the build's and the lane's own) for 14 days, so a failure that shows only its first lines in
+      # this job's log can still be read in full. A green run uploads nothing. The logs hold test
+      # output and build messages; no step in this workflow is given a secret. include-hidden-files
+      # is needed because the directory's name starts with a dot.
+      - name: Keep the Python unit test logs
+        if: ${{ failure() && steps.python_tests.conclusion == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-unit-test-logs-${{ github.job }}-attempt-${{ github.run_attempt }}
+          path: .test_run/logs/
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore
 
   # ===========================================================================
   # L0 + L1 again, optimised. Every other job builds Debug, so a break that only -O3 shows (a
