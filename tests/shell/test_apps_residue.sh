@@ -49,7 +49,8 @@ hasnt() { grep -qF -- "$2" <<<"$3" && t_bad "$1" "unexpected '$2' in the output"
 section() { printf '\n%s\n' "$1"; }
 
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/ndt-residue-XXXXXX")"
-trap 'rm -rf "$FIX"' EXIT
+DECOYS=""   # pids of the decoy app processes below, killed on any exit
+trap 'for _p in $DECOYS; do kill -KILL "$_p" 2>/dev/null; done; rm -rf "$FIX"' EXIT
 mkdir -p "$FIX/.test_run/pids" "$FIX/.test_run/logs"
 
 # The flow table, in the shape /ndt/get_switch_openflow_table_entries returns (API doc §5).
@@ -862,12 +863,49 @@ check "🔴 two windows over the same 5 rows: the tally says 5, not 10" \
 # The one-window state has no nsr log either: a log left behind would make nsr's window LOST, a
 # question not answerable, and rc 5 would then hold for any count of undatable rules.
 no_pidfile nsr; rm -f "$FIX/.test_run/logs/app_nsr.log"
-ORPH_ONE="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+# [Co-developed with claude code -- Adam]
+# An app with no pidfile is looked for by the process scan, so what runs on the machine could
+# give nsr a window here. The scan's seam answers "no process" in this state, and a decoy nsr
+# that this checkout's real scan does claim runs beside it, so a scan that went around the seam
+# would open a second window and fail the window count below.
+NO_SCAN='app_ps_snapshot() { :; }'
+decoy_start() {   # <argv0> -> DECOY_PID: a sleeping process with that argv, its cwd in REPO
+    local _i
+    ( cd "$FIX" && exec -a "$1" sleep 300 ) >/dev/null 2>&1 </dev/null &
+    DECOY_PID=$!
+    DECOYS="$DECOYS $DECOY_PID"
+    for _i in {1..300}; do
+        [[ "$(tr '\0' '\n' 2>/dev/null < "/proc/$DECOY_PID/cmdline" | head -1)" == "$1" ]] && return 0
+        sleep 0.01
+    done
+    return 1
+}
+decoy_stop() {   # <pid> -- killed by pid, reaped, and dropped from the exit trap's list
+    local p keep=""
+    kill -KILL "$1" 2>/dev/null; wait "$1" 2>/dev/null
+    for p in $DECOYS; do [[ "$p" == "$1" ]] || keep="$keep $p"; done
+    DECOYS="$keep"
+    return 0
+}
+scan_claims() {   # <app> <pid> -> yes when the real scan, run from this suite's REPO, claims that pid
+    local found
+    found="$(bash -c "source '$NDT' >/dev/null 2>&1
+$STUBS
+app_scan_here $1
+echo \" \${APP_SCAN_HERE[*]} \"" 2>/dev/null)"
+    [[ "$found" == *" $2 "* ]] && echo yes || echo "no: [$found]"
+}
+window_lines() { grep -cE '^  [a-z]+ +window ' <<<"$1"; }
+decoy_start "/nonexistent/NDT-TEST-FIXTURE/network_state_recorder.py"; NSR_DECOY=$DECOY_PID
+check "  premise: the real scan claims the decoy nsr" "yes" "$(scan_claims nsr "$NSR_DECOY")"
+ORPH_ONE="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE" "$NO_SCAN")"
+check "  premise: one window only, te's, with a decoy nsr running" "1" "$(window_lines "$ORPH_ONE")"
 check "  premise: one window and no LOST one, so the rc comes from the 5 undatable rules alone" \
       "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$ORPH_ONE")"
 started_ago nsr 600
-ORPH_TWO="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+ORPH_TWO="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE" "$NO_SCAN")"
+decoy_stop "$NSR_DECOY"
 check "  'apps orphans' with two windows: still rc 5 (not checked)" "5" "$(rc_of "$ORPH_TWO")"
 check "  the same rc as with one window"                 "$(rc_of "$ORPH_ONE")" "$(rc_of "$ORPH_TWO")"
 VERD_ONE="$(printf '%s\n' "$ORPH_ONE" | bash "$V" - 2>&1; echo "VRC=$?")"
@@ -1033,17 +1071,28 @@ set_windows() {   # <0|1|2> -- how many of the five apps have a window: none, te
 }
 UNREAD_TOP="the flow table on :8000 was not valid JSON, or not in a flow table's shape"
 ONE_Q="0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 1 question(s) not answerable"
+# [Co-developed with claude code -- Adam]
+# Every report in this section asks the process scan about the apps with no pidfile, so the
+# section answers "no process" at the scan's seam: the window counts must not depend on a te or
+# an nsr running on the machine. A decoy te and a decoy nsr that the real scan claims run through
+# the whole section, so a report that reached the scan some other way would open their windows.
+FREE_NO_SCAN="$LOCKS_FREE
+$NO_SCAN"
+decoy_start "/nonexistent/NDT-TEST-FIXTURE/Traffic-engineering-App.py"; TE_DECOY=$DECOY_PID
+decoy_start "/nonexistent/NDT-TEST-FIXTURE/network_state_recorder.py"; NSR_DECOY=$DECOY_PID
+check "  premise: the real scan claims the decoy te and the decoy nsr" "yes yes" \
+      "$(scan_claims te "$TE_DECOY") $(scan_claims nsr "$NSR_DECOY")"
 for n in 0 1 2; do
     set_windows "$n"
     check "  premise: $n window(s) are open" "$n" \
-          "$(grep -cE '^  (te|nsr) +window ' <<<"$(run_residue "$LOCKS_FREE" nsr te)")"
+          "$(grep -cE '^  (te|nsr) +window ' <<<"$(run_residue "$FREE_NO_SCAN" nsr te)")"
     printf 'not json at all' > "$FIX/entries.json"
-    OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+    OUT="$(FX_MN=14 orphans_with "$FREE_NO_SCAN")"
     check "🔴 a table that is not JSON, $n window(s): the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
     check "🔴 a table that is not JSON, $n window(s): 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
     check "  a table that is not JSON, $n window(s): said once, at the top" "1" "$(grep -cF "$UNREAD_TOP" <<<"$OUT")"
     hasnt "  a table that is not JSON, $n window(s): no window reads as empty" "no flow entry arrived" "$OUT"
-    OUT="$(FX_MN=14 FX_NO_TABLE=1 orphans_with "$LOCKS_FREE")"
+    OUT="$(FX_MN=14 FX_NO_TABLE=1 orphans_with "$FREE_NO_SCAN")"
     check "  no table at all, $n window(s): the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
     check "  no table at all, $n window(s): 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
 done
@@ -1052,18 +1101,18 @@ mk_entries 300
 # The named cells the mutation gate turns red (two windows, and none).
 set_windows 2
 printf 'not json at all' > "$FIX/entries.json"
-OUT="$(run_residue "$LOCKS_FREE" nsr te)"
+OUT="$(run_residue "$FREE_NO_SCAN" nsr te)"
 check "🔴 an unreadable table under two windows: 1 question, not 2" "$ONE_Q" "$(tally_of "$OUT")"
 check "🔴 the unreadable table is said once, at the top" "1" "$(grep -cF "$UNREAD_TOP" <<<"$OUT")"
 check "  and above the first window line" "yes" \
       "$(awk -v t="$UNREAD_TOP" 'index($0, t) {s=NR} /^  (te|nsr) +window / && !w {w=NR} END {print (s && w && s < w) ? "yes" : "no"}' <<<"$OUT")"
 check "  each window says it was not checked, without counting it" "2" \
       "$(grep -cF 'the flow table could not be read (see above)' <<<"$OUT")"
-VERD="$(printf '%s\n' "$(FX_MN=14 orphans_with "$LOCKS_FREE")" | bash "$V" - 2>&1)"
+VERD="$(printf '%s\n' "$(FX_MN=14 orphans_with "$FREE_NO_SCAN")" | bash "$V" - 2>&1)"
 has   "🔴 the verdict reads not_answerable=1 for two windows" "not_answerable=1" "$VERD"
 check "  and quotes the reason once"                     "1" "$(grep -c '^NOTE-WHY: .*was not valid JSON' <<<"$VERD")"
 set_windows 0
-OUT="$(run_residue "$LOCKS_FREE" nsr te)"
+OUT="$(run_residue "$FREE_NO_SCAN" nsr te)"
 check "🔴 an unreadable table with no app window still counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
 has   "  and says so although no window follows"         "$UNREAD_TOP" "$OUT"
 
@@ -1071,7 +1120,7 @@ has   "  and says so although no window follows"         "$UNREAD_TOP" "$OUT"
 set_windows 1
 for body in '[1]' '{"a": 1}' '"x"'; do
     printf '%s' "$body" > "$FIX/entries.json"
-    OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+    OUT="$(FX_MN=14 orphans_with "$FREE_NO_SCAN")"
     hasnt "🔴 wrong shape $body: no Python traceback"     "Traceback" "$OUT"
     check "🔴 wrong shape $body: the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
     check "  wrong shape $body: 'apps orphans' rc 5"     "5" "$(rc_of "$OUT")"
@@ -1084,8 +1133,9 @@ done
 # this report says: no table was read, so there is no "whole flow table" to announce.
 set_windows 1
 printf 'not json at all' > "$FIX/entries.json"
-OUT="$(FX_MN=14 FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+OUT="$(FX_MN=14 FX_PLANE=p4 orphans_with "$FREE_NO_SCAN")"
 check "  premise (P4, not JSON): te's window is open"  "1" "$(grep -cE '^  te +window ' <<<"$OUT")"
+check "  premise (P4, not JSON): and no other window, with a decoy nsr running" "1" "$(window_lines "$OUT")"
 check "🔴 P4, a table that is not JSON: the tally counts 1 question" "$ONE_Q" "$(tally_of "$OUT")"
 check "🔴 P4, a table that is not JSON: 'apps orphans' rc 5" "5" "$(rc_of "$OUT")"
 hasnt "🔴 P4, a table that is not JSON: no CANNOT WINDOW line" "CANNOT WINDOW" "$OUT"
@@ -1099,7 +1149,7 @@ hasnt "🔴 P4, a table that is not JSON: no window reads as empty" "no flow ent
 mk_entries 300
 set_windows 2
 FALLBACK_STUB='residue_rule_lines() { cat >/dev/null; echo UNREADABLE; }'
-OUT="$(run_residue "$LOCKS_FREE
+OUT="$(run_residue "$FREE_NO_SCAN
 $FALLBACK_STUB" nsr te)"
 after_window() { grep -A1 -m1 -E "^  $1 +window " <<<"$2" | tail -n +2; }   # <app> <output>
 check "  premise (fallback): both windows are open"     "2" "$(grep -cE '^  (te|nsr) +window ' <<<"$OUT")"
@@ -1149,14 +1199,14 @@ rm -f "$FIX/rl_body"
 # unreadable table is still its own question.
 mk_entries 300
 set_windows 0
-OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+OUT="$(FX_MN=14 orphans_with "$FREE_NO_SCAN")"
 check "  control: a read table, no window: tally all zero" \
       "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" "$(tally_of "$OUT")"
 check "  control: a read table, no window: rc 0"      "0" "$(rc_of "$OUT")"
 hasnt "  control: and no unreadable-table line"       "$UNREAD_TOP" "$OUT"
 for n in 1 2; do
     set_windows "$n"
-    OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+    OUT="$(FX_MN=14 orphans_with "$FREE_NO_SCAN")"
     check "  control: a read table, $n window(s): 1 dated rule" \
           "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" "$(tally_of "$OUT")"
     check "  control: a read table, $n window(s): rc 4" "4" "$(rc_of "$OUT")"
@@ -1164,17 +1214,18 @@ for n in 1 2; do
 done
 mk_entries 9000
 set_windows 1
-OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+OUT="$(FX_MN=14 orphans_with "$FREE_NO_SCAN")"
 check "  control: a read table with nothing in the window: rc 0" "0" "$(rc_of "$OUT")"
 has   "  control: and the window still says nothing arrived" "no flow entry arrived during that window" "$OUT"
 set_windows 0
 echo "something was logged" > "$FIX/.test_run/logs/app_te.log"
 printf 'not json at all' > "$FIX/entries.json"
-OUT="$(FX_MN=14 orphans_with "$LOCKS_FREE")"
+OUT="$(FX_MN=14 orphans_with "$FREE_NO_SCAN")"
 has   "  premise: te's window is LOST"                   "the window is LOST" "$OUT"
 check "🔴 a LOST window and an unreadable table: 2 questions, one each" \
       "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 2 question(s) not answerable" "$(tally_of "$OUT")"
 rm -f "$FIX/.test_run/logs/app_te.log"
+decoy_stop "$TE_DECOY"; decoy_stop "$NSR_DECOY"
 set_windows 0
 mk_entries 300
 started_ago te 600
@@ -1238,6 +1289,9 @@ for body in 'not json at all' '[1]'; do
     check "  premise (stop, $body): both windows are dated" "2" "$(grep -cE '^  (te|nsr) +window ' <<<"$OUT")"
     check "🔴 stop, two windows over the unreadable table $body: the tally says 1 question" \
           "$ONE_Q" "$(tally_of "$OUT")"
+    check "🔴 stop, unreadable $body: the unreadable table is said once" "1" "$(grep -cF "$UNREAD_TOP" <<<"$OUT")"
+    check "  stop, unreadable $body: above the first window line" "yes" \
+          "$(awk -v t="$UNREAD_TOP" 'index($0, t) {s=NR} /^  (te|nsr) +window / && !w {w=NR} END {print (s && w && s < w) ? "yes" : "no"}' <<<"$OUT")"
     check "  stop, unreadable $body: the rc of the same stop over an empty table" "$STOP_EMPTY_RC" "$(rc_of "$OUT")"
 done
 set_windows 0
