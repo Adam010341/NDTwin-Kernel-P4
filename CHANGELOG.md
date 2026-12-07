@@ -260,6 +260,8 @@ repository.
 - The checks on the half-stack note and on the note about another checkout's processes now fail on
   a stale line left in a test's quotation of them, and on an internal label or date put back in a
   form other than the one that was removed. (#183)
+- When CI's Python unit tests fail, the run keeps the full log of every suite and the lane's own
+  output as an artifact for 14 days (`python-unit-test-logs-…`); a green run uploads nothing. (#193)
 
 #### Docs
 
