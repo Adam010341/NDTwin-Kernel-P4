@@ -651,18 +651,23 @@ repository.
 - `ndt apps stop`, and `ndt down` when it stops an app, signal only processes they can show to be the
   app's (`nsr`, `viz`, `te`). `ndt` writes down the number of the process group it starts an app in, and
   the system can give that number to another program's group once the app's has ended. `ndt` could then
-  signal a process that was not the app's. It now signals a recorded group only when the app leads it or
-  a process that writes to the app's log is in it. When nothing shows whose the group is, none of its
-  processes is signalled. `ndt apps stop` then names them, with how to look at them and which file to
-  remove, and exits 1; `ndt down` says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`,
-  and exits 1 (see the next entry). A group shown not to be the app's, or one the app only
-  runs in without leading it, is left alone and is not a failure. Each process ID is checked again, with
-  its start time, right before it is signalled. An app that cannot be looked inside is named and not
-  signalled when neither its pidfile names it nor its log shows it. `ndt apps orphans` says when the
-  processes it lists are ones that `ndt apps stop` will not signal. A program that writes a file whose name only
-  begins with the log's, such as `gzip` writing `app_viz.log.gz`, is no longer taken for the app. This
-  was found by reading the code and was not seen on a live fabric; the fix was not run on one
-  either. (#N)
+  signal a process that was not the app's. It now signals a group only when the app leads it, when
+  everything else in it was started by the app, or when it is the recorded one and a process that writes
+  to the app's log is in it. When nothing shows whose the group is, none of its processes is signalled.
+  `ndt apps stop` then names them, with how to look at them and which file to remove, and exits 1;
+  `ndt down` says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, and exits 1 (see the next
+  entry). A group shown not to be the app's, or one the app only runs in beside other
+  programs, is left alone and is not a failure; a process the app started in such a group is named and
+  not signalled, and `ndt apps stop` exits 1, unless it writes to the app's log. Each process ID is checked
+  again, with its start time, right before it is signalled, also by `ndt down --deep`. An app that cannot
+  be looked inside is named and not signalled when neither its pidfile names it nor its log shows it, and
+  `ndt status` says so. `ndt apps orphans` says when the processes it lists are ones that `ndt apps stop`
+  will not signal.
+  An editor or pager that has `Traffic-engineering-App.py` or the file of `nsr` or `viz` open was counted as
+  the app when it was started in the checkout, and `ndt down` ended it; it is no longer taken for the app by
+  any command. Nor is a program that writes a file whose name only begins with the log's, such as `gzip`
+  writing `app_viz.log.gz`. This was found by reading the code and was not seen on a live fabric; the fix
+  was not run on one either. (#N)
 - `ndt down` no longer passes over what an app left running after it ended, and it exits 1 whenever it
   found an app's processes and did not stop them. It looked for an app by its pidfile and its command
   line only. When the visualiser's launcher had ended and its Java programs had not, it neither stopped
