@@ -1312,6 +1312,43 @@ set_windows 0
 mk_entries 300
 started_ago te 600
 
+# ==========================================================================================
+section "5T. an app process that ends during the scan is not an app that is running"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# Found by reading the code, not seen on a live fabric. An app with no pidfile is looked for by the
+# process scan. A process that had ended by the time the scan asked whose it was read as "could not
+# tell" and was counted, so the report said `running as pid(s) N ... its start time could not be
+# read` about a pid that was gone, and `ndt apps orphans` exited 5. The first stage of the scan
+# hands over the pid of a child that has already been reaped; the rest of the path is the real one.
+# The control is a live te that cannot be looked inside and cannot be dated: that one stays a
+# question nobody answered.
+set_windows 0
+ALL_ZERO="0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable"
+ENDED_TE='true & ENDED=$!; wait $ENDED
+app_scan_pids() { [[ "$1" == te ]] && echo "$ENDED"; return 0; }'
+OUT="$(orphans_with "$FREE_NO_SCAN")"
+check "  premise: the same state with no process at all: rc 0"  "0" "$(rc_of "$OUT")"
+OUT="$(run_residue "$LOCKS_FREE
+$ENDED_TE" te)"
+hasnt "🔴 a te that ended during the scan is not reported as running" "te: running as pid(s)" "$OUT"
+has   "  it reads as no live process"                    "te: no pidfile and no live process" "$OUT"
+OUT="$(orphans_with "$LOCKS_FREE" "$ENDED_TE")"
+check "🔴 'apps orphans' over it: no question is left open" "$ALL_ZERO" "$(tally_of "$OUT")"
+check "🔴 'apps orphans' over it: rc 0, as with no process" "0" "$(rc_of "$OUT")"
+decoy_start te "$DECOY_TE_ARGV"; TE_DECOY=$DECOY_PID
+BLIND_TE="app_scan_pids() { [[ \"\$1\" == te ]] && echo $TE_DECOY; return 0; }
+proc_cwd_link() { return 1; }; proc_fd_links() { return 2; }; ps() { return 1; }"
+OUT="$(orphans_with "$LOCKS_FREE" "$BLIND_TE")"
+has   "🔴 control: a live te that cannot be looked inside or dated is reported as running" \
+      "te: running as pid(s) $TE_DECOY but no pidfile" "$OUT"
+check "🔴 control: and it is one open question"          "$ONE_Q" "$(tally_of "$OUT")"
+check "🔴 control: rc 5"                                 "5" "$(rc_of "$OUT")"
+check "  premise: the decoy te was alive to the end of the section" "yes" \
+      "$(decoy_alive "$TE_DECOY" "$DECOY_TE_ARGV")"
+decoy_stop "$TE_DECOY" "$DECOY_TE_ARGV"
+started_ago te 600
+
 # --- done ---------------------------------------------------------------------------------
 printf '\nRan %d checks, %d failed\n' "$((PASS+FAIL))" "$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1

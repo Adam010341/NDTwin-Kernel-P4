@@ -11372,8 +11372,9 @@ proc_registered_here() {
 # proc_checkout <pid> -- 0 this checkout's, 1 another tree's, 2 could not tell.
 # PROC_CHECKOUT_WHY carries the sentence in every case.
 #
-# 🔴 rc 2 is answered as OURS by every caller (app_claims_pid), and that asymmetry is the
-# point: a process this user may not look inside is not evidence of cleanliness, and the apps
+# 🔴 rc 2 about a process that is still running (proc_running) is answered as OURS by every
+# caller (app_claims_pid, hand_run_scan), and that asymmetry is the point: a process this user may
+# not look inside is not evidence of cleanliness, and the apps
 # `sudo ndtwin-lab` starts run as root, where /proc/<pid>/cwd and /proc/<pid>/fd are both
 # unreadable. Treating "cannot tell" as foreign would hand this checkout a clean verdict over
 # exactly the orphan class it most needs to find (G-14 is the same asymmetry for the fd
@@ -11499,6 +11500,30 @@ proc_checkout() {
     return 1
 }
 
+# proc_running <pid> -- is that pid a process that is still running? rc 1 only when it is gone, or
+# is a zombie: it has ended and its parent has not collected it yet.
+#
+# [Co-developed with claude code -- Adam]
+# proc_checkout makes several reads, and a process can end before or between them. Its cwd and its
+# files then cannot be read, which is also how a live process of another user looks, so a process
+# that was no longer there came back as "could not tell" and was counted as a running app. Callers
+# ask this AFTER proc_checkout: whichever read the process ended at, its answer is dropped.
+#
+# 🔴 Only a reading that says "ended" answers rc 1. /proc/<pid> and its stat can be read whoever
+# owns the process, so a live one that may not be looked inside stays counted. A stat that cannot
+# be read while /proc/<pid> is there is a running process. So is state Z with more than one thread:
+# the first thread of a program may end while the others go on, and the state is the first thread's.
+proc_running() {
+    local rest
+    local -a f=()
+    pid_alive "$1" || return 1
+    rest="$(proc_stat_rest "$1")" || { pid_alive "$1"; return; }
+    read -ra f <<<"$rest"
+    [[ "${f[0]:-}" == [ZX] ]] || return 0
+    [[ "${f[17]:-}" =~ ^[01]$ ]] && return 1      # field 20 of stat: the number of threads
+    return 0
+}
+
 # APP_ELSEWHERE -- "<pid> <app> <why>" for every process a machine-wide channel produced that
 # belongs to another tree. A LIST, printed as its own column, and never counted in a verdict.
 APP_ELSEWHERE=()
@@ -11512,13 +11537,22 @@ app_elsewhere_add() {
     return 0
 }
 
-# app_claims_pid <name> <pid> -- may this checkout count that pid as its own?
+# app_claims_pid <name> <pid> [argv] -- may this checkout count that pid as its own?
 #
-# rc 0 yes (including "could not tell", see proc_checkout); rc 1 no, and it has been recorded
-# in APP_ELSEWHERE so the caller's report can print it without counting it.
+# rc 0 yes (including "could not tell", see proc_checkout); rc 1 no. A process of another tree has
+# then been recorded in APP_ELSEWHERE so the caller's report can print it without counting it; one
+# that has ended, or is not the app any more, is recorded nowhere.
+#
+# [Co-developed with claude code -- Adam]
+# `argv` is for a caller that chose the pid by its command line: the pid must still carry the app's
+# signature after the owner was asked, or the number has gone to another program and the answer is
+# about that one. It is not asked of a pid found by its port: what listens there need not carry the
+# signature, and a live listener would be dropped.
 app_claims_pid() {
-    local name="$1" pid="$2" rc
+    local name="$1" pid="$2" by="${3:-}" rc
     proc_checkout "$pid"; rc=$?
+    proc_running "$pid" || return 1
+    [[ "$by" != argv ]] || pid_is_app "$pid" "$name" || return 1
     (( rc == 0 )) && return 0
     if (( rc == 2 )); then
         # Counted, and the reason travels with it: this is the branch where a check could not
@@ -11588,7 +11622,7 @@ app_scan_here() {
     APP_SCAN_HERE=()
     while read -r pid; do
         [[ "$pid" =~ ^[0-9]+$ ]] || continue
-        app_claims_pid "$name" "$pid" || continue
+        app_claims_pid "$name" "$pid" argv || continue
         APP_SCAN_HERE+=("$pid")
     done < <(app_scan_pids "$name")
     return 0
@@ -13366,9 +13400,15 @@ apps_elsewhere_report() {
 #
 # Never candidates: this shell, its parent, and any pid a *.pid file of this checkout names
 # (the stack's own; existence is all that is asked, as in pid_alive).
+#
+# [Co-developed with claude code -- Adam]
+# Nor is a process that ended while it was being looked at (proc_running), or whose number has gone
+# to another process since its command line was read. The second is told by the start time, read
+# before the command line and again after the owner was asked; a start time that cannot be read
+# proves nothing and drops nothing.
 HAND_RUN=()
 hand_run_scan() {
-    local pid args f v el p rp cwd tail base rc stackpids=" "
+    local pid args f v el p rp cwd tail base rc t0 t1 stackpids=" "
     local -a hargv=()
     HAND_RUN=()
     for f in "$REPO"/.test_run/pids/*.pid; do
@@ -13384,6 +13424,7 @@ hand_run_scan() {
         # The index line must at least mention a .py; a cheap filter that can only drop
         # non-candidates, because the verdict below is read from /proc and not from this line.
         [[ "$args" == *.py* ]] || continue
+        t0="$(proc_start_ticks "$pid")" || t0=""
         hargv=()
         mapfile -d '' -t hargv 2>/dev/null < "/proc/$pid/cmdline"
         (( ${#hargv[@]} >= 2 )) || continue
@@ -13418,6 +13459,9 @@ hand_run_scan() {
         else
             proc_checkout "$pid"; rc=$?
         fi
+        t1="$(proc_start_ticks "$pid")" || t1=""
+        [[ -n "$t0" && -n "$t1" && "$t0" != "$t1" ]] && continue
+        proc_running "$pid" || continue
         case "$rc" in
             0) HAND_RUN+=("$pid ${hargv[*]:0:12}") ;;
             1) app_elsewhere_add "$pid" hand-run "$PROC_CHECKOUT_WHY" ;;
