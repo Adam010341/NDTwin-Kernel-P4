@@ -12794,8 +12794,8 @@ down_left_behind() {
     if (( ${#APP_LEFT[@]} > 0 )); then
         warn "$name has ended, but what it started is still running (pid ${APP_LEFT[*]%% *}) -- stopping it"
         app_stop "$name" >/dev/null 2>&1; src=$?
-        named="$(app_stop_left_running)" || named=""
         app_left_behind "$name"
+        named="$(app_stop_left_running)" || named=""
         if (( ${#APP_LEFT[@]} > 0 )); then
             err "could NOT stop what $name left running (pid ${APP_LEFT[*]%% *} now) -- rerun 'ndt apps stop $name' to see why"
             rc=1

@@ -1440,6 +1440,33 @@ check "🔴 S25 ndt down names the process the stop did not stop also when somet
 s_at_kill() { builtin kill "$@"; }
 s_end "$W" "$W2" "$OUR"
 
+# [Co-developed with claude code -- Adam]
+# The app itself is still running after the stop: it ignores TERM, and its KILL is recorded and not sent (the stand-in
+# above). ndt down counts the app for that, and names the writer too. s_alive reads ps's state, so a process that has
+# ended and was not collected counts as not running: the premise cannot pass on one.
+s_r1() {   # <code run in the subshell between the stop and `ndt down`>
+    s_arm 0; s_at_kill() { :; }
+    s_spawn "$S_STRANGER" / "$S_LOG"; W="$S_PID"
+    s_spawn "$S_TE" "$TMPROOT" "$S_LOG" ignore-term; OUR="$S_PID"
+    printf '%s\n' "$OUR" > "$S_PIDF"
+    S_OUT="$( eval "$S_KILLS$S_QUICK"; app_stop te 2>&1; echo "RC=$?"; eval "$1"
+              down_still_there te > "$S_N.down" 2>&1; echo "DOWN=$?" )"
+    s_at_kill() { builtin kill "$@"; }
+}
+s_r1 :
+check "premise: the stop named the writer, the app survived TERM and KILL and still runs" "yes yes yes yes" \
+      "$(s_moved_said "$W" "$S_OUT") $(has "te (pid $OUR) is STILL RUNNING after TERM and KILL" "$S_OUT") $(has "RC=1" "$S_OUT") $(s_alive "$OUR")"
+check "🔴 S25 ndt down names the process the stop did not stop also when the app itself still runs" "yes yes" \
+      "$(has "DOWN=0" "$S_OUT") $(s_named_said "$W" "$(cat "$S_N.down")")"
+s_end "$W" "$OUR"
+# The control: the writer has ended by then (gone from /proc, not only a zombie); the app still runs.
+s_r1 'eval "$(s_kill_named "$W")"'
+check "premise: the stop named the writer, then the writer had ended and the app still ran" "yes yes yes" \
+      "$(s_moved_said "$W" "$S_OUT") $(has "GONE=yes" "$S_OUT") $(s_alive "$OUR")"
+check "S25 control: with the app still running, a named process that has ended is not named" "yes no" \
+      "$(has "DOWN=0" "$S_OUT") $(yn test -s "$S_N.down")"
+s_end "$W" "$OUR"
+
 # Several are named in one sentence, with how to look at them. (The text alone: no process is asked.)
 check "🔴 S25 several pids are named in one sentence, with how to look at them" "yes yes yes" \
       "$( o="$(app_stop_left_say te "11 22" 2>&1)"
@@ -1506,6 +1533,19 @@ check "premise: the stop named the other writer and ended 1, and then the writer
 check "S25 control: what the stop named and has ended by then is not counted over an app that has ended" "0 0 no" \
       "$S_RC $(s_named_said "$W" "$S_OUT")"
 s_after_stop() { :; }
+s_end "$W" "$K"
+
+# The control for the order: the process ends during the second look (app_left_behind is wrapped and counts its calls;
+# the second is the one down_left_behind makes after the stop). It is not named, and does not fail ndt down.
+s_left; : > "$S_N.alb"
+S_OUT="$( eval "$S_KILLS$S_QUICK$S_STOPPED"' eval "real_$(declare -f app_left_behind)"
+          app_left_behind() { echo x >> "$S_N.alb"; (( $(grep -c . "$S_N.alb") != 2 )) || eval "$(s_kill_named "$W")" >> "$S_N.stop"; real_app_left_behind "$@"; }'
+          app_left_behind te; a=$?; down_left_behind te 2>&1; echo "RC=$a $?" )"
+S_RC="$(sed -n 's/^RC=//p' <<<"$S_OUT" | tail -1)"
+check "premise: the stop named the other writer and ended 1, and it had ended during the second look" "yes yes yes" \
+      "$(s_moved_said "$W" "$(cat "$S_N.stop")") $(has "STOPRC=1" "$(cat "$S_N.stop")") $(has "GONE=yes" "$(cat "$S_N.stop")")"
+check "S25 control: what the stop named and has ended by the second look is not named over an app that has ended" "0 0 no" \
+      "$S_RC $(s_named_said "$W" "$S_OUT")"
 s_after_term() { :; }
 s_end "$W" "$K"
 block_end; fi
