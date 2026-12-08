@@ -1404,7 +1404,7 @@ s_only() { tr ';' '\n' <<<"$2" | grep -vxF -e "-TERM -$1" -e "-KILL -$1" | grep 
 # s_kill_named -- the code that ends <pid> by its own number (above 1 only) and waits until it is gone.
 s_kill_named() { printf '[[ "%s" =~ ^[1-9][0-9]*$ ]] && (( %s > 1 )) && builtin kill -KILL "%s" 2>/dev/null; echo "GONE=$(s_gone "%s")"' "$1" "$1" "$1" "$1"; }
 s_moved_said() { has "te: pid $1 was NOT stopped: it was found because it was writing to $S_LOG, and it no longer is" "$2"; }
-s_named_said() { has "pid $1, which ndt found as te's, is still running and was NOT stopped: the next 'ndt apps stop te' will not find it" "$2"; }
+s_named_said() { has "pid $1, which ndt found as te's, is still running and was NOT stopped: once te has ended, 'ndt apps stop te' will not find it unless it writes to te's log" "$2"; }
 
 # The app runs, leading its group, and beside it a process that writes to its log in a group of its own.
 s_reset; s_arm 0
@@ -1418,10 +1418,32 @@ check "premise: the stop named the writer as NOT stopped because it no longer wr
 check "premise: the app had ended when ndt down asked, and the writer runs" "yes yes" "$(has "OURGONE=yes" "$S_OUT") $(s_alive "$W")"
 check "🔴 S25 ndt down counts a process the stop named and did not stop, when it no longer writes to the app's log" yes \
       "$(has "DOWN=0" "$S_OUT")"
-check "  🔴 ndt down names it, and says what to do" "yes yes" \
-      "$(s_named_said "$W" "$(cat "$S_N.down")") $(has "look at it, then:  kill $W" "$(cat "$S_N.down")")"
+check "  🔴 ndt down names it, and says what to do" "yes yes yes" \
+      "$(s_named_said "$W" "$(cat "$S_N.down")") $(has "look at it:  ps -fp $W" "$(cat "$S_N.down")") $(has "if it is te's, stop it:  kill $W" "$(cat "$S_N.down")")"
 check "  nothing is signalled that was not before" "0 yes" "$(s_only "$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(s_alive "$W")"
 s_end "$W" "$OUR"
+
+# Something else is still found as well: a writer of the log's earlier generation (app_te.log.prev, which the move does
+# not touch) that ignores TERM, and whose KILL is recorded and not sent, as for a process a KILL does not end. ndt down
+# counts the app for that one, and names the other too.
+s_arm 0; s_at_kill() { :; }
+s_spawn "$S_STRANGER" / "$S_LOG"; W="$S_PID"
+s_spawn "$S_STRANGER" / "$S_LOG.prev" ignore-term; W2="$S_PID"
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG"; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PIDF"
+S_OUT="$( eval "$S_KILLS$S_QUICK"; app_stop te 2>&1; echo "RC=$?"; echo "OURGONE=$(s_gone "$OUR")"
+          down_still_there te > "$S_N.down" 2>&1; echo "DOWN=$?" )"
+check "premise: the stop named the writer, the other writer survived TERM and KILL, the app had ended" "yes yes yes yes" \
+      "$(s_moved_said "$W" "$S_OUT") $(has "te: pid $W2 is STILL RUNNING after TERM and KILL" "$S_OUT") $(has "OURGONE=yes" "$S_OUT") $(s_alive "$W2")"
+check "🔴 S25 ndt down names the process the stop did not stop also when something else is still found" "yes yes" \
+      "$(has "DOWN=0" "$S_OUT") $(s_named_said "$W" "$(cat "$S_N.down")")"
+s_at_kill() { builtin kill "$@"; }
+s_end "$W" "$W2" "$OUR"
+
+# Several are named in one sentence, with how to look at them. (The text alone: no process is asked.)
+check "🔴 S25 several pids are named in one sentence, with how to look at them" "yes yes yes" \
+      "$( o="$(app_stop_left_say te "11 22" 2>&1)"
+          echo "$(has "pids 11 22, which ndt found as te's, are still running and were NOT stopped: once te has ended, 'ndt apps stop te' will not find them unless they write to te's log" "$o") $(has "look at them:  ps -fp 11,22" "$o") $(has "stop the ones that are te's:  kill <pid>" "$o")" )"
 
 # The control: that process has ended by the time `ndt down` asks.
 s_arm 0
@@ -1460,6 +1482,19 @@ check "  🔴 and does not say that it stopped it, it names it" "no yes" \
 check "  nothing is signalled that was not before" "0 no yes" \
       "$(s_only "$S_GROUP" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(s_alive "$K") $(s_alive "$W")"
 s_end "$W" "$K"
+
+# Something else is still found as well, over an app that had already ended: the writer of app_te.log.prev as above.
+s_left
+s_spawn "$S_STRANGER" / "$S_LOG.prev" ignore-term; W2="$S_PID"
+s_at_kill() { :; }
+S_OUT="$( eval "$S_KILLS$S_QUICK$S_STOPPED"; app_left_behind te; a=$?; down_left_behind te 2>&1; echo "RC=$a $?" )"
+S_RC="$(sed -n 's/^RC=//p' <<<"$S_OUT" | tail -1)"
+check "premise: the stop named the other writer, the writer of the earlier log survived TERM and KILL, the stop ended 1" "yes yes yes" \
+      "$(s_moved_said "$W" "$(cat "$S_N.stop")") $(has "te: pid $W2 is STILL RUNNING after TERM and KILL" "$(cat "$S_N.stop")") $(has "STOPRC=1" "$(cat "$S_N.stop")")"
+check "🔴 S25 ndt down over an app that has ended names the process the stop did not stop also when something else is still found" "0 1 yes yes" \
+      "$S_RC $(has "could NOT stop what te left running (pid $W2 now)" "$S_OUT") $(s_named_said "$W" "$S_OUT")"
+s_at_kill() { builtin kill "$@"; }
+s_end "$W" "$W2" "$K"
 
 # The control: that process has ended by the time `ndt down` looks again.
 s_left

@@ -12457,9 +12457,9 @@ app_start() {
 # now see a failure where they saw success; scripts that only ever asked "did this work" want
 # `rc != 1`. Both forms are in this repo and both are correct -- what was not correct was having
 # no way to ask the question at all.
-# [Co-developed with claude code -- Adam] APP_STOP_LEFT: pids this stop named and did not signal, and that no
-# later look can find again (what an app started in a group it does not lead, and a process found by the app's log
-# that no longer writes to it).
+# [Co-developed with claude code -- Adam] APP_STOP_LEFT: pids this stop said it did NOT stop, and that no later look
+# can find again once the app has ended: what an app started in a group it does not lead (never signalled), and a
+# process found by the app's log that no longer writes to it (signalled only when it was in a group that was).
 APP_STOP_LEFT=()
 app_stop() {
     local name="$1"
@@ -12794,13 +12794,13 @@ down_left_behind() {
     if (( ${#APP_LEFT[@]} > 0 )); then
         warn "$name has ended, but what it started is still running (pid ${APP_LEFT[*]%% *}) -- stopping it"
         app_stop "$name" >/dev/null 2>&1; src=$?
+        named="$(app_stop_left_running)" || named=""
         app_left_behind "$name"
         if (( ${#APP_LEFT[@]} > 0 )); then
             err "could NOT stop what $name left running (pid ${APP_LEFT[*]%% *} now) -- rerun 'ndt apps stop $name' to see why"
             rc=1
-        elif named="$(app_stop_left_running)"; then
-            app_stop_left_say "$name" "$named"
-            rc=1
+        elif [[ -n "$named" ]]; then
+            :      # named below
         elif [[ "$APP_GROUP_STATE" == unlisted ]]; then
             :      # said below
         elif (( src == 2 )); then
@@ -12808,6 +12808,8 @@ down_left_behind() {
         else
             info "stopped what $name left running"
         fi
+        # [Co-developed with claude code -- Adam] Named whatever else was found: a later stop will not find these.
+        [[ -z "$named" ]] || { app_stop_left_say "$name" "$named"; rc=1; }
     fi
     if (( ${#APP_LEFT_DOUBT[@]} > 0 )); then
         app_group_doubt "$name" "${APP_LEFT_DOUBT[@]}"
@@ -12827,29 +12829,40 @@ app_stop_left_running() {
     [[ -n "$out" ]] && echo "$out"
 }
 
-# app_stop_left_say <name> <pids> -- `ndt down` does not show the stop's output, and the next stop will not find these
-# pids: what was in APP_STOP_LEFT for the app is not shown to be its by a pidfile, its command line, a group of its
-# or (any more) its log. So they are named here, with what to do. [Co-developed with claude code -- Adam]
+# app_stop_left_say <name> <pids> -- `ndt down` does not show the stop's output, and once the app has ended nothing but
+# the app's log can lead a later stop to the pids in APP_STOP_LEFT. So they are named here, with how to look at them and
+# what to do. <pids> is one or more numbers, separated by spaces. [Co-developed with claude code -- Adam]
 app_stop_left_say() {
-    err "pid $2, which ndt found as $1's, is still running and was NOT stopped: the next 'ndt apps stop $1' will not find it unless it writes to $1's log"
-    err "   look at it, then:  kill $2"
+    local -a p=()
+    local list="${2// /,}"
+    read -ra p <<<"$2"
+    if (( ${#p[@]} == 1 )); then
+        err "pid $2, which ndt found as $1's, is still running and was NOT stopped: once $1 has ended, 'ndt apps stop $1' will not find it unless it writes to $1's log"
+        err "   look at it:  ps -fp $list"
+        err "   if it is $1's, stop it:  kill $2"
+    else
+        err "pids $2, which ndt found as $1's, are still running and were NOT stopped: once $1 has ended, 'ndt apps stop $1' will not find them unless they write to $1's log"
+        err "   look at them:  ps -fp $list"
+        err "   stop the ones that are $1's:  kill <pid>"
+    fi
 }
 
 # down_still_there <name> -- after a stop of a running app that answered 1: is anything of it still running?
 # The stop answers 1 as well when the app is gone and only its pidfile was refused. rc 0: yes, the app, what it
 # left, a group in doubt or one that cannot be seen into, or a process the stop itself found, did not stop and nothing
-# can find again (APP_STOP_LEFT). A group that no file records is named here, and so is such a process: the caller
-# sends the user to the next stop, and that one will not find them.
+# can find again (APP_STOP_LEFT). A group that no file records is named here, and so is such a process, whatever else
+# is found: the caller sends the user to the next stop, and that one will not find them.
 # [Co-developed with claude code -- Adam]
 down_still_there() {
-    local named
+    local named rc=1
     app_probe "$1"
-    [[ "$APP_STATE" == not-running ]] || return 0
-    if app_left_behind "$1"; then
+    if [[ "$APP_STATE" != not-running ]]; then
+        rc=0
+    elif app_left_behind "$1"; then
         [[ "$APP_STOP_GROUP" == "$1 $APP_GROUP" ]] && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"
-        return 0
+        rc=0
     fi
-    named="$(app_stop_left_running)" || return 1
+    named="$(app_stop_left_running)" || return "$rc"
     app_stop_left_say "$1" "$named"
     return 0
 }

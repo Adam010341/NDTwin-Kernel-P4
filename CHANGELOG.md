@@ -710,12 +710,13 @@ repository.
   to it the process no longer held the log open for writing (it had closed it, or the file had been renamed
   to a name other than the log's own, `.prev` or `.prev2`), `ndt apps stop` said that the process was NOT
   stopped and exited 1. `ndt down` did not count it, and over an app that had already ended it said that it
-  had stopped what the app left running. Now `ndt down` names such a process, with how to look at it and
-  stop it, and exits 1 if it is still running when that `ndt down` asks; a later `ndt down` or `ndt apps
-  stop` will not find it unless it writes to the app's log again. `ndt down` names in the same way a process
-  that an app it found running had started in a group shared with other programs, which it already counted
-  without naming. `ndt apps stop` is unchanged. Nothing more is signalled than before. This was found by
-  reading the code and was not seen on a live fabric; the fix was not run on one either. (#N)
+  had stopped what the app left running. Now `ndt down` names such a process whatever else it finds, with
+  how to look at it and stop it, and exits 1 if it is still running when that `ndt down` asks; a later
+  `ndt down` or `ndt apps stop` will not find it unless it writes to the app's log again. `ndt down` names
+  in the same way a process that an app it found running had started in a group shared with other programs,
+  which it already counted without naming. `ndt apps stop` is unchanged. Nothing more is signalled than
+  before. This was found by reading the code and was not seen on a live fabric; the fix was not run on one
+  either. (#N)
 
 #### P4 proxy
 

@@ -717,9 +717,10 @@ report "H1: a group whose members survived TERM and KILL is forgotten when the a
        S24 "🔴 S24 ndt down counts a group whose members survived TERM and KILL, when no file records it"
 
 m=$(mutant h2 "$NDT" \
-    '    if app_left_behind "$1"; then' \
-    '    [[ "$APP_STOP_GROUP" == "$1 "* ]] && return 0
-    if app_left_behind "$1"; then')
+    '    elif app_left_behind "$1"; then' \
+    '    elif [[ "$APP_STOP_GROUP" == "$1 "* ]]; then
+        rc=0
+    elif app_left_behind "$1"; then')
 report "H2 (control): ndt down counts a remembered group that has ended" "$m" \
        S24 "S24 control: a group that has ended by then is not counted, and not named"
 
@@ -735,8 +736,8 @@ report "H3: a process found by the log that no longer writes to it is forgotten"
        S25 "🔴 S25 ndt down counts a process the stop named and did not stop, when it no longer writes to the app's log"
 
 m=$(mutant h4 "$NDT" \
-    '        elif named="$(app_stop_left_running)"; then' \
-    '        elif false; then')
+    '        named="$(app_stop_left_running)" || named=""' \
+    '        named=""')
 report "H4: ndt down over an app that has ended does not ask what the stop named" "$m" \
        S25 "🔴 S25 ndt down over an app that has ended counts what the stop named and did not stop"
 
@@ -747,8 +748,8 @@ report "H5 (control): ndt down over an app that has ended counts a named process
        S25 "S25 control: what the stop named and has ended by then is not counted over an app that has ended"
 
 m=$(mutant h6 "$NDT" \
-    '    named="$(app_stop_left_running)" || return 1' \
-    '    named="${APP_STOP_LEFT[*]-}"; [[ -n "$named" ]] || return 1')
+    '    named="$(app_stop_left_running)" || return "$rc"' \
+    '    named="${APP_STOP_LEFT[*]-}"; [[ -n "$named" ]] || return "$rc"')
 report "H6 (control): ndt down counts a named process that has ended" "$m" \
        S25 "S25 control: a process the stop named that has ended by then is not counted"
 
@@ -757,6 +758,19 @@ m=$(mutant h7 "$NDT" \
     '    :')
 report "H7: ndt down over an app it found running counts the process and does not name it" "$m" \
        S25 "  🔴 ndt down names it, and says what to do"
+
+m=$(mutant h8 "$NDT" \
+    '    named="$(app_stop_left_running)" || return "$rc"' \
+    '    (( rc == 1 )) || return 0
+    named="$(app_stop_left_running)" || return "$rc"')
+report "H8: ndt down over an app it found running names the process only when nothing else is found" "$m" \
+       S25 "🔴 S25 ndt down names the process the stop did not stop also when something else is still found"
+
+m=$(mutant h9 "$NDT" \
+    '        [[ -z "$named" ]] || { app_stop_left_say "$name" "$named"; rc=1; }' \
+    '        [[ -z "$named" ]] || (( ${#APP_LEFT[@]} > 0 )) || { app_stop_left_say "$name" "$named"; rc=1; }')
+report "H9: ndt down over an app that has ended names the process only when nothing else is found" "$m" \
+       S25 "🔴 S25 ndt down over an app that has ended names the process the stop did not stop also when something else is still found"
 
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
@@ -861,8 +875,8 @@ report_down "D16 (control): a stop that answered 1 over an app that is gone is a
        "🔴 the stop answered 1 and nothing is left: not a failure"
 
 m=$(mutant d17 "$NDT" \
-    '    if app_left_behind "$1"; then' \
-    '    if false; then')
+    '    elif app_left_behind "$1"; then' \
+    '    elif false; then')
 report_down "D17: a group in doubt beside a stopped app is a clean teardown" "$m" \
        "🔴 a group in doubt beside a stopped app: the teardown ends 1"
 
@@ -890,15 +904,16 @@ report_down "D20 (control): a group in doubt that has ended is a failure" "$m" \
        "  🔴 and is not a failure"
 
 m=$(mutant d21 "$NDT" \
-    '    named="$(app_stop_left_running)" || return 1' \
-    '    return 1')
+    '    named="$(app_stop_left_running)" || return "$rc"' \
+    '    return "$rc"')
 report_down "D21: a child the stop could only name is a clean teardown" "$m" \
        "🔴 a child the stop could only name: the teardown ends 1"
 
 m=$(mutant d22 "$NDT" \
-    '    app_probe "$1"
-    [[ "$APP_STATE" == not-running ]] || return 0' \
-    '    app_probe "$1"')
+    '    if [[ "$APP_STATE" != not-running ]]; then
+        rc=0
+    elif app_left_behind "$1"; then' \
+    '    if app_left_behind "$1"; then')
 report_down "D22: an app that is still running is not asked for again" "$m" \
        "🔴 an app that could not be stopped: the teardown ends 1"
 
