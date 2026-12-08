@@ -1420,7 +1420,7 @@ check "🔴 S25 ndt down counts a process the stop named and did not stop, when 
       "$(has "DOWN=0" "$S_OUT")"
 check "  🔴 ndt down names it, and says what to do" "yes yes yes" \
       "$(s_named_said "$W" "$(cat "$S_N.down")") $(has "look at it:  ps -fp $W" "$(cat "$S_N.down")") $(has "if it is te's, stop it:  kill $W" "$(cat "$S_N.down")")"
-check "  nothing is signalled that was not before" "0 yes" "$(s_only "$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(s_alive "$W")"
+check "  nothing is signalled that was not before, with the app found running" "0 yes" "$(s_only "$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(s_alive "$W")"
 s_end "$W" "$OUR"
 
 # Something else is still found as well: a writer of the log's earlier generation (app_te.log.prev, which the move does
@@ -1472,6 +1472,63 @@ check "🔴 S25 several pids are named in one sentence, with how to look at them
       "$( o="$(app_stop_left_say te "11 22" 2>&1)"
           echo "$(has "pids 11 22, which ndt found as te's, are still running and were NOT stopped: once te has ended, 'ndt apps stop te' will not find them unless they write to te's log" "$o") $(has "look at them:  ps -fp 11,22" "$o") $(has "stop the ones that are te's:  kill <pid>" "$o")" )"
 
+# [Co-developed with claude code -- Adam]
+# A writer that has closed the log because it is ending: it ends while the stop waits for it. proc_gone is wrapped and
+# counts the stop's looks at W in a file; W is ended by its own number at the THIRD look, so a stop that looks once or
+# twice and does not wait still finds it running. Nothing waits for it to happen.
+# s_looks <n> <code> -- the code for that wrapper: <code> is run once, at the <n>th look at W.
+s_looks() { printf 'eval "real_$(declare -f proc_gone)"
+proc_gone() { if [[ "$1" == "$W" ]]; then echo x >> "$S_N.looks"; (( $(grep -c . "$S_N.looks") == %s )) && { %s; }; fi; real_proc_gone "$@"; }
+' "$1" "$2"; }
+s_arm 0; : > "$S_N.looks"; rm -f "$S_N.wait"
+s_spawn "$S_STRANGER" / "$S_LOG"; W="$S_PID"
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG"; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PIDF"
+S_OUT="$( eval "$S_KILLS$S_QUICK$(s_looks 3 'eval "$(s_kill_named "$W")" > "$S_N.wait"')"
+          app_stop te 2>&1; echo "RC=$?"; echo "SENT=$(s_sent)" )"
+check "premise: the app's group was sent TERM, and the log was moved then" "yes yes" \
+      "$(has "-TERM -$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(yn test -e "$S_LOG.1")"
+check "🔴 S25 a writer that no longer writes and ends while the stop waits for it is not named, and the stop ends 0" "no 0 yes" \
+      "$(has "pid $W was NOT stopped" "$S_OUT") $(sed -n 's/^RC=//p' <<<"$S_OUT") $(has "GONE=yes" "$(cat "$S_N.wait" 2>/dev/null)")"
+check "  and nothing else is signalled" 0 "$(s_only "$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")")"
+s_end "$W" "$OUR"
+
+# One that writes to the log again by the end of the wait: the log is moved back at the third look. It is a writer of
+# the log then, and is stopped as one. Each move at a TERM is written down with the TERM it followed.
+s_arm 0; : > "$S_N.looks"; rm -f "$S_N.wait"; : > "$S_N.moved"
+s_spawn "$S_STRANGER" / "$S_LOG"; W="$S_PID"
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG"; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PIDF"
+S_OUT="$( eval "$S_KILLS$S_QUICK$(s_looks 3 'mv -f "$S_LOG.1" "$S_LOG" && echo BACK=yes > "$S_N.wait"')"
+          s_after_term() { [[ -e "$S_LOG" ]] && mv -f "$S_LOG" "$S_LOG.1" && echo "MOVED at $(tail -1 "$S_N.sent")" >> "$S_N.moved"; return 0; }
+          app_stop te 2>&1; echo "RC=$?"; echo "SENT=$(s_sent)" )"
+check "premise: the app's group was sent TERM, and the log was moved then" "yes yes" \
+      "$(has "-TERM -$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(yn grep -qxF -- "MOVED at -TERM -$OUR" "$S_N.moved")"
+check "🔴 S25 a writer that writes to the log again by the end of the wait is stopped as one, and the stop ends 0" "yes no no 0" \
+      "$(has "BACK=yes" "$(cat "$S_N.wait" 2>/dev/null)") $(has "pid $W was NOT stopped" "$S_OUT") $(s_alive "$W") $(sed -n 's/^RC=//p' <<<"$S_OUT")"
+# TERM, and KILL after it when the system has not collected the writer within the stop's short wait; nothing else.
+S_ELSE="$(tr ';' '\n' <<<"$(sed -n 's/^SENT=//p' <<<"$S_OUT")" | grep -vxF -e "-TERM -$OUR" -e "-KILL -$OUR" | paste -sd';')"
+check "  🔴 and it is signalled as a writer of the log, and nothing else is" yes \
+      "$(case "$S_ELSE" in "-TERM $W"|"-TERM $W;-KILL $W") echo yes ;; *) echo "no: ${S_ELSE:-nothing}" ;; esac)"
+s_end "$W" "$OUR"
+
+# [Co-developed with claude code -- Adam]
+# A survivor found by another channel, the app's port, is not waited for. Only sim has a port, and sim is not stopped
+# through this loop, so the port is a stand-in here: app_port and the list of listeners are replaced in the subshell, as
+# s_deep replaces the list. W listens on nothing, runs in this checkout and does not write to the log. It is named at
+# once, as before, and the stop never asks whether it has gone: its looks are counted, and none is expected.
+s_arm 0; : > "$S_N.looks"
+s_spawn "$S_STRANGER" "$TMPROOT" /dev/null; W="$S_PID"
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG"; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PIDF"
+S_OUT="$( eval "$S_KILLS$S_QUICK$(s_looks 0 :)"
+          app_port() { [[ "$1" == te ]] && echo 9000; }; ndt_port_listener_pids() { echo "$W"; }
+          app_stop te 2>&1; echo "RC=$?" )"
+check "premise: the survivor still runs after the stop" yes "$(s_alive "$W")"
+check "S25 control: a survivor found by the app's port is named at once, and is not waited for" "yes 1 0" \
+      "$(has "te: pid $W was NOT stopped: it was found because it was listening on :9000, and it no longer is" "$S_OUT") $(sed -n 's/^RC=//p' <<<"$S_OUT") $(grep -c . "$S_N.looks")"
+s_end "$W" "$OUR"
+
 # The control: that process has ended by the time `ndt down` asks.
 s_arm 0
 s_spawn "$S_STRANGER" / "$S_LOG"; W="$S_PID"
@@ -1506,7 +1563,7 @@ check "premise: the stop named the other writer as NOT stopped because it no lon
 check "🔴 S25 ndt down over an app that has ended counts what the stop named and did not stop" "0 1" "$S_RC"
 check "  🔴 and does not say that it stopped it, it names it" "no yes" \
       "$(has "stopped what te left running" "$S_OUT") $(s_named_said "$W" "$S_OUT")"
-check "  nothing is signalled that was not before" "0 no yes" \
+check "  nothing is signalled that was not before, over an app that has ended" "0 no yes" \
       "$(s_only "$S_GROUP" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(s_alive "$K") $(s_alive "$W")"
 s_end "$W" "$K"
 

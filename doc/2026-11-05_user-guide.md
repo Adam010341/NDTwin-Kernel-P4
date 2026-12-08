@@ -962,11 +962,13 @@ line that says why, and does not count as a failure. If the app itself started a
 group, and that process does not write to the app's log, it is named, not signalled, and the exit code is 1.
 So is a process that was found because it was writing to the app's log, and that no longer holds the log open
 for writing when the stop comes to it (it closed it, or the file was renamed to a name other than the log's
-own, `.prev` or `.prev2`). Once the app has ended, neither of these two is found again by a later `ndt apps
-stop` unless it writes to the app's log, so `ndt down`, which does not show the stop's output, names it
-itself, whatever else it finds (`pid <pid>, which ndt found as <app>'s, is still running and was NOT
-stopped`, with `ps -fp <pid>` to look at it and `kill <pid>` to stop it) and ends with rc 1; only the `ndt
-down` that made the stop does.
+own, `.prev` or `.prev2`), if it is still running after a wait of up to 5 seconds, as for a process the app
+started in a group shared with other programs (the stop prints nothing meanwhile, and `ndt down` waits the same
+way); one that writes to the app's log again by then is stopped like any process that writes to it. Once
+the app has ended, neither of these two is found again by a later `ndt apps stop` unless it writes to the
+app's log, so `ndt down`, which does not show the stop's output, names it itself, whatever else it finds
+(`pid <pid>, which ndt found as <app>'s, is still running and was NOT stopped`, with `ps -fp <pid>` to look
+at it and `kill <pid>` to stop it) and ends with rc 1; only the `ndt down` that made the stop does.
 An app `ndt` cannot look inside, for example because it belongs to another user, is named and not signalled
 when neither its pidfile names it nor its log shows it, and the exit code is 1.
 For `nsr`, `viz` and `te`, a group counts as empty only when the system says that no process is in it. If, at
