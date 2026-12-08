@@ -647,7 +647,7 @@ repository.
   moment counted as the app, when the process was found by its command line or is a program started
   by hand. A process that is alive but belongs to another user, so that `ndt` cannot see which
   checkout it is from, is still counted, with the reason. This was found by reading the code and was
-  not seen on a live fabric; the fix was not run on one either. (#N)
+  not seen on a live fabric; the fix was not run on one either. (#196)
 
 #### P4 proxy
 
