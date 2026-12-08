@@ -632,7 +632,7 @@ report "G12: the last look of a stop does not look again" "$m" \
        S22 "  🔴 it looks again before it answers"
 
 m=$(mutant g13 "$NDT" \
-    '                    3) info "  process group $pgid: not empty, and /proc does not show who is in it" ;;' \
+    '                    3) info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;' \
     '                    3) info "  process group $pgid: empty" ;;')
 report "G13: the stop says that such a group is empty" "$m" \
        S22 "🔴 S22 a stop does not call such a group empty"

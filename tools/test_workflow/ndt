@@ -7447,6 +7447,8 @@ pid_registry_stale() {
 # one is recorded, has no process left -- is STALE. Identity is pid + argv, read from /proc: never
 # `kill -0` (EPERM on a root process reads as dead; a recycled number reads as alive -- pid_is_app's
 # header), never `pgrep -f`/`pkill -f` (a pattern matches whoever mentions it -- trap note 2).
+# That is about whose a pid is. Whether a GROUP has a process left is asked of /proc first and, when nobody is
+# found there, of the kernel with a signal 0 (group_has_members), where EPERM reads as "somebody is there".
 #
 # pidfile_judge <path> -- sets PF_STATE, PF_PID, PF_GROUP, PF_WHY. Globals, not stdout: there are
 # four answers, and a caller inside $(...) reads them in the same subshell it called from.
@@ -11381,7 +11383,7 @@ app_group_unlisted_say() {
     local q
     printf -v q '%q' "$(app_pgidfile "$1")"
     err "process group $2, recorded for $1, is NOT empty: the system knows a process in it that /proc does not show"
-    err "   look at it:  sudo ps -eo pgid,pid,user,args | awk '\$1 == $2'"
+    err "   look at it:  sudo ps -eo pgid,pid,user,args | awk 'NR == 1 || \$1 == $2'"
     err "   if it is $1's, stop it with:  sudo kill <pid>"
     err "   if the recorded group is not $1's, remove its record:  rm $q"
     return 0
@@ -12628,8 +12630,9 @@ app_stop() {
                        done
                        err "   verify, then:  sudo kill -TERM <pid>" ;;
                     # [Co-developed with claude code -- Adam] Not a failure yet: who is in it may be one of the pids
-                    # signalled below. app_verify_stopped asks the group again and decides.
-                    3) info "  process group $pgid: not empty, and /proc does not show who is in it" ;;
+                    # signalled below. app_verify_stopped asks the group again and decides. It is not called when a
+                    # pid below could not be stopped: the stop has failed then.
+                    3) info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;
                     # rc 2 is a refusal, and app_kill_group has already said why on stderr. It is
                     # not a failure on its own: the pid path below may still finish the job, and
                     # app_verify_stopped is what decides whether it did. What must not happen is
@@ -15884,9 +15887,10 @@ usage: ndt <command>
                     signalled, and the exit code is 1. So is what an app started in
                     a group it shares with other programs and that does not write
                     the log, and so is an app that cannot be looked inside, unless
-                    the pidfile names it or it is seen writing to its log. And it is 1
-                    when the system knows a process in the app's group and /proc does
-                    not show which: that group is not empty, and it is said.
+                    the pidfile names it or it is seen writing to its log. The exit
+                    code is also 1 when, at the end, the system knows a process in the
+                    app's group and /proc does not show which; the stop then says that
+                    the group is not empty and how to look at it.
                   starting is refused at once (rc 1, no waiting) while an 'ndt up' or
                     'ndt down' of this checkout is running
                   ndt apps <names>: exit 0 every named app was started, or was already

@@ -1185,7 +1185,7 @@ s_arm 9999
 s_stop "$S_LISTS$S_QUICK"
 check "🔴 S22 a stop that finds nothing else ends 1 and keeps the record" "1 yes" "$S_RC $(yn test -e "$S_PGIDF")"
 check "  🔴 it says that the group is not empty"                 yes "$(has "process group $Q, recorded for te, is NOT empty" "$S_OUT")"
-check "  🔴 and how to look at it"                               yes "$(has "ps -eo pgid,pid,user,args | awk '\$1 == $Q'" "$S_OUT")"
+check "  🔴 and how to look at it"                               yes "$(has "ps -eo pgid,pid,user,args | awk 'NR == 1 || \$1 == $Q'" "$S_OUT")"
 check "  nothing is signalled"                                  yes "$(s_lives "$Q")"
 printf '%s\n' "$Q" > "$S_PGIDF"; printf '%s\n' "$(bash -c 'echo "$$"')" > "$S_PIDF"; s_arm 9999
 check "🔴 S22 the pidfile is not stale"                          "group yes" \
@@ -1232,7 +1232,7 @@ s_after_term() { echo 9999 > "$S_N.old"; }
 s_arm 0
 s_stop "$S_LISTS$S_KILLS$S_QUICK"
 check "🔴 S22 a stop does not call such a group empty"           "no yes" \
-      "$(has "process group $OUR: empty" "$S_OUT") $(has "process group $OUR: not empty, and /proc does not show who is in it" "$S_OUT")"
+      "$(has "process group $OUR: empty" "$S_OUT") $(has "process group $OUR: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" "$S_OUT")"
 check "  and ends 0 when the process was ended another way"     "0 no" "$S_RC $(s_alive "$OUR")"
 s_after_term() { :; }
 s_end "$OUR"
