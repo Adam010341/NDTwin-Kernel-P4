@@ -3,7 +3,8 @@
 # Mutation gate for the "program run by hand from examples/" channel of `ndt apps orphans`,
 # `ndt down` and `ndt up` -- cells HR1-HR7 and C1-C5 (what `ndt status` says about it) of
 # tests/shell/test_ndt_app_orphans.sh, and HR5 of tests/shell/test_orphans_verdict.sh -- and for what
-# both process scans do with a process that ends while they look at it (cells E1-E9, M25-M41).
+# both process scans do with a process that ends while they look at it (cells E1-E9, M25-M41), and for
+# which program counts as the app when it has the app's file as an argument (sections 1 and 5b, M42-M45).
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -53,6 +54,10 @@
 #   M39 both start times are read next to each other -> E8 (the number changed hands earlier)
 #   M40 the first start time is read after the command line -> E8 (the same)
 #   M41 "still running" is not asked after "another tree's" -> E7 (a hand-run program that ended by then)
+#   M42 any program with the app's file as an argument -> section 5b (an editor is ended by a stop)
+#   M43 (control) only python3 and bash can run an app -> section 1 (an environment's python)
+#   M44 (control) an interpreter of another name cannot -> section 1 (one that writes to the app's log)
+#   M45 an argument that only mentions the file will do -> section 1 (the decoy)
 #
 # and three rewordings that change no behaviour and must stay green (W1-W3): a gate that went red
 # for any edit to this code would prove nothing when it went red for a mutation.
@@ -617,6 +622,42 @@ cat > "$A/m41.new" <<'EOF'
 EOF
 check_fires "M41: 'still running' is not asked after 'another tree's'" m41 \
             "🔴 E7 another tree's ends after its owner was answered -> not listed elsewhere"
+
+# --- M42-M45: which program is the app (pid_is_app). [Co-developed with claude code -- Adam] -----------------
+cat > "$A/m42.old" <<'EOF'
+            *) [[ -n "$(app_log_writers "$name" "$pid")" ]] || return 1 ;;
+EOF
+cat > "$A/m42.new" <<'EOF'
+            *) ;;
+EOF
+check_fires "M42: an editor that has the app's file open is the app" m42 "🔴 the editor is not signalled"
+
+cat > "$A/m43.old" <<'EOF'
+            *:python*|*:pypy*|*:bash|*:sh|*:dash|*:ksh|*:zsh|*:env|*:setsid|*:nohup) ;;
+EOF
+cat > "$A/m43.new" <<'EOF'
+            *:python3|*:bash) ;;
+EOF
+check_fires "M43 (control): an app run by its environment's python is not the app" m43 \
+            "run by /opt/env/bin/python -> it is the app"
+
+cat > "$A/m44.old" <<'EOF'
+            *) [[ -n "$(app_log_writers "$name" "$pid")" ]] || return 1 ;;
+EOF
+cat > "$A/m44.new" <<'EOF'
+            *) return 1 ;;
+EOF
+check_fires "M44 (control): an app run by an interpreter of another name is not the app" m44 \
+            "🔴 an interpreter of another name that writes to the app's log -> it is the app"
+
+cat > "$A/m45.old" <<'EOF'
+            [[ "$el" == "$sig" || "$el" == */"$sig" ]] && return 0
+EOF
+cat > "$A/m45.new" <<'EOF'
+            [[ "$el" == *"$sig"* ]] && return 0
+EOF
+check_fires "M45: an argument that only mentions the app's file will do" m45 \
+            "a command line that only MENTIONS te is not te"
 
 # --- W1-W3: rewordings that change no behaviour ----------------------------------------------------------
 cat > "$A/w1.old" <<'EOF'

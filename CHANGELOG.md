@@ -648,6 +648,13 @@ repository.
   by hand. A process that is alive but belongs to another user, so that `ndt` cannot see which
   checkout it is from, is still counted, with the reason. This was found by reading the code and was
   not seen on a live fabric; the fix was not run on one either. (#196)
+- An editor or pager that has `Traffic-engineering-App.py` or the file of `nsr` or `viz` open was counted as
+  the app when it was started in the checkout, and `ndt down` ended it; it is no longer taken for the app by
+  any command. For these three apps `ndt` now also looks at which program has the file as an argument: it
+  has to be a Python or shell interpreter, or the file itself, or it has to write to the app's log. The log
+  is for an app that `ndt apps` started with an interpreter whose file has another name (`TE_PY`, `NTG_PY`).
+  An editor that is itself a Python or shell program cannot be told apart and is still counted. This was
+  found by reading the code and was not seen on a live fabric; the fix was not run on one either. (#197)
 
 #### P4 proxy
 
