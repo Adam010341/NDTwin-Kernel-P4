@@ -682,7 +682,7 @@ report "G20: ndt down sends the user to a stop that will not find the group" "$m
        S22 "  🔴 ndt down counts it, and names the group"
 
 m=$(mutant g21 "$NDT" \
-    '            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $name'"'"'s group ($pgid), and /proc does not show which"' \
+    '            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $out ($pgid), and /proc does not show which"' \
     '            :')
 report "G21: apps orphans says nothing about such a group" "$m" \
        S22 "🔴 S22 apps orphans does not say that nothing is there"
@@ -694,6 +694,18 @@ m=$(mutant g22 "$NDT" \
     [[ -z "$left" ]]')
 report "G22: nobody is seen at the first look, so the group is refused" "$m" \
        S22 "🔴 S22 nobody is seen in the group at the first look: not empty, and nothing is sent"
+
+m=$(mutant g23 "$NDT" \
+    '    if [[ "$APP_STOP_GROUP" == "$name "* ]] && group_has_members "${APP_STOP_GROUP#* }"; then' \
+    '    if [[ "$APP_STOP_GROUP" == "$name "* ]]; then')
+report "G23 (control): a remembered group that has ended is asked, and the recorded one is not" "$m" \
+       S23 "S23 control: a remembered group that has ended does not hide the recorded one"
+
+m=$(mutant g24 "$NDT" \
+    ' && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"' \
+    ' && app_group_unlisted_say "$1" "$APP_GROUP"')
+report "G24 (control): ndt down names a group that the next stop will name" "$m" \
+       S22 "🔴 S22 ndt down: a recorded group that a stop could not see into is counted, and the next stop names it"
 
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]

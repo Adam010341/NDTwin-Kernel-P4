@@ -687,14 +687,16 @@ repository.
   that group. It happened when the app started another process at the moment it was told to end. `ndt` then
   did not end that process by force after the wait, as it does with others, and the stop failed with `STILL
   RUNNING`. In the same moment a process of the app that only the group shows (no log, port or pidfile names
-  it) could be overlooked: the stop could then say that the app was stopped, `ndt down` could pass it, and the
-  record of the group could be removed. `ndt` now asks the system whether anybody is in the group before it
-  calls it empty, and looks again when somebody is. If, at the end, somebody is there and it cannot find out
-  which process that is, `ndt apps stop` says that the group is not empty and how to look at it, and exits 1,
-  and so does `ndt down` for an app that had already ended; for an app it finds running, `ndt down` says
-  `could NOT stop <app>` and exits 1. This holds also when no file records the group. `ndt apps orphans` names the group as a lookup that could not be made, and exits 2 when it found
-  nothing else. The failed stop was seen in the tests on a busy machine, the rest was found by reading the
-  code. None of it was seen on a live fabric, and the fix was not run on one either. (#N)
+  it) could be overlooked: the stop could then say that the app was stopped, `ndt down` could pass it, and
+  the record of the group could be removed. `ndt` now asks the system whether anybody is in the group before
+  it calls it empty, and looks again when somebody is. If, at the end, somebody is there and it cannot find
+  out which process that is, `ndt apps stop` says that the group is not empty and how to look at it, and
+  exits 1, and so does `ndt down` for an app that had already ended; for an app it finds running, `ndt down`
+  says `could NOT stop <app>` and exits 1. The command that stops the app says and counts this also when no
+  file records the group; a later command cannot find that group. `ndt apps orphans` names the group as a
+  lookup that could not be made, and exits 2 when it found nothing else. The failed stop was seen in the
+  tests on a busy machine, the rest was found by reading the code. None of it was seen on a live fabric, and
+  the fix was not run on one either. (#N)
 
 #### P4 proxy
 

@@ -1197,7 +1197,7 @@ check "🔴 S22 the same when nobody in it may be signalled"       "3 " \
 printf '%s\n' "$Q" > "$S_PGIDF"; s_arm 9999
 S_ORPH="$( eval "$S_LISTS"; apps_orphans 2>&1; echo "RC=$?" )"
 check "🔴 S22 apps orphans does not say that nothing is there"   "yes yes" \
-      "$(has "RC=2" "$S_ORPH") $(has "a process is in te's group ($Q), and /proc does not show which" "$S_ORPH")"
+      "$(has "RC=2" "$S_ORPH") $(has "a process is in te's recorded group ($Q), and /proc does not show which" "$S_ORPH")"
 s_arm 9999
 s_stop "$S_LISTS$S_QUICK"
 check "🔴 S22 a stop that finds nothing else ends 1 and keeps the record" "1 yes" "$S_RC $(yn test -e "$S_PGIDF")"
@@ -1222,6 +1222,11 @@ s_down() {
 s_arm 9999; s_down
 check "🔴 S22 ndt down: it is something left running, and a failure" "0 1 yes" \
       "$S_RC $(has "process group $Q, recorded for te, is NOT empty" "$S_OUT")"
+# After a stop that could not see into it: `ndt down` sends the user to the next stop, and that one finds a recorded
+# group and names it. So `ndt down` counts it and prints nothing more.
+s_arm 9999
+check "🔴 S22 ndt down: a recorded group that a stop could not see into is counted, and the next stop names it" "0 " \
+      "$( eval "$S_LISTS$S_QUICK"; APP_STOP_GROUP="te $Q"; out="$(down_still_there te 2>&1)"; echo "$? $out" )"
 s_spawn "$S_STRANGER" / "$S_LOG"; OUR="$S_PID"
 printf '%s\n' "$Q" > "$S_PGIDF"; s_arm 9999; s_down
 check "🔴 S22 ndt down: the log writer beside it is stopped, and it does not say that this was all" "no 0 1 no" \
@@ -1314,6 +1319,10 @@ s_spawn "$S_STRANGER" "$S_OUTSIDE" /dev/null; Q="$S_PID"
 s_arm 1
 S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_kill_group "$Q" te >/dev/null 2>&1; echo "$? $(s_sent)" )"
 check "S23 control: a group that is not the app's is not signalled" "yes no" "$(s_lives "$Q") $(has "-" "$S_OUT")"
+# A stop could not see into a group, and by now that group has ended ($S_GROUP, from above): the recorded one is asked.
+printf '%s\n' "$Q" > "$S_PGIDF"
+check "S23 control: a remembered group that has ended does not hide the recorded one" "$Q $Q process group $Q" \
+      "$( APP_STOP_GROUP="te $S_GROUP"; app_survivors te; echo "$APP_GROUP ${APP_SURVIVORS[*]-}" )"
 s_end "$Q"
 
 # The group ended after TERM and its number went to another one before the second list. (The start time is replaced:

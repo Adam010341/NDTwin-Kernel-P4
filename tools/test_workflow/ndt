@@ -11164,9 +11164,11 @@ app_group_shown() {
 # the half that would not come back.
 #
 # [Co-developed with claude code -- Adam]
-# APP_GROUP is the recorded process group and APP_GROUP_STATE what app_group_shown said about it:
+# APP_GROUP is the process group that was asked: the one the app is in or that is recorded for it
+# (app_recorded_pgid), or the one a stop could not see into (APP_STOP_GROUP) while somebody is in that one.
+# APP_GROUP_STATE is what app_group_shown said about it:
 # shown, foreign (shown not to be the app's), unshown, or unlisted (a process is in it and /proc does not show
-# which: app_group_pids rc 3, also in APP_SURVIVOR_BLIND); empty when no group is recorded, it has no
+# which: app_group_pids rc 3, also in APP_SURVIVOR_BLIND); empty when there is no such group, it has no
 # process left, or it could not be asked. The members of a foreign group are no survivors, except those the
 # app itself started (APP_GROUP_KIDS). These and the members of an unshown group are listed, and app_stop
 # does not signal them. energy and sim are run by the lab helper and
@@ -11186,8 +11188,9 @@ APP_GROUP=""
 APP_GROUP_STATE=""
 # [Co-developed with claude code -- Adam] APP_STOP_GROUP: "<name> <pgid>", the group a stop in this run of ndt asked
 # last and could not see into (app_kill_group rc 3), or nothing. The app's pidfile led to that group, and once the app
-# has ended it does not any more: with no .pgid on file, or another number in it, nobody would be asked. It is
-# remembered here and not written to app_<name>.pgid, because that file says that the app led a session of its own.
+# has ended it does not any more: with no .pgid on file nobody would be asked, and with another number in it another
+# group would. It is remembered here and not written to app_<name>.pgid, because that file says that the app led a
+# session of its own.
 APP_STOP_GROUP=""
 app_survivors() {
     local name="$1" pgid out rc pid
@@ -11230,7 +11233,8 @@ app_survivors() {
         fi
         if (( rc == 3 )); then
             APP_GROUP_STATE=unlisted
-            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $name's group ($pgid), and /proc does not show which"
+            out="the group $name ran in"; app_group_recorded "$name" "$pgid" && out="$name's recorded group"
+            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $out ($pgid), and /proc does not show which"
         elif (( rc == 2 )); then
             APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: $name is in this shell's own group ($pgid), so the group channel cannot be used"
         elif [[ "$APP_GROUP_STATE" == foreign ]]; then
