@@ -55,7 +55,7 @@ NDT="${NDT_UNDER_TEST:-$HERE/../../tools/test_workflow/ndt}"
 #   NDT_STOP_SUITE_BLOCK=--list   the names, one per line
 # A block alone begins with an empty tree, and no block uses what another one left except the stranger of S2
 # (s_stranger). A check in no block is a failure, and so is a run that did not go through the blocks it was for.
-STOP_BLOCKS=(proc tree children refusals logsize S1 S2 S3 S4-S6 S7 S8 S9 S10 S11 S12 S14 S15 S16 S17 S18 S19 S20 clean)
+STOP_BLOCKS=(proc tree children refusals logsize S1 S2 S3 S4-S6 S7 S8 S9 S10 S11 S12 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 clean)
 BLOCKS_WANTED="${STOP_BLOCKS[*]}"
 if [[ -n "${NDT_STOP_SUITE_BLOCK+set}" ]]; then
     [[ "$NDT_STOP_SUITE_BLOCK" == --list ]] && { printf '%s\n' "${STOP_BLOCKS[@]}"; exit 0; }
@@ -1062,6 +1062,232 @@ s_spawn "$S_STRANGER" "$S_OUTSIDE" /dev/null ignore-term; H="$S_PID"
 : > "$S_N"; s_deep "ndt_port_listener_pids() { echo $H; }" "$(s_ticks 13); sleep() { :; }"
 check "🔴 S20 the number changed hands before KILL: not killed"  yes "$(s_lives "$H")"
 s_end "$H"
+block_end; fi
+
+# --- 9c. a group is empty when the system says so, not when a list has nobody of it ------------
+#
+# [Co-developed with claude code -- Adam]
+# The members of a group are found by making a list of all pids and reading each one's stat. A process that is
+# started after the list was made is not on it, and the process that started it may have ended by the time it is
+# read. A stop then said `process group N: empty`, did not send the KILL that was due, and ended 1 with the new
+# process STILL RUNNING. It showed up now and then on a busy machine, in section 6 of this suite.
+#
+# Nothing here waits for that to happen. app_proc_pids, which makes the list, is replaced: it hands over a list
+# made earlier ($S_N.list) as often as $S_N.old says, and a new one after that. The processes, the groups, the
+# signals and the system's answer about the group are real, except where a case says otherwise.
+echo "a group is empty when the system says so"
+
+s_list_now() { app_proc_pids > "$S_N.list"; }                                    # the earlier list: who runs now
+s_arm() { : > "$S_N.asked"; : > "$S_N.sent"; echo "$1" > "$S_N.old"; }           # the next <n> lists are the earlier one
+s_sent() { paste -sd';' "$S_N.sent"; }
+s_after_term() { :; }                                                            # what a case does when TERM was sent
+s_at_kill() { builtin kill "$@"; }                                               # and in the place of a KILL
+S_LISTS='eval "real_$(declare -f app_proc_pids)"
+app_proc_pids() {
+    local n; n="$(cat "$S_N.old")"; echo x >> "$S_N.asked"
+    if (( n > 0 )); then echo "$(( n - 1 ))" > "$S_N.old"; cat "$S_N.list"; else real_app_proc_pids; fi
+}
+'
+S_KILLS='kill() {
+    echo "$*" >> "$S_N.sent"
+    if [[ "$1" == -KILL ]]; then s_at_kill "$@"; return; fi
+    builtin kill "$@"
+    if [[ "$1" == -TERM ]]; then s_after_term; fi
+}
+'
+# The waits of a stop are short here. The second after a KILL stays: a process that was killed has to be collected.
+S_QUICK='sleep() { if [[ "$1" == 1 ]]; then command sleep 1; else command sleep 0.05; fi; }
+'
+
+# S21: one list that was made too early.
+if block S21; then
+s_reset
+cat > "$TMPROOT/s_handover.sh" <<'HANDOVER'
+#!/usr/bin/env bash
+# $1 the argv0 of the process it starts when it is told to end, $2 seconds to live, $3 where that one's pid goes,
+# $4 the register, $5 a fifo. The new process does not write the log.
+trap '( exec -a "$1" sleep "$2" >/dev/null 2>&1 </dev/null ) & echo "$!" >> "$4"; echo "$!" > "$3"; exit 0' TERM
+while (( SECONDS < $2 )); do read -r -t 1 _ <> "$5"; done
+HANDOVER
+mkfifo "$TMPROOT/s.fifo"
+OUR="$( setsid bash "$TMPROOT/s_handover.sh" "$S_STRANGER" "$S_TTL" "$TMPROOT/s.next" "$FIXTURE_REG" "$TMPROOT/s.fifo" \
+        >>"$S_LOG" 2>&1 </dev/null & echo "$!" >> "$FIXTURE_REG"; echo "$!" )"
+S_END=$(( SECONDS + 30 ))      # its trap is set by its first command, and it waits on the fifo after that
+until [[ "$(ls -l "/proc/$OUR/fd" 2>/dev/null)" == *s.fifo* ]]; do (( SECONDS < S_END )) || break; sleep 0.1; done
+check "premise: the app runs, leads its group and has its trap" "$OUR yes" \
+      "$(ps -o pgid= -p "$OUR" 2>/dev/null | tr -d ' ') $(has s.fifo "$(ls -l "/proc/$OUR/fd" 2>/dev/null)")"
+printf '%s\n' "$OUR" > "$S_PGIDF"
+s_list_now; s_arm 0; : > "$S_N.then"
+# TERM was sent: once the app has ended and the one it started runs, the next list is the one from before that.
+s_after_term() {
+    local end=$(( SECONDS + 30 )) next=""
+    [[ ! -s "$S_N.then" ]] || return 0
+    until [[ -n "$next" && ! -d "/proc/$OUR" ]]; do
+        (( SECONDS < end )) || break
+        command sleep 0.05
+        next="$(cat "$TMPROOT/s.next" 2>/dev/null)"
+    done
+    s_up "${next:-0}" "$S_STRANGER"
+    echo "$(s_alive "$OUR") $(s_alive "${next:-0}")" > "$S_N.then"
+    echo 1 > "$S_N.old"
+}
+s_stop "$S_LISTS$S_KILLS$S_QUICK"
+NEXT="$(cat "$TMPROOT/s.next" 2>/dev/null)"; NEXT="${NEXT:-0}"
+check "premise: an old list was read when the app had ended and a new process of its group ran" "no yes 0" \
+      "$(cat "$S_N.then") $(cat "$S_N.old")"
+check "🔴 S21 a process started while the app was told to end is stopped" no "$(s_alive "$NEXT")"
+check "  🔴 by the KILL that its group gets after the wait"      "-TERM -$OUR;-KILL -$OUR" "$(s_sent)"
+check "  🔴 and that stop ends 0"                                "0 no" "$S_RC $(has "STILL RUNNING" "$S_OUT")"
+s_end "$NEXT" "$OUR"
+s_after_term() { :; }
+
+# The other answers that were taken from such a list: the last look of a stop, the pidfile, and a stop that
+# finds nothing but the group.
+s_list_now
+s_spawn "$S_STRANGER" / /dev/null; Q="$S_PID"
+printf '%s\n' "$Q" > "$S_PGIDF"; s_arm 1
+( eval "$S_LISTS$S_QUICK"; app_verify_stopped te ) >/dev/null 2>&1
+check "🔴 S21 the last look of a stop does not say that nothing is left" 1 "$?"
+S_DEAD="$(bash -c 'echo "$$"')"
+printf '%s\n' "$S_DEAD" > "$S_PIDF"; s_arm 1
+check "🔴 S21 a pidfile is not stale while its group has that process" group \
+      "$( eval "$S_LISTS"; pidfile_judge "$S_PIDF"; echo "$PF_STATE" )"
+rm -f "$S_PIDF"; s_arm 1
+s_stop "$S_LISTS$S_QUICK"
+check "🔴 S21 the record of that group is not thrown away, and the stop ends 1" "1 yes" "$S_RC $(yn test -e "$S_PGIDF")"
+check "  🔴 the process is named"                                yes "$(has "pid $Q  (process group $Q)" "$S_OUT")"
+check "  and not signalled: nothing shows that it is the app's" yes "$(s_lives "$Q")"
+s_end "$Q"
+block_end; fi
+
+# S22: no list ever shows it, and the system says that somebody is there.
+if block S22; then
+s_reset; s_list_now
+s_spawn "$S_STRANGER" / /dev/null; Q="$S_PID"
+s_arm 9999
+check "🔴 S22 no list shows who is in the group: rc 3 and no pid, not 'empty'" "3 " \
+      "$( eval "$S_LISTS"; out="$(app_group_pids "$Q")"; echo "$? $out" )"
+check "  🔴 after five lists, and not for ever"                  5 "$(grep -c . "$S_N.asked")"
+# Nobody in it may be signalled, as in another user's group. The answer of `kill` is a stand-in: the suite has no
+# second user. Its form is the one bash gives for a group of root's.
+s_arm 9999
+check "🔴 S22 the same when nobody in it may be signalled"       "3 " \
+      "$( eval "$S_LISTS"
+          builtin() { [[ "$1 $2" == "kill -0" ]] || { command builtin "$@"; return; }
+                      echo "ndt: line 1: kill: ($4) - Operation not permitted" >&2; return 1; }
+          out="$(app_group_pids "$Q")"; echo "$? $out" )"
+
+printf '%s\n' "$Q" > "$S_PGIDF"; s_arm 9999
+S_ORPH="$( eval "$S_LISTS"; apps_orphans 2>&1; echo "RC=$?" )"
+check "🔴 S22 apps orphans does not say that nothing is there"   "yes yes" \
+      "$(has "RC=2" "$S_ORPH") $(has "a process is in te's recorded group ($Q), and /proc does not show which" "$S_ORPH")"
+s_arm 9999
+s_stop "$S_LISTS$S_QUICK"
+check "🔴 S22 a stop that finds nothing else ends 1 and keeps the record" "1 yes" "$S_RC $(yn test -e "$S_PGIDF")"
+check "  🔴 it says that the group is not empty"                 yes "$(has "process group $Q, recorded for te, is NOT empty" "$S_OUT")"
+check "  🔴 and how to look at it"                               yes "$(has "ps -eo pgid,pid,user,args | awk '\$1 == $Q'" "$S_OUT")"
+check "  nothing is signalled"                                  yes "$(s_lives "$Q")"
+printf '%s\n' "$Q" > "$S_PGIDF"; printf '%s\n' "$(bash -c 'echo "$$"')" > "$S_PIDF"; s_arm 9999
+check "🔴 S22 the pidfile is not stale"                          "group yes" \
+      "$( eval "$S_LISTS"; pidfile_judge "$S_PIDF"; echo "$PF_STATE $(has "its process group $Q is not empty" "$PF_WHY")" )"
+rm -f "$S_PIDF"; s_arm 9999
+( eval "$S_LISTS$S_QUICK"; app_verify_stopped te ) >/dev/null 2>&1
+check "🔴 S22 the last look of a stop does not say that nothing is left, or only that it could not look" 1 "$?"
+s_arm 5
+check "  🔴 it looks again before it answers"                    yes \
+      "$(has "pid $Q  (process group $Q)" "$( eval "$S_LISTS$S_QUICK"; app_verify_stopped te 2>&1 )")"
+
+# The same for `ndt down`, for an app that has ended: alone, and beside a process that can be stopped.
+s_down() {
+    S_OUT="$( eval "$S_LISTS$S_QUICK"; app_left_behind te; a=$?; down_left_behind te 2>&1; echo "RC=$a $?" )"
+    S_RC="$(sed -n 's/^RC=//p' <<<"$S_OUT" | tail -1)"
+}
+s_arm 9999; s_down
+check "🔴 S22 ndt down: it is something left running, and a failure" "0 1 yes" \
+      "$S_RC $(has "process group $Q, recorded for te, is NOT empty" "$S_OUT")"
+s_spawn "$S_STRANGER" / "$S_LOG"; OUR="$S_PID"
+printf '%s\n' "$Q" > "$S_PGIDF"; s_arm 9999; s_down
+check "🔴 S22 ndt down: the log writer beside it is stopped, and it does not say that this was all" "no 0 1 no" \
+      "$(s_alive "$OUR") $S_RC $(has "stopped what te left running" "$S_OUT")"
+check "  and the one in the group is not signalled"             yes "$(s_lives "$Q")"
+s_end "$Q" "$OUR"
+
+# Seen before TERM and not after it. The stand-in ignores TERM, and it writes the log.
+s_list_now
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG" ignore-term; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PGIDF"; s_arm 0
+s_after_term() { echo 9999 > "$S_N.old"; }
+check "🔴 S22 nobody is seen in the group after TERM: not empty" 3 \
+      "$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_kill_group "$OUR" te >/dev/null 2>&1; echo "$?" )"
+check "  and no KILL follows from that"                         "-TERM -$OUR yes" "$(s_sent) $(s_lives "$OUR")"
+# The same after KILL, which this stand-in is spared: it stands for a process that a KILL did not end.
+s_after_term() { :; }
+s_at_kill() { echo 9999 > "$S_N.old"; }
+s_arm 0
+check "🔴 S22 nobody is seen in the group after KILL: not empty" 3 \
+      "$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_kill_group "$OUR" te >/dev/null 2>&1; echo "$?" )"
+s_at_kill() { builtin kill "$@"; }
+# In a whole stop it is then found by the log and ended by its pid, and the system says that the group is empty.
+s_after_term() { echo 9999 > "$S_N.old"; }
+s_arm 0
+s_stop "$S_LISTS$S_KILLS$S_QUICK"
+check "🔴 S22 a stop does not call such a group empty"           "no yes" \
+      "$(has "process group $OUR: empty" "$S_OUT") $(has "process group $OUR: not empty, and /proc does not show who is in it" "$S_OUT")"
+check "  and ends 0 when the process was ended another way"     "0 no" "$S_RC $(s_alive "$OUR")"
+s_after_term() { :; }
+s_end "$OUR"
+block_end; fi
+
+# S23: the controls. What was empty is empty, at once, and nobody is signalled who was not before.
+if block S23; then
+s_reset; s_list_now
+S_GROUP="$( setsid bash -c 'exit 0' >/dev/null 2>&1 </dev/null & p=$!; wait "$p"; echo "$p" )"
+s_arm 0
+check "S23 control: a group that has ended is empty after one list" "0  1" \
+      "$( eval "$S_LISTS"; out="$(app_group_pids "$S_GROUP")"; echo "$? $out $(grep -c . "$S_N.asked")" )"
+s_arm 0
+check "  and a stop of it neither waits nor signals"            "0  1" \
+      "$( eval "$S_LISTS$S_KILLS"; sleep() { echo "slept $1" >> "$S_N.sent"; }
+          app_kill_group "$S_GROUP" te >/dev/null 2>&1; echo "$? $(s_sent) $(grep -c . "$S_N.asked")" )"
+check "S23 control: a number no process can have is an empty group" "0 " \
+      "$( out="$(app_group_pids 99999999999)"; echo "$? $out" )"
+
+# A group with nobody in it but a process that has ended and was not collected: its parent never asks for it. The
+# list has it and the system counts it, so it is not empty, as before, and it is when the parent has ended too.
+PARENT="$( bash -c 'setsid sleep 1 & echo "$!" > "$1"; exec -a "$2" sleep "$3"' _ "$TMPROOT/s.kids" "$S_STRANGER" "$S_TTL" \
+           >/dev/null 2>&1 </dev/null & echo "$!" >> "$FIXTURE_REG"; echo "$!" )"
+s_up "$PARENT" "$S_STRANGER"; Z="$(cat "$TMPROOT/s.kids")"
+S_END=$(( SECONDS + 30 ))
+until [[ "$(ps -o stat= -p "$Z" 2>/dev/null)" == Z* ]]; do (( SECONDS < S_END )) || break; sleep 0.1; done
+check "premise: $Z has ended, was not collected and leads a group" "Z $Z" \
+      "$(ps -o stat= -p "$Z" 2>/dev/null | cut -c1) $(ps -o pgid= -p "$Z" 2>/dev/null | tr -d ' ')"
+check "S23 control: an uncollected process is in its group"     "0 $Z" "$( out="$(app_group_pids "$Z")"; echo "$? $out" )"
+s_arm 0
+check "  a stop of that group sends TERM and KILL, and says that it is still there" "1 -TERM -$Z;-KILL -$Z" \
+      "$( eval "$S_KILLS$S_QUICK"; app_group_shown() { return 0; }
+          app_kill_group "$Z" te >/dev/null 2>&1; echo "$? $(s_sent)" )"
+kill -KILL "$PARENT" 2>/dev/null
+S_END=$(( SECONDS + 30 )); while [[ -d "/proc/$Z" ]]; do (( SECONDS < S_END )) || break; sleep 0.1; done
+check "  and once it is collected the group is empty"           "0 " "$( out="$(app_group_pids "$Z")"; echo "$? $out" )"
+
+# A group a stop refuses is refused when its process is found on the second list as well.
+s_list_now
+s_spawn "$S_STRANGER" "$S_OUTSIDE" /dev/null; Q="$S_PID"
+s_arm 1
+S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_kill_group "$Q" te >/dev/null 2>&1; echo "$? $(s_sent)" )"
+check "S23 control: a group that is not the app's is not signalled" "yes no" "$(s_lives "$Q") $(has "-" "$S_OUT")"
+s_end "$Q"
+
+# The group ended after TERM and its number went to another one before the second list. (The start time is replaced:
+# it changes after TERM. The process is the same one, and it ignores TERM.)
+s_list_now
+s_spawn "$S_TE" "$TMPROOT" "$S_LOG" ignore-term; OUR="$S_PID"
+printf '%s\n' "$OUR" > "$S_PGIDF"; s_arm 0; : > "$S_N"
+s_after_term() { echo 1 > "$S_N.old"; }
+S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK$(s_ticks 2)"; app_kill_group "$OUR" te >/dev/null 2>&1; echo "$? $(s_sent)" )"
+check "S23 control: the number went to another group before the second list: not killed" "0 -TERM -$OUR yes" "$S_OUT $(s_lives "$OUR")"
+s_after_term() { :; }
+s_end "$OUR"
 block_end; fi
 
 if block clean; then

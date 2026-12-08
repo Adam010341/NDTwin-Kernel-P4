@@ -236,7 +236,7 @@ m=$(mutant n6 "$NDT" \
         err "   reach the pids it can name. Restart it with this version of ndt to get a group."
         return 2
     fi
-    left="$(app_group_pids "$pgid")" || return 2' \
+    left="$(app_group_pids "$pgid")" || return $?' \
     '    left=any')
 report "N6 (control): the group signal is sent to ndt's own group" "$m" \
        refusals "🔴 app_kill_group refuses its own group -- the caller lives"
@@ -547,6 +547,127 @@ m=$(mutant p42 "$NDT" \
     '            :')
 report "P42: apps orphans offers a stop that will not signal the child" "$m" \
        S15 "  🔴 and does not offer the stop as its remedy"
+
+# --- a group is empty when the system says so (section 9c of the suite) --------------------------
+# [Co-developed with claude code -- Adam]
+
+m=$(mutant g1 "$NDT" \
+    '        group_has_members "$want" || return 0' \
+    '        return 0')
+report "G1: a group is empty when one list has nobody of it" "$m" \
+       S21 "🔴 S21 a process started while the app was told to end is stopped"
+
+m=$(mutant g2 "$NDT" \
+    '    [[ "$said" != *") - No such process" ]]' \
+    '    return 1')
+report "G2: a group in which nobody may be signalled is empty" "$m" \
+       S22 "🔴 S22 the same when nobody in it may be signalled"
+
+m=$(mutant g3 "$NDT" \
+    '    [[ "$said" != *") - No such process" ]]' \
+    '    return 0')
+report "G3 (control): no group is ever empty" "$m" \
+       S23 "S23 control: a group that has ended is empty after one list"
+
+m=$(mutant g4 "$NDT" \
+    '    [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]] || return 1' \
+    '    :')
+report "G4 (control): a number no process can have is a group with members" "$m" \
+       S23 "S23 control: a number no process can have is an empty group"
+
+m=$(mutant g5 "$NDT" \
+    '        group_has_members "$want" || return 0
+    done
+    return 3' \
+    '        group_has_members "$want" || return 0
+    done
+    return 0')
+report "G5: a group is empty when five lists have nobody of it" "$m" \
+       S22 "🔴 S22 no list shows who is in the group: rc 3 and no pid, not 'empty'"
+
+m=$(mutant g6 "$NDT" \
+    '        (( look == 0 )) && [[ -z "$left" ]] && return 0
+        group_reused_since' \
+    '        [[ -z "$left" ]] && return 0
+        group_reused_since')
+report "G6: nobody is seen after TERM, so the group is empty" "$m" \
+       S22 "🔴 S22 nobody is seen in the group after TERM: not empty"
+
+m=$(mutant g7 "$NDT" \
+    '    if (( look == 3 )); then group_has_members "$pgid" || return 0; return 3; fi' \
+    '    :')
+report "G7: a group in which nobody was seen is sent KILL" "$m" \
+       S22 "  and no KILL follows from that"
+
+m=$(mutant g8 "$NDT" \
+    '    (( look == 0 )) && [[ -z "$left" ]] && return 0
+    group_reused_since' \
+    '    [[ -z "$left" ]] && return 0
+    group_reused_since')
+report "G8: nobody is seen after KILL, so the group is empty" "$m" \
+       S22 "🔴 S22 nobody is seen in the group after KILL: not empty"
+
+m=$(mutant g9 "$NDT" \
+    '            APP_GROUP_STATE=unlisted' \
+    '            :')
+report "G9: a process in the group that cannot be named is only a search that could not be made" "$m" \
+       S22 "🔴 S22 a stop that finds nothing else ends 1 and keeps the record"
+
+m=$(mutant g10 "$NDT" \
+    '                    if (( ${#extra[@]} == 0 )) && [[ "$APP_GROUP_STATE" == unlisted ]]; then' \
+    '                    if false; then')
+report "G10: a stop throws away the record of a group that is not empty" "$m" \
+       S22 "🔴 S22 a stop that finds nothing else ends 1 and keeps the record"
+
+m=$(mutant g11 "$NDT" \
+    '    if [[ "$APP_GROUP_STATE" == unlisted ]]; then app_group_unlisted_say "$name" "$APP_GROUP"; return 1; fi' \
+    '    :')
+report "G11: the last look of a stop passes a group that is not empty" "$m" \
+       S22 "🔴 S22 the last look of a stop does not say that nothing is left, or only that it could not look"
+
+m=$(mutant g12 "$NDT" \
+    '        (( ${#APP_SURVIVORS[@]} == 0 )) && [[ "$APP_GROUP_STATE" != unlisted ]] && break' \
+    '        (( ${#APP_SURVIVORS[@]} == 0 )) && break')
+report "G12: the last look of a stop does not look again" "$m" \
+       S22 "  🔴 it looks again before it answers"
+
+m=$(mutant g13 "$NDT" \
+    '                    3) info "  process group $pgid: not empty, and /proc does not show who is in it" ;;' \
+    '                    3) info "  process group $pgid: empty" ;;')
+report "G13: the stop says that such a group is empty" "$m" \
+       S22 "🔴 S22 a stop does not call such a group empty"
+
+m=$(mutant g14 "$NDT" \
+    '        if (( grc == 3 )); then' \
+    '        if false; then')
+report "G14: whether the pidfile of such a group is stale cannot be judged" "$m" \
+       S22 "🔴 S22 the pidfile is not stale"
+
+m=$(mutant g15 "$NDT" \
+    '    [[ "$APP_GROUP_STATE" == unlisted ]] && return 0' \
+    '    :')
+report "G15: ndt down takes such a group for a search that could not be made" "$m" \
+       S22 "🔴 S22 ndt down: it is something left running, and a failure"
+
+m=$(mutant g16 "$NDT" \
+    '    if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )) && [[ "$APP_GROUP_STATE" != unlisted ]]; then' \
+    '    if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )); then')
+report "G16: ndt down only warns about such a group" "$m" \
+       S22 "🔴 S22 ndt down: it is something left running, and a failure"
+
+m=$(mutant g17 "$NDT" \
+    '        elif [[ "$APP_GROUP_STATE" == unlisted ]]; then
+            :      # said below' \
+    '        elif false; then
+            :      # said below')
+report "G17: ndt down says that it stopped what was left, with somebody in the group" "$m" \
+       S22 "🔴 S22 ndt down: the log writer beside it is stopped, and it does not say that this was all"
+
+m=$(mutant g18 "$NDT" \
+    '    if [[ "$APP_GROUP_STATE" == unlisted ]]; then app_group_unlisted_say "$name" "$APP_GROUP"; rc=1; fi' \
+    '    :')
+report "G18: such a group does not fail ndt down" "$m" \
+       S22 "🔴 S22 ndt down: it is something left running, and a failure"
 
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]

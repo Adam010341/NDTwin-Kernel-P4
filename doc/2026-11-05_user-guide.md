@@ -961,8 +961,11 @@ A group shown not to be the app's, or one the app only runs in beside other prog
 line that says why, and does not count as a failure. If the app itself started a process in such a shared
 group, and that process does not write to the app's log, it is named, not signalled, and the exit code is 1.
 An app `ndt` cannot look inside, for example because it belongs to another user, is named and not signalled
-when neither its pidfile names it nor its log shows it, and the exit code is 1. `ndt down` signals by the
-same rules. For an app it finds running it does not print these lists: it says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to
+when neither its pidfile names it nor its log shows it, and the exit code is 1.
+A group counts as empty only when the system says that no process is in it. If it says that one is and
+`/proc` does not show which, as on a machine that hides other users' processes, `ndt apps stop` and `ndt down`
+say `process group <number>, recorded for <app>, is NOT empty`, with how to look at it, and exit 1.
+`ndt down` signals by the same rules. For an app it finds running it does not print these lists: it says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to
 see why`, and it ends with rc 1 (4.9). The tests for this use stand-in processes only; it has not
 been verified on a live fabric.
 Both `stop` and `orphans` list the flow rules and locks an app may have left on the

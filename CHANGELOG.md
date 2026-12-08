@@ -683,6 +683,16 @@ repository.
   counts as stopped. When nothing was left behind and every lookup could be made, its output and exit
   status are unchanged. This was found by reading the code and was not seen on a live fabric; the fix was
   not run on one either. (#N)
+- `ndt apps stop` could say `process group <number>: empty` while a process of the app was still running in
+  that group. It happened when the app started another process at the moment it was told to end. `ndt` then
+  did not end that process by force after the wait, as it does with others, and the stop failed with `STILL
+  RUNNING`. In the same moment a process that was only in the app's group could be overlooked: the stop could
+  then say that the app was stopped, `ndt down` could pass it, and the record of the group could be removed.
+  `ndt` now asks the system whether anybody is in the group before it calls it empty, and looks again when
+  somebody is. If it cannot find out which process that is, it says that the group is not empty and how to
+  look at it, and `ndt apps stop` and `ndt down` exit 1; `ndt apps orphans` exits 2 when it found nothing
+  else. The failed stop was seen in the tests on a busy machine, the rest was found by reading the code. None
+  of it was seen on a live fabric, and the fix was not run on one either. (#N)
 
 #### P4 proxy
 
