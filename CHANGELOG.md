@@ -704,7 +704,7 @@ repository.
   the group, says that no file records it, and exits 1 when something in it is still running. A later
   `ndt down` or `ndt apps stop` will not find that group, as the message says. Nothing more is signalled
   than before, and `ndt apps stop` still exits 1 in that case, as it did. This was found by reading the code
-  and was not seen on a live fabric; the fix was not run on one either. (#N)
+  and was not seen on a live fabric; the fix was not run on one either. (#201)
 
 #### P4 proxy
 
