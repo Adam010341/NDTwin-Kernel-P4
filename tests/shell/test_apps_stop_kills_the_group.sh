@@ -918,6 +918,7 @@ s_spawn "$S_TE" "$TMPROOT" /dev/null; OUR="$S_PID"; SNAP="$OUR $S_TE"
 s_stop 'proc_cwd_link() { return 1; }; proc_fd_links() { return 2; }'
 check "🔴 S12 an app that cannot be looked inside is not signalled" yes "$(s_lives "$OUR")"
 check "  🔴 it is named, with the reason"                        yes "$(has "pid $OUR was NOT stopped: cannot read /proc/$OUR/cwd" "$S_OUT")"
+check "  🔴 it says whose it may be, and what 'ndt down' does meanwhile" yes "$(has "if it is another user's, it is theirs to stop, and 'ndt down' ends 1 while it runs" "$S_OUT")"
 check "  🔴 and the stop ends 1"                                 1 "$S_RC"
 s_stop
 check "S12 control: the same app, readable, is stopped"         "no 0" "$(s_alive "$OUR") $S_RC"

@@ -662,8 +662,8 @@ repository.
   everything else in it was started by the app, or when it is the recorded one and a process that writes
   to the app's log is in it. When nothing shows whose the group is, none of its processes is signalled.
   `ndt apps stop` then names them, with how to look at them and which file to remove, and exits 1;
-  `ndt down` says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, and its exit code does
-  not count it, as before. A group shown not to be the app's, or one the app only runs in beside other
+  `ndt down` says `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, and exits 1 (see the next
+  entry). A group shown not to be the app's, or one the app only runs in beside other
   programs, is left alone and is not a failure; a process the app started in such a group is named and
   not signalled, and `ndt apps stop` exits 1, unless it writes to the app's log. Each process ID is checked
   again, with its start time, right before it is signalled, also by `ndt down --deep`. An app that cannot
@@ -672,6 +672,17 @@ repository.
   will not signal. A program that writes a file whose name only begins with the log's, such as `gzip`
   writing `app_viz.log.gz`, is no longer taken for the app by any command. This was found by reading the
   code and was not seen on a live fabric; the fix was not run on one either. (#198)
+- `ndt down` no longer passes over what an app left running after it ended, and it exits 1 whenever it
+  found an app's processes and did not stop them. It looked for an app by its pidfile and its command
+  line only. When the visualiser's launcher had ended and its Java programs had not, it neither stopped
+  nor named them, and said `clean`, while `ndt apps orphans` did report them. For `nsr`, `viz` and `te`
+  it now also looks at who writes to the app's log and at the process group recorded when the app was
+  started, and stops those processes as `ndt apps stop` does. Those that are not shown to be the app's are
+  named and not signalled. When an app could not be stopped, any of the five, `ndt down` said so and its
+  exit code did not count it; it is 1 now, also for what an ended app left. An app that had already exited
+  counts as stopped. When nothing was left behind and every lookup could be made, its output and exit
+  status are unchanged. This was found by reading the code and was not seen on a live fabric; the fix was
+  not run on one either. (#199)
 
 #### P4 proxy
 
