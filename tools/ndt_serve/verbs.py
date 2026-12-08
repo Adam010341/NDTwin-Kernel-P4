@@ -254,7 +254,8 @@ RC_TABLE = {
     },
     "apps.stop": {
         0: ("ok", "it was running, and it is not now"),
-        1: ("failed", "it could not be stopped, or its pidfile was poisoned"),
+        1: ("failed", "it could not be stopped, its pidfile was poisoned, or processes that may be its own "
+                      "were named and not signalled because nothing shows that they are"),
         2: ("nothing", "there was nothing to stop -- this is NOT a usage error for this verb"),
     },
     # run_cells.sh --cell <name>: 0 is PASS *or SKIP* -- the job view reads the CELL: line the
