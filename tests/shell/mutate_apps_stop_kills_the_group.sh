@@ -853,6 +853,12 @@ m=$(mutant h20 "$NDT" \
 report "H20: ndt down over an app it found running names the process and does not count it" "$m" \
        S25 "🔴 S25 ndt down counts a process the stop named and did not stop, when it no longer writes to the app's log"
 
+m=$(mutant h21 "$NDT" \
+    '    local named rc=1' \
+    '    local named rc=0')
+report "H21 (control): ndt down counts an app the stop failed over when nothing of it is left" "$m" \
+       S25 "S25 control: a process the stop named that has ended by then is not counted"
+
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
 # What may be signalled at all is app_stop's, and P1 to P42 above are its guards.
