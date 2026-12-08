@@ -758,13 +758,6 @@ m=$(mutant h7 "$NDT" \
 report "H7: ndt down over an app it found running counts the process and does not name it" "$m" \
        S25 "  🔴 ndt down names it, and says what to do"
 
-m=$(mutant h8 "$NDT" \
-    '                    proc_gone "$pid" "$t0" && continue
-                    err "$name: pid $pid was NOT stopped: it was found because' \
-    '                    err "$name: pid $pid was NOT stopped: it was found because')
-report "H8: a process found by the log that ends while the stop waits is named, and fails the stop" "$m" \
-       S25 "🔴 S25 a process found by the log that ends while the stop waits for it is not named, and the stop ends 0"
-
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
 # What may be signalled at all is app_stop's, and P1 to P42 above are its guards.

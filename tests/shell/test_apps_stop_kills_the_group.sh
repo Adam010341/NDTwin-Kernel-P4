@@ -1388,10 +1388,9 @@ block_end; fi
 # [Co-developed with claude code -- Adam]
 # `ndt down` asked nobody about it afterwards: the log was what found it. So it did not count an app whose process was
 # still running, and over an app that had already ended it said that it had stopped it. Now `ndt down` names it and
-# counts it, and the stop waits for it first, as for a process the app started, because it may be ending. Here the log
-# is moved aside, as a rotation names it (app_te.log.1), right after TERM was sent to the app's group: by the time the
-# stop comes to the process it does not write to the log. Nothing waits for that to happen. The processes, the groups,
-# TERM, the lists and the log are real; `kill` is recorded and sent.
+# counts it. Here the log is moved aside, as a rotation names it (app_te.log.1), right after TERM was sent to the app's
+# group: by the time the stop comes to the process it does not write to the log. Nothing waits for that to happen. The
+# processes, the groups, TERM, the lists and the log are real; `kill` is recorded and sent.
 if block S25; then
 s_after_term() { mv -f "$S_LOG" "$S_LOG.1" 2>/dev/null; }
 # s_gone <pid> -- yes once /proc has no entry for it, not even one that was not collected; no after 30 s.
@@ -1422,21 +1421,6 @@ check "🔴 S25 ndt down counts a process the stop named and did not stop, when 
 check "  🔴 ndt down names it, and says what to do" "yes yes" \
       "$(s_named_said "$W" "$(cat "$S_N.down")") $(has "look at it, then:  kill $W" "$(cat "$S_N.down")")"
 check "  nothing is signalled that was not before" "0 yes" "$(s_only "$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(s_alive "$W")"
-s_end "$W" "$OUR"
-
-# A process that has closed the log because it is ending: it ends while the stop waits for it. The first time the stop
-# asks whether it has gone, it is ended by its own number first (proc_gone is wrapped), so nothing waits for that either.
-s_arm 0; rm -f "$S_N.wait"
-s_spawn "$S_STRANGER" / "$S_LOG"; W="$S_PID"
-s_spawn "$S_TE" "$TMPROOT" "$S_LOG"; OUR="$S_PID"
-printf '%s\n' "$OUR" > "$S_PIDF"
-S_OUT="$( eval "$S_KILLS$S_QUICK"; eval "real_$(declare -f proc_gone)"
-          proc_gone() { [[ "$1" != "$W" || -e "$S_N.wait" ]] || eval "$(s_kill_named "$W")" > "$S_N.wait"; real_proc_gone "$@"; }
-          app_stop te 2>&1; echo "RC=$?"; echo "SENT=$(s_sent)" )"
-check "premise: the app's group was sent TERM, and the log was moved then" "yes yes" \
-      "$(has "-TERM -$OUR" "$(sed -n 's/^SENT=//p' <<<"$S_OUT")") $(yn test -e "$S_LOG.1")"
-check "🔴 S25 a process found by the log that ends while the stop waits for it is not named, and the stop ends 0" "no 0 yes" \
-      "$(has "pid $W was NOT stopped" "$S_OUT") $(sed -n 's/^RC=//p' <<<"$S_OUT") $(has "GONE=yes" "$(cat "$S_N.wait" 2>/dev/null)")"
 s_end "$W" "$OUR"
 
 # The control: that process has ended by the time `ndt down` asks.

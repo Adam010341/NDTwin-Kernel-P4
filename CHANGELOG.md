@@ -714,10 +714,8 @@ repository.
   stop it, and exits 1 if it is still running when that `ndt down` asks; a later `ndt down` or `ndt apps
   stop` will not find it unless it writes to the app's log again. `ndt down` names in the same way a process
   that an app it found running had started in a group shared with other programs, which it already counted
-  without naming. `ndt apps stop` changes too: it now waits up to 5 seconds for such a process to end, as it
-  does for one the app started, and does not name it or exit 1 for it when it has ended by then. Nothing more
-  is signalled than before. This was found by reading the code and was not seen on a live fabric; the fix
-  was not run on one either. (#N)
+  without naming. `ndt apps stop` is unchanged. Nothing more is signalled than before. This was found by
+  reading the code and was not seen on a live fabric; the fix was not run on one either. (#N)
 
 #### P4 proxy
 
