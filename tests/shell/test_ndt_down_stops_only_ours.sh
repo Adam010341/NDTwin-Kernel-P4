@@ -649,6 +649,8 @@ printf '%s\n' "$OURS5" > "$FIX/.test_run/pids/app_te.pid"; printf '%s %s\n' "$OU
 OUT="$(down_left 'APP_NAMES=te')"
 check "the app is stopped, its starter and its child are not signalled" "no yes yes" "$(alive "$OURS5") $(alive "$STARTER") $(alive "$QUIET")"
 check "🔴 a child the stop could only name: the teardown ends 1" "1" "$(rc_of "$OUT")"
+# [Co-developed with claude code -- Adam] The stop's output is not shown, and the next stop will not find the child.
+has   "  🔴 and it is named, with what to do"             "pid $QUIET, which ndt found as te's, is still running and was NOT stopped: the next 'ndt apps stop te' will not find it unless it writes to te's log" "$OUT"
 rm -f "$FIX/.test_run/pids/app_te.pid" "$FIX/.test_run/logs/app_te.log"; : > "$FIX/snapshot"
 
 printf '\n'

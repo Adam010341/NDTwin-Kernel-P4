@@ -960,6 +960,12 @@ recorded group is not the app's, remove the file the number is recorded in, `.te
 A group shown not to be the app's, or one the app only runs in beside other programs, is left alone with a
 line that says why, and does not count as a failure. If the app itself started a process in such a shared
 group, and that process does not write to the app's log, it is named, not signalled, and the exit code is 1.
+So is a process that was found because it was writing to the app's log, and that no longer holds the log open
+for writing when the stop comes to it (it closed it, or the file was renamed to a name other than the log's
+own, `.prev` or `.prev2`), if it is still running after a wait of up to 5 seconds. Neither of these two is
+found again by a later `ndt apps stop` unless it writes to the app's log, so `ndt down`, which does not show
+the stop's output, names it itself (`pid <pid>, which ndt found as <app>'s, is still running and was NOT
+stopped`, with how to look at it and stop it) and ends with rc 1; only the `ndt down` that made the stop does.
 An app `ndt` cannot look inside, for example because it belongs to another user, is named and not signalled
 when neither its pidfile names it nor its log shows it, and the exit code is 1.
 For `nsr`, `viz` and `te`, a group counts as empty only when the system says that no process is in it. If, at
@@ -971,8 +977,8 @@ because the next `ndt apps stop` or `ndt down` will not find that group. `ndt do
 a group that no file records also when it found the app running, the app's own process has ended, and
 processes of its group that `/proc` does show were still there after TERM and KILL.
 `ndt down` signals by the same rules as `ndt apps stop`. For an app it finds running it prints none of these
-messages, only `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, and the one about a group
-that no file records, and it ends with rc 1 (4.9). The tests for all the rules above, about which processes
+messages, only `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, the one about a group
+that no file records, and the one above about a process it found and did not stop, and it ends with rc 1 (4.9). The tests for all the rules above, about which processes
 and groups are signalled and when a group counts as empty, use stand-in processes only; none of these rules
 has been verified on a live fabric.
 Both `stop` and `orphans` list the flow rules and locks an app may have left on the

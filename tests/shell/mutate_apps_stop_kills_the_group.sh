@@ -747,10 +747,23 @@ report "H5 (control): ndt down over an app that has ended counts a named process
        S25 "S25 control: what the stop named and has ended by then is not counted over an app that has ended"
 
 m=$(mutant h6 "$NDT" \
-    '        proc_running "$p" && return 0' \
-    '        return 0')
+    '    named="$(app_stop_left_running)" || return 1' \
+    '    named="${APP_STOP_LEFT[*]-}"; [[ -n "$named" ]] || return 1')
 report "H6 (control): ndt down counts a named process that has ended" "$m" \
        S25 "S25 control: a process the stop named that has ended by then is not counted"
+
+m=$(mutant h7 "$NDT" \
+    '    app_stop_left_say "$1" "$named"' \
+    '    :')
+report "H7: ndt down over an app it found running counts the process and does not name it" "$m" \
+       S25 "  🔴 ndt down names it, and says what to do"
+
+m=$(mutant h8 "$NDT" \
+    '                    proc_gone "$pid" "$t0" && continue
+                    err "$name: pid $pid was NOT stopped: it was found because' \
+    '                    err "$name: pid $pid was NOT stopped: it was found because')
+report "H8: a process found by the log that ends while the stop waits is named, and fails the stop" "$m" \
+       S25 "🔴 S25 a process found by the log that ends while the stop waits for it is not named, and the stop ends 0"
 
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
@@ -884,8 +897,8 @@ report_down "D20 (control): a group in doubt that has ended is a failure" "$m" \
        "  🔴 and is not a failure"
 
 m=$(mutant d21 "$NDT" \
-    '        proc_running "$p" && return 0' \
-    '        :')
+    '    named="$(app_stop_left_running)" || return 1' \
+    '    return 1')
 report_down "D21: a child the stop could only name is a clean teardown" "$m" \
        "🔴 a child the stop could only name: the teardown ends 1"
 

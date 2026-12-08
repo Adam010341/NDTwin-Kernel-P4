@@ -12708,8 +12708,10 @@ app_stop() {
                     err "   look at it, then:  kill $pid"
                     APP_STOP_LEFT+=("$pid"); rc=1
                 else
-                    # [Co-developed with claude code -- Adam] Remembered as the one above: the channel that found it no
-                    # longer does, so once the app is gone nothing finds it again.
+                    # [Co-developed with claude code -- Adam] Waited for and remembered as the one above: a process that
+                    # has closed the log may be ending, and once the app is gone nothing finds it again.
+                    for epid in 1 2 3 4 5 6 7 8 9 10; do proc_gone "$pid" "$t0" && break; sleep 0.5; done
+                    proc_gone "$pid" "$t0" && continue
                     err "$name: pid $pid was NOT stopped: it was found because it was ${e#* }, and it no longer is"
                     err "   look at it, then:  kill $pid"
                     APP_STOP_LEFT+=("$pid"); rc=1
@@ -12783,8 +12785,8 @@ app_left_behind() {
 #
 # 🔴 Asked again after the stop, and judged by that answer alone. What was found before it can have ended, and
 # a process that starts another one when it is told to end has left one that was not on the first list.
-# [Co-developed with claude code -- Adam] Except for what the stop itself named and did not stop, and that answer
-# cannot find any more (APP_STOP_LEFT): it is counted while it runs.
+# [Co-developed with claude code -- Adam] Except for what the stop found and did not stop, and that answer cannot
+# find any more (APP_STOP_LEFT): it is named and counted while it runs.
 down_left_behind() {
     local name="$1" rc=0 src named
     if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )) && [[ "$APP_GROUP_STATE" != unlisted ]]; then
@@ -12799,8 +12801,7 @@ down_left_behind() {
             err "could NOT stop what $name left running (pid ${APP_LEFT[*]%% *} now) -- rerun 'ndt apps stop $name' to see why"
             rc=1
         elif named="$(app_stop_left_running)"; then
-            err "could NOT stop what $name left running (pid $named): the stop named it and did not stop it, and the next 'ndt apps stop $name' will not find it"
-            err "   look at it, then:  kill $named"
+            app_stop_left_say "$name" "$named"
             rc=1
         elif [[ "$APP_GROUP_STATE" == unlisted ]]; then
             :      # said below
@@ -12828,24 +12829,31 @@ app_stop_left_running() {
     [[ -n "$out" ]] && echo "$out"
 }
 
+# app_stop_left_say <name> <pids> -- `ndt down` does not show the stop's output, and the next stop will not find these
+# pids: what was in APP_STOP_LEFT for the app is not shown to be its by a pidfile, its command line, a group of its
+# or (any more) its log. So they are named here, with what to do. [Co-developed with claude code -- Adam]
+app_stop_left_say() {
+    err "pid $2, which ndt found as $1's, is still running and was NOT stopped: the next 'ndt apps stop $1' will not find it unless it writes to $1's log"
+    err "   look at it, then:  kill $2"
+}
+
 # down_still_there <name> -- after a stop of a running app that answered 1: is anything of it still running?
 # The stop answers 1 as well when the app is gone and only its pidfile was refused. rc 0: yes, the app, what it
-# left, a group in doubt or one that cannot be seen into, or a process the stop itself named and nothing can find
-# again (APP_STOP_LEFT). A group that no file records is named here: the caller sends the user to the next stop, and
-# that one will not find it.
+# left, a group in doubt or one that cannot be seen into, or a process the stop itself found, did not stop and nothing
+# can find again (APP_STOP_LEFT). A group that no file records is named here, and so is such a process: the caller
+# sends the user to the next stop, and that one will not find them.
 # [Co-developed with claude code -- Adam]
 down_still_there() {
-    local p
+    local named
     app_probe "$1"
     [[ "$APP_STATE" == not-running ]] || return 0
     if app_left_behind "$1"; then
         [[ "$APP_STOP_GROUP" == "$1 $APP_GROUP" ]] && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"
         return 0
     fi
-    for p in ${APP_STOP_LEFT[@]+"${APP_STOP_LEFT[@]}"}; do
-        proc_running "$p" && return 0
-    done
-    return 1
+    named="$(app_stop_left_running)" || return 1
+    app_stop_left_say "$1" "$named"
+    return 0
 }
 
 # apps_orphans -- "is anything from this stack still running that nothing is tracking?"
@@ -15940,7 +15948,9 @@ usage: ndt <command>
                     signalled, and the exit code is 1. So is what an app started in
                     a group it shares with other programs and that does not write
                     the log, and so is an app that cannot be looked inside, unless
-                    the pidfile names it or it is seen writing to its log. The exit
+                    the pidfile names it or it is seen writing to its log. So is a
+                    process found writing to the app's log that no longer does when
+                    the stop comes to it, if it is still running 5 s later. The exit
                     code is also 1 when, at the end, the system knows a process in the
                     app's group and /proc does not show which; the stop then says that
                     the group is not empty and how to look at it.
