@@ -978,9 +978,9 @@ a group that no file records also when it found the app running, the app's own p
 processes of its group that `/proc` does show were still there after TERM and KILL.
 `ndt down` signals by the same rules as `ndt apps stop`. For an app it finds running it prints none of these
 messages, only `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, the one about a group
-that no file records, and the one above about a process it found and did not stop, and it ends with rc 1 (4.9). The tests for all the rules above, about which processes
-and groups are signalled and when a group counts as empty, use stand-in processes only; none of these rules
-has been verified on a live fabric.
+that no file records, and the one above about a process it found and did not stop, and it ends with rc 1
+(4.9). The tests for all the rules above, about which processes and groups are signalled and when a group
+counts as empty, use stand-in processes only; none of these rules has been verified on a live fabric.
 Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper
