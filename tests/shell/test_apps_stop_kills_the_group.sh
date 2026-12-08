@@ -239,7 +239,7 @@ cleanup_fixtures() {
     local pid pg mine
     mine="$(proc_pgid "$$" 2>/dev/null || echo 0)"
     while read -r pg; do
-        [[ "$pg" =~ ^[0-9]+$ ]] || continue
+        [[ "$pg" =~ ^[0-9]+$ ]] && (( pg > 1 )) || continue      # -0 is this group, -1 everything this user has
         # Never this suite's own group, whatever a mutated ndt may have written there.
         [[ "$pg" == "$mine" ]] && continue
         kill -KILL "-$pg" 2>/dev/null
@@ -723,8 +723,10 @@ s_alive() { case "$(ps -o stat= -p "$1" 2>/dev/null)" in ""|Z*) echo no ;; *) ec
 # s_lives <pid> -- for a process that must not have been signalled: a signal sent a moment ago has ended it by now.
 s_lives() { sleep 0.5; s_alive "$1"; }
 s_old() { printf '%s\n' "$2" > "$1"; touch -d '1 hour ago' "$1"; }
-s_reset() { rm -f "$S_PIDF" "$S_PGIDF" "$TMPROOT/.test_run/logs"/app_te.log*; SNAP=""; : > "$S_N"; }
-s_end() { local p; for p in "$@"; do kill -KILL "$p" 2>/dev/null; done; s_reset; }
+# The files a fixture writes its pids to go too: a number that an earlier case left there is somebody else's by now.
+s_reset() { rm -f "$S_PIDF" "$S_PGIDF" "$TMPROOT/.test_run/logs"/app_te.log* "$TMPROOT/s.kids" "$TMPROOT/s.next"; SNAP=""; : > "$S_N"; }
+# Only a number above 1 is signalled: 0 is the group this suite runs in, with whoever started it.
+s_end() { local p; for p in "$@"; do [[ "$p" =~ ^[1-9][0-9]*$ ]] && (( p > 1 )) && kill -KILL "$p" 2>/dev/null; done; s_reset; }
 # s_stop [shell code] -- app_stop in a subshell where the code has replaced what a case replaces; S_OUT, S_RC.
 s_stop() {
     S_OUT="$( eval "${1:-}"; app_stop te 2>&1; echo "RC=$?" )"
@@ -1099,27 +1101,34 @@ S_KILLS='kill() {
 S_QUICK='sleep() { if [[ "$1" == 1 ]]; then command sleep 1; else command sleep 0.05; fi; }
 '
 
-# S21: one list that was made too early.
-if block S21; then
-s_reset
-cat > "$TMPROOT/s_handover.sh" <<'HANDOVER'
+# s_handover -- OUR: the app, leading its group and writing the log, that starts another process when it is told to
+# end and ends itself. The new process does not write the log. The file has the app's name, for a case with a pidfile.
+mkdir -p "$TMPROOT/handover"
+cat > "$TMPROOT/handover/$FIXSIG" <<'HANDOVER'
 #!/usr/bin/env bash
 # $1 the argv0 of the process it starts when it is told to end, $2 seconds to live, $3 where that one's pid goes,
-# $4 the register, $5 a fifo. The new process does not write the log.
+# $4 the register, $5 a fifo
 trap '( exec -a "$1" sleep "$2" >/dev/null 2>&1 </dev/null ) & echo "$!" >> "$4"; echo "$!" > "$3"; exit 0' TERM
 while (( SECONDS < $2 )); do read -r -t 1 _ <> "$5"; done
 HANDOVER
-mkfifo "$TMPROOT/s.fifo"
-OUR="$( setsid bash "$TMPROOT/s_handover.sh" "$S_STRANGER" "$S_TTL" "$TMPROOT/s.next" "$FIXTURE_REG" "$TMPROOT/s.fifo" \
-        >>"$S_LOG" 2>&1 </dev/null & echo "$!" >> "$FIXTURE_REG"; echo "$!" )"
-S_END=$(( SECONDS + 30 ))      # its trap is set by its first command, and it waits on the fifo after that
-until [[ "$(ls -l "/proc/$OUR/fd" 2>/dev/null)" == *s.fifo* ]]; do (( SECONDS < S_END )) || break; sleep 0.1; done
-check "premise: the app runs, leads its group and has its trap" "$OUR yes" \
-      "$(ps -o pgid= -p "$OUR" 2>/dev/null | tr -d ' ') $(has s.fifo "$(ls -l "/proc/$OUR/fd" 2>/dev/null)")"
-printf '%s\n' "$OUR" > "$S_PGIDF"
-s_list_now; s_arm 0; : > "$S_N.then"
-# TERM was sent: once the app has ended and the one it started runs, the next list is the one from before that.
-s_after_term() {
+mkfifo "$TMPROOT/handover/fifo"
+s_handover() {
+    local end=$(( SECONDS + 30 )) up=yes
+    s_reset
+    OUR="$( setsid bash "$TMPROOT/handover/$FIXSIG" "$S_STRANGER" "$S_TTL" "$TMPROOT/s.next" "$FIXTURE_REG" "$TMPROOT/handover/fifo" \
+            >>"$S_LOG" 2>&1 </dev/null & echo "$!" >> "$FIXTURE_REG"; echo "$!" )"
+    # Its trap is set by its first command, and it waits on the fifo after that. It opens the fifo again every second,
+    # so having seen it once is the answer.
+    until [[ "$(ls -l "/proc/$OUR/fd" 2>/dev/null)" == *handover/fifo* ]]; do
+        (( SECONDS < end )) || { up=no; break; }
+        sleep 0.1
+    done
+    check "premise: the app runs, leads its group and has its trap" "$OUR yes" "$(ps -o pgid= -p "$OUR" 2>/dev/null | tr -d ' ') $up"
+    : > "$S_N.then"
+}
+# s_handed_over <n> -- TERM was sent: once the app has ended and the one it started runs, the next <n> lists are the
+# one from before that. What it waited for is in $S_N.then.
+s_handed_over() {
     local end=$(( SECONDS + 30 )) next=""
     [[ ! -s "$S_N.then" ]] || return 0
     until [[ -n "$next" && ! -d "/proc/$OUR" ]]; do
@@ -1127,12 +1136,20 @@ s_after_term() {
         command sleep 0.05
         next="$(cat "$TMPROOT/s.next" 2>/dev/null)"
     done
-    s_up "${next:-0}" "$S_STRANGER"
-    echo "$(s_alive "$OUR") $(s_alive "${next:-0}")" > "$S_N.then"
-    echo 1 > "$S_N.old"
+    s_up "${next:-none}" "$S_STRANGER"
+    echo "$(s_alive "$OUR") $(s_alive "${next:-none}")" > "$S_N.then"
+    echo "$1" > "$S_N.old"
 }
+s_next() { NEXT="$(cat "$TMPROOT/s.next" 2>/dev/null)"; NEXT="${NEXT:-none}"; }      # never an empty word or 0: it is signalled at the end
+
+# S21: one list that was made too early.
+if block S21; then
+s_handover
+printf '%s\n' "$OUR" > "$S_PGIDF"
+s_list_now; s_arm 0
+s_after_term() { s_handed_over 1; }
 s_stop "$S_LISTS$S_KILLS$S_QUICK"
-NEXT="$(cat "$TMPROOT/s.next" 2>/dev/null)"; NEXT="${NEXT:-0}"
+s_next
 check "premise: an old list was read when the app had ended and a new process of its group ran" "no yes 0" \
       "$(cat "$S_N.then") $(cat "$S_N.old")"
 check "🔴 S21 a process started while the app was told to end is stopped" no "$(s_alive "$NEXT")"
@@ -1180,7 +1197,7 @@ check "🔴 S22 the same when nobody in it may be signalled"       "3 " \
 printf '%s\n' "$Q" > "$S_PGIDF"; s_arm 9999
 S_ORPH="$( eval "$S_LISTS"; apps_orphans 2>&1; echo "RC=$?" )"
 check "🔴 S22 apps orphans does not say that nothing is there"   "yes yes" \
-      "$(has "RC=2" "$S_ORPH") $(has "a process is in te's recorded group ($Q), and /proc does not show which" "$S_ORPH")"
+      "$(has "RC=2" "$S_ORPH") $(has "a process is in te's group ($Q), and /proc does not show which" "$S_ORPH")"
 s_arm 9999
 s_stop "$S_LISTS$S_QUICK"
 check "🔴 S22 a stop that finds nothing else ends 1 and keeps the record" "1 yes" "$S_RC $(yn test -e "$S_PGIDF")"
@@ -1215,7 +1232,10 @@ s_end "$Q" "$OUR"
 # Seen before TERM and not after it. The stand-in ignores TERM, and it writes the log.
 s_list_now
 s_spawn "$S_TE" "$TMPROOT" "$S_LOG" ignore-term; OUR="$S_PID"
-printf '%s\n' "$OUR" > "$S_PGIDF"; s_arm 0
+printf '%s\n' "$OUR" > "$S_PGIDF"; s_arm 9999
+check "🔴 S22 nobody is seen in the group at the first look: not empty, and nothing is sent" "3 " \
+      "$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_kill_group "$OUR" te >/dev/null 2>&1; echo "$? $(s_sent)" )"
+s_arm 0
 s_after_term() { echo 9999 > "$S_N.old"; }
 check "🔴 S22 nobody is seen in the group after TERM: not empty" 3 \
       "$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_kill_group "$OUR" te >/dev/null 2>&1; echo "$?" )"
@@ -1236,11 +1256,29 @@ check "🔴 S22 a stop does not call such a group empty"           "no yes" \
 check "  and ends 0 when the process was ended another way"     "0 no" "$S_RC $(s_alive "$OUR")"
 s_after_term() { :; }
 s_end "$OUR"
+
+# No file records the group: the pidfile leads to it, and once the app has ended nothing does. The stop and `ndt down`
+# remember it. (An app that was started without a session of its own has no .pgid, or the file was removed.)
+s_handover
+printf '%s\n' "$OUR" > "$S_PIDF"; s_list_now; s_arm 0
+s_after_term() { s_handed_over 9999; }
+S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_stop te 2>&1; echo "RC=$?"
+          down_still_there te > "$S_N.down" 2>&1; echo "DOWN=$?" )"
+s_next
+check "premise: the app had ended and a new process of its group ran" "no yes" "$(cat "$S_N.then")"
+check "🔴 S22 no file records the group: the stop does not say that the app was stopped" "yes no" "$(has "RC=1" "$S_OUT") $(has "te stopped" "$S_OUT")"
+check "  🔴 it says that the group is not empty and that no file records it" yes \
+      "$(has "process group $OUR, which te ran in, is NOT empty, and no file records it" "$S_OUT")"
+check "  🔴 ndt down counts it, and names the group"             "yes yes" \
+      "$(has "DOWN=0" "$S_OUT") $(has "process group $OUR, which te ran in, is NOT empty" "$(cat "$S_N.down")")"
+check "  no KILL was sent and no record was made"               "-TERM -$OUR yes no" "$(s_sent) $(s_alive "$NEXT") $(yn test -e "$S_PGIDF")"
+s_after_term() { :; }
+s_end "$NEXT" "$OUR"
 block_end; fi
 
 # S23: the controls. What was empty is empty, at once, and nobody is signalled who was not before.
 if block S23; then
-s_reset; s_list_now
+s_reset; s_list_now      # (s_reset has removed s.kids: the number read from it below is this block's own)
 S_GROUP="$( setsid bash -c 'exit 0' >/dev/null 2>&1 </dev/null & p=$!; wait "$p"; echo "$p" )"
 s_arm 0
 check "S23 control: a group that has ended is empty after one list" "0  1" \
@@ -1256,7 +1294,7 @@ check "S23 control: a number no process can have is an empty group" "0 " \
 # list has it and the system counts it, so it is not empty, as before, and it is when the parent has ended too.
 PARENT="$( bash -c 'setsid sleep 1 & echo "$!" > "$1"; exec -a "$2" sleep "$3"' _ "$TMPROOT/s.kids" "$S_STRANGER" "$S_TTL" \
            >/dev/null 2>&1 </dev/null & echo "$!" >> "$FIXTURE_REG"; echo "$!" )"
-s_up "$PARENT" "$S_STRANGER"; Z="$(cat "$TMPROOT/s.kids")"
+s_up "$PARENT" "$S_STRANGER"; Z="$(cat "$TMPROOT/s.kids" 2>/dev/null)"; Z="${Z:-none}"
 S_END=$(( SECONDS + 30 ))
 until [[ "$(ps -o stat= -p "$Z" 2>/dev/null)" == Z* ]]; do (( SECONDS < S_END )) || break; sleep 0.1; done
 check "premise: $Z has ended, was not collected and leads a group" "Z $Z" \

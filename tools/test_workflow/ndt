@@ -11184,6 +11184,11 @@ APP_SURVIVORS=()
 APP_SURVIVOR_BLIND=""
 APP_GROUP=""
 APP_GROUP_STATE=""
+# [Co-developed with claude code -- Adam] APP_STOP_GROUP: "<name> <pgid>", the group a stop in this run of ndt asked
+# last and could not see into (app_kill_group rc 3), or nothing. The app's pidfile led to that group, and once the app
+# has ended it does not any more: with no .pgid on file, or another number in it, nobody would be asked. It is
+# remembered here and not written to app_<name>.pgid, because that file says that the app led a session of its own.
+APP_STOP_GROUP=""
 app_survivors() {
     local name="$1" pgid out rc pid
     APP_SURVIVORS=(); APP_SURVIVOR_BLIND=""; APP_GROUP=""; APP_GROUP_STATE=""
@@ -11212,6 +11217,7 @@ app_survivors() {
         done <<<"$out"
     fi
     pgid="$(app_recorded_pgid "$name")" || pgid=""
+    if [[ "$APP_STOP_GROUP" == "$name "* ]] && group_has_members "${APP_STOP_GROUP#* }"; then pgid="${APP_STOP_GROUP#* }"; fi
     APP_GROUP="$pgid"
     if [[ -n "$pgid" ]]; then
         out="$(app_group_pids "$pgid")"; rc=$?
@@ -11224,7 +11230,7 @@ app_survivors() {
         fi
         if (( rc == 3 )); then
             APP_GROUP_STATE=unlisted
-            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $name's recorded group ($pgid), and /proc does not show which"
+            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $name's group ($pgid), and /proc does not show which"
         elif (( rc == 2 )); then
             APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: $name is in this shell's own group ($pgid), so the group channel cannot be used"
         elif [[ "$APP_GROUP_STATE" == foreign ]]; then
@@ -11377,15 +11383,28 @@ app_group_doubt() {
     return 0
 }
 
+# app_group_recorded <name> <pgid> -- is that the number in app_<name>.pgid? [Co-developed with claude code -- Adam]
+app_group_recorded() {
+    local f; f="$(app_pgidfile "$1")"
+    [[ -f "$f" && ! -L "$f" && "$(cat "$f" 2>/dev/null)" == "$2" ]]
+}
+
 # app_group_unlisted_say <name> <pgid> -- a process is in that group and /proc does not show which, so it could
-# neither be named nor stopped. [Co-developed with claude code -- Adam]
+# neither be named nor stopped. When no file records that group, the next command cannot find it, and that is said.
+# [Co-developed with claude code -- Adam]
 app_group_unlisted_say() {
     local q
-    printf -v q '%q' "$(app_pgidfile "$1")"
-    err "process group $2, recorded for $1, is NOT empty: the system knows a process in it that /proc does not show"
+    if app_group_recorded "$1" "$2"; then
+        err "process group $2, recorded for $1, is NOT empty: the system knows a process in it that /proc does not show"
+    else
+        err "process group $2, which $1 ran in, is NOT empty, and no file records it: the next 'ndt apps stop $1' will not find it"
+    fi
     err "   look at it:  sudo ps -eo pgid,pid,user,args | awk 'NR == 1 || \$1 == $2'"
     err "   if it is $1's, stop it with:  sudo kill <pid>"
-    err "   if the recorded group is not $1's, remove its record:  rm $q"
+    if app_group_recorded "$1" "$2"; then
+        printf -v q '%q' "$(app_pgidfile "$1")"
+        err "   if the recorded group is not $1's, remove its record:  rm $q"
+    fi
     return 0
 }
 
@@ -12437,7 +12456,7 @@ app_start() {
 APP_STOP_LEFT=()
 app_stop() {
     local name="$1"
-    APP_STOP_LEFT=()
+    APP_STOP_LEFT=(); APP_STOP_GROUP=""
     # [Co-developed with claude code -- Adam]
     # Read BEFORE either branch stops anything, for the same reason cmd_apps stop reads it
     # before its loop -- a verified stop deletes the pidfile and the live process is gone, so
@@ -12632,7 +12651,8 @@ app_stop() {
                     # [Co-developed with claude code -- Adam] Not a failure yet: who is in it may be one of the pids
                     # signalled below. app_verify_stopped asks the group again and decides. It is not called when a
                     # pid below could not be stopped: the stop has failed then.
-                    3) info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;
+                    3) APP_STOP_GROUP="$name $pgid"
+                       info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;
                     # rc 2 is a refusal, and app_kill_group has already said why on stderr. It is
                     # not a failure on its own: the pid path below may still finish the job, and
                     # app_verify_stopped is what decides whether it did. What must not happen is
@@ -12782,13 +12802,18 @@ down_left_behind() {
 
 # down_still_there <name> -- after a stop of a running app that answered 1: is anything of it still running?
 # The stop answers 1 as well when the app is gone and only its pidfile was refused. rc 0: yes, the app, what it
-# left, a group in doubt, or a process the stop itself named and nothing can find again (APP_STOP_LEFT).
+# left, a group in doubt or one that cannot be seen into, or a process the stop itself named and nothing can find
+# again (APP_STOP_LEFT). A group that no file records is named here: the caller sends the user to the next stop, and
+# that one will not find it.
 # [Co-developed with claude code -- Adam]
 down_still_there() {
     local p
     app_probe "$1"
     [[ "$APP_STATE" == not-running ]] || return 0
-    app_left_behind "$1" && return 0
+    if app_left_behind "$1"; then
+        [[ "$APP_STOP_GROUP" == "$1 $APP_GROUP" ]] && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"
+        return 0
+    fi
     for p in ${APP_STOP_LEFT[@]+"${APP_STOP_LEFT[@]}"}; do
         proc_running "$p" && return 0
     done

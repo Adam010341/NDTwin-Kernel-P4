@@ -632,8 +632,8 @@ report "G12: the last look of a stop does not look again" "$m" \
        S22 "  🔴 it looks again before it answers"
 
 m=$(mutant g13 "$NDT" \
-    '                    3) info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;' \
-    '                    3) info "  process group $pgid: empty" ;;')
+    '                       info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;' \
+    '                       info "  process group $pgid: empty" ;;')
 report "G13: the stop says that such a group is empty" "$m" \
        S22 "🔴 S22 a stop does not call such a group empty"
 
@@ -668,6 +668,32 @@ m=$(mutant g18 "$NDT" \
     '    :')
 report "G18: such a group does not fail ndt down" "$m" \
        S22 "🔴 S22 ndt down: it is something left running, and a failure"
+
+m=$(mutant g19 "$NDT" \
+    '                    3) APP_STOP_GROUP="$name $pgid"' \
+    '                    3) :')
+report "G19: a group that no file records is forgotten when the app has ended" "$m" \
+       S22 "🔴 S22 no file records the group: the stop does not say that the app was stopped"
+
+m=$(mutant g20 "$NDT" \
+    '        [[ "$APP_STOP_GROUP" == "$1 $APP_GROUP" ]] && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"' \
+    '        :')
+report "G20: ndt down sends the user to a stop that will not find the group" "$m" \
+       S22 "  🔴 ndt down counts it, and names the group"
+
+m=$(mutant g21 "$NDT" \
+    '            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $name'"'"'s group ($pgid), and /proc does not show which"' \
+    '            :')
+report "G21: apps orphans says nothing about such a group" "$m" \
+       S22 "🔴 S22 apps orphans does not say that nothing is there"
+
+m=$(mutant g22 "$NDT" \
+    '    left="$(app_group_pids "$pgid")" || return $?
+    [[ -z "$left" ]]' \
+    '    left="$(app_group_pids "$pgid")" || return 2
+    [[ -z "$left" ]]')
+report "G22: nobody is seen at the first look, so the group is refused" "$m" \
+       S22 "🔴 S22 nobody is seen in the group at the first look: not empty, and nothing is sent"
 
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
@@ -772,8 +798,8 @@ report_down "D16 (control): a stop that answered 1 over an app that is gone is a
        "🔴 the stop answered 1 and nothing is left: not a failure"
 
 m=$(mutant d17 "$NDT" \
-    '    app_left_behind "$1" && return 0' \
-    '    :')
+    '    if app_left_behind "$1"; then' \
+    '    if false; then')
 report_down "D17: a group in doubt beside a stopped app is a clean teardown" "$m" \
        "🔴 a group in doubt beside a stopped app: the teardown ends 1"
 
