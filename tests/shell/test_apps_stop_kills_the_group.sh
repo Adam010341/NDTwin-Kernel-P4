@@ -55,7 +55,7 @@ NDT="${NDT_UNDER_TEST:-$HERE/../../tools/test_workflow/ndt}"
 #   NDT_STOP_SUITE_BLOCK=--list   the names, one per line
 # A block alone begins with an empty tree, and no block uses what another one left except the stranger of S2
 # (s_stranger). A check in no block is a failure, and so is a run that did not go through the blocks it was for.
-STOP_BLOCKS=(proc tree children refusals logsize S1 S2 S3 S4-S6 S7 S8 S9 S10 S11 S12 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 clean)
+STOP_BLOCKS=(proc tree children refusals logsize S1 S2 S3 S4-S6 S7 S8 S9 S10 S11 S12 S14 S15 S16 S17 S18 S19 S20 S21 S22 S23 S24 clean)
 BLOCKS_WANTED="${STOP_BLOCKS[*]}"
 if [[ -n "${NDT_STOP_SUITE_BLOCK+set}" ]]; then
     [[ "$NDT_STOP_SUITE_BLOCK" == --list ]] && { printf '%s\n' "${STOP_BLOCKS[@]}"; exit 0; }
@@ -1335,6 +1335,51 @@ S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK$(s_ticks 2)"; app_kill_group "$OUR" te 
 check "S23 control: the number went to another group before the second list: not killed" "0 -TERM -$OUR yes" "$S_OUT $(s_lives "$OUR")"
 s_after_term() { :; }
 s_end "$OUR"
+block_end; fi
+
+# S24: members of the group were seen, and survived TERM and KILL. The app has ended and no file records the group.
+#
+# [Co-developed with claude code -- Adam]
+# The stop ends 1 and names them. `ndt down` asked nobody about that group afterwards: the pidfile no longer leads to
+# it, and there is no .pgid. So it did not count an app whose processes were still running. The KILL is the stand-in
+# here: it is recorded and not sent, as for a process a KILL does not end (another user's, or one that cannot be woken).
+# The lists, the group, TERM and the system's answer about the group are real.
+if block S24; then
+s_handover
+printf '%s\n' "$OUR" > "$S_PIDF"; s_arm 0
+s_after_term() { s_handed_over 0; }
+s_at_kill() { :; }
+S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_stop te 2>&1; echo "RC=$?"
+          down_still_there te > "$S_N.down" 2>&1; echo "DOWN=$?"; echo "SENT=$(s_sent)" )"
+s_next
+check "premise: the app had ended and a new process of its group ran" "no yes" "$(cat "$S_N.then")"
+check "premise: the stop saw it after TERM and KILL, and ends 1" "yes yes" \
+      "$(has "process group $OUR still has members after TERM and KILL:" "$S_OUT") $(has "RC=1" "$S_OUT")"
+check "🔴 S24 ndt down counts a group whose members survived TERM and KILL, when no file records it" yes "$(has "DOWN=0" "$S_OUT")"
+check "  🔴 ndt down names that group, and says that no file records it" yes \
+      "$(has "process group $OUR, which te ran in, is NOT empty, and no file records it" "$(cat "$S_N.down")")"
+check "  nothing is signalled that was not before, and no record is made" "-TERM -$OUR;-KILL -$OUR yes no" \
+      "$(sed -n 's/^SENT=//p' <<<"$S_OUT") $(s_alive "$NEXT") $(yn test -e "$S_PGIDF")"
+s_end "$NEXT" "$OUR"
+
+# The control: the group has ended by the time `ndt down` asks. The new process is ended by its own pid, which is read
+# from the file the app wrote it to and is a number above 1 or nothing.
+s_handover
+printf '%s\n' "$OUR" > "$S_PIDF"; s_arm 0
+S_OUT="$( eval "$S_LISTS$S_KILLS$S_QUICK"; app_stop te >/dev/null 2>&1; echo "RC=$?"
+          n="$(cat "$TMPROOT/s.next" 2>/dev/null)"; end=$(( SECONDS + 30 ))
+          if [[ "$n" =~ ^[1-9][0-9]*$ ]] && (( n > 1 )); then
+              builtin kill -KILL "$n" 2>/dev/null
+              until [[ "$(s_alive "$n")" == no ]]; do (( SECONDS < end )) || break; command sleep 0.1; done
+              echo "ENDED=$(s_alive "$n")"
+          fi
+          down_still_there te > "$S_N.down" 2>&1; echo "DOWN=$?" )"
+s_next
+check "premise: the stop ended 1, and then the process it left had ended" "yes yes" "$(has "RC=1" "$S_OUT") $(has "ENDED=no" "$S_OUT")"
+check "S24 control: a group that has ended by then is not counted, and not named" "yes no" "$(has "DOWN=1" "$S_OUT") $(yn test -s "$S_N.down")"
+s_after_term() { :; }
+s_at_kill() { builtin kill "$@"; }
+s_end "$NEXT" "$OUR"
 block_end; fi
 
 if block clean; then

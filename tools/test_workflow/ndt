@@ -11165,7 +11165,7 @@ app_group_shown() {
 #
 # [Co-developed with claude code -- Adam]
 # APP_GROUP is the process group that was asked: the one the app is in or that is recorded for it
-# (app_recorded_pgid), or the one a stop could not see into (APP_STOP_GROUP) while somebody is in that one.
+# (app_recorded_pgid), or the one a stop could not empty or see into (APP_STOP_GROUP) while somebody is in that one.
 # APP_GROUP_STATE is what app_group_shown said about it:
 # shown, foreign (shown not to be the app's), unshown, or unlisted (a process is in it and /proc does not show
 # which: app_group_pids rc 3, also in APP_SURVIVOR_BLIND); empty when there is no such group, it has no
@@ -11187,10 +11187,11 @@ APP_SURVIVOR_BLIND=""
 APP_GROUP=""
 APP_GROUP_STATE=""
 # [Co-developed with claude code -- Adam] APP_STOP_GROUP: "<name> <pgid>", the group a stop in this run of ndt asked
-# last and could not see into (app_kill_group rc 3), or nothing. The app's pidfile led to that group, and once the app
-# has ended it does not any more: with no .pgid on file nobody would be asked, and with another number in it another
-# group would. It is remembered here and not written to app_<name>.pgid, because that file says that the app led a
-# session of its own.
+# last and could not empty: members of it were seen and survived TERM and KILL (app_kill_group rc 1), or it could not
+# see into it (rc 3); or nothing. When the app's pidfile led to that group, it does not any more once the app has
+# ended: with no .pgid on file nobody would be asked, and with another number in it another group would. It is
+# remembered here and not written to app_<name>.pgid, because that file says that the app led a session of its own.
+# It is only asked, never signalled: app_stop forgets it before it looks.
 APP_STOP_GROUP=""
 app_survivors() {
     local name="$1" pgid out rc pid
@@ -11395,7 +11396,8 @@ app_group_recorded() {
 
 # app_group_unlisted_say <name> <pgid> -- a process is in that group and /proc does not show which, so it could
 # neither be named nor stopped. When no file records that group, the next command cannot find it, and that is said.
-# [Co-developed with claude code -- Adam]
+# [Co-developed with claude code -- Adam] down_still_there also calls it for a group that no file records and whose
+# members a stop saw survive TERM and KILL. What it prints for a group no file records is true of that one too.
 app_group_unlisted_say() {
     local q
     if app_group_recorded "$1" "$2"; then
@@ -12647,7 +12649,10 @@ app_stop() {
                 app_kill_group "$pgid" "$name"; grc=$?
                 case "$grc" in
                     0) info "  process group $pgid: empty" ;;
-                    1) err "  process group $pgid still has members after TERM and KILL:"; rc=1
+                    # [Co-developed with claude code -- Adam] Remembered as in 3): once the app has ended, this group may be
+                    # one that nothing else leads `ndt down` to, and its members are still running.
+                    1) APP_STOP_GROUP="$name $pgid"
+                       err "  process group $pgid still has members after TERM and KILL:"; rc=1
                        for pid in $(app_group_pids "$pgid"); do
                            err "      $pid  uid $(proc_uid "$pid")  $(ps -o args= -p "$pid" 2>/dev/null | cut -c1-80)"
                        done

@@ -707,6 +707,22 @@ m=$(mutant g24 "$NDT" \
 report "G24 (control): ndt down names a group that the next stop will name" "$m" \
        S22 "🔴 S22 ndt down: a recorded group that a stop could not see into is counted, and the next stop names it"
 
+# --- a group whose members survived TERM and KILL (S24 of the suite) ----------------------------
+# [Co-developed with claude code -- Adam]
+
+m=$(mutant h1 "$NDT" \
+    '                    1) APP_STOP_GROUP="$name $pgid"' \
+    '                    1) :')
+report "H1: a group whose members survived TERM and KILL is forgotten when the app has ended" "$m" \
+       S24 "🔴 S24 ndt down counts a group whose members survived TERM and KILL, when no file records it"
+
+m=$(mutant h2 "$NDT" \
+    '    if app_left_behind "$1"; then' \
+    '    [[ "$APP_STOP_GROUP" == "$1 "* ]] && return 0
+    if app_left_behind "$1"; then')
+report "H2 (control): ndt down counts a remembered group that has ended" "$m" \
+       S24 "S24 control: a group that has ended by then is not counted, and not named"
+
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
 # What may be signalled at all is app_stop's, and P1 to P42 above are its guards.
