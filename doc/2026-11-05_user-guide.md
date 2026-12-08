@@ -967,7 +967,9 @@ the end, it says that one is and `/proc` does not show which, as on a machine th
 `ndt apps stop` prints `process group <number>, recorded for <app>, is NOT empty`, with how to look at it, how
 to stop it and how to remove the record, and exits 1. `ndt down` prints the same for an app that had already
 ended, and exits 1 too. When no file records the group, the message says so instead of `recorded for <app>`,
-because the next `ndt apps stop` or `ndt down` will not find that group.
+because the next `ndt apps stop` or `ndt down` will not find that group. `ndt down` prints the message about
+a group that no file records also when it found the app running, the app's own process has ended, and
+processes of its group that `/proc` does show were still there after TERM and KILL.
 `ndt down` signals by the same rules as `ndt apps stop`. For an app it finds running it prints none of these
 messages, only `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, and the one about a group
 that no file records, and it ends with rc 1 (4.9). The tests for all the rules above, about which processes

@@ -698,10 +698,10 @@ repository.
   tests on a busy machine, the rest was found by reading the code. None of it was seen on a live fabric, and
   the fix was not run on one either. (#200)
 - `ndt down` could end with rc 0 while processes of an app it had tried to stop were still running. When
-  processes of an app's group were still there after `ndt` had told them to end and then ended them by force,
-  for example because they belong to another user, `ndt down` printed `could NOT stop <app>`, but once the
-  app itself had ended and no file recorded its group, it did not look at that group again and did not
-  count it. It now names the group, says that no file records it, and exits 1 while anything in it runs.
+  processes of an app's group were still there after `ndt` had sent them TERM and then KILL, for example
+  processes of another user, `ndt down` printed `could NOT stop <app>`, but once the app itself had ended
+  and no file recorded its group, it did not look at that group again and did not count it. It now names
+  the group, says that no file records it, and exits 1 while anything in it runs.
   Nothing more is signalled than before, and `ndt apps stop` still exits 1 in that case, as it did. This was
   found by reading the code and was not seen on a live fabric; the fix was not run on one either. (#N)
 
