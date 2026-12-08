@@ -647,14 +647,14 @@ repository.
   moment counted as the app, when the process was found by its command line or is a program started
   by hand. A process that is alive but belongs to another user, so that `ndt` cannot see which
   checkout it is from, is still counted, with the reason. This was found by reading the code and was
-  not seen on a live fabric; the fix was not run on one either. (#N)
+  not seen on a live fabric; the fix was not run on one either. (#196)
 - An editor or pager that has `Traffic-engineering-App.py` or the file of `nsr` or `viz` open was counted as
   the app when it was started in the checkout, and `ndt down` ended it; it is no longer taken for the app by
   any command. For these three apps `ndt` now also looks at which program has the file as an argument: it
   has to be a Python or shell interpreter, or the file itself, or it has to write to the app's log. The log
   is for an app that `ndt apps` started with an interpreter whose file has another name (`TE_PY`, `NTG_PY`).
   An editor that is itself a Python or shell program cannot be told apart and is still counted. This was
-  found by reading the code and was not seen on a live fabric; the fix was not run on one either. (#N)
+  found by reading the code and was not seen on a live fabric; the fix was not run on one either. (#197)
 - `ndt apps stop`, and `ndt down` when it stops an app, signal only processes they can show to be the
   app's (`nsr`, `viz`, `te`). `ndt` writes down the number of the process group it starts an app in, and
   the system can give that number to another program's group once the app's has ended. `ndt` could then
@@ -671,7 +671,7 @@ repository.
   `ndt status` says so. `ndt apps orphans` says when the processes it lists are ones that `ndt apps stop`
   will not signal. A program that writes a file whose name only begins with the log's, such as `gzip`
   writing `app_viz.log.gz`, is no longer taken for the app by any command. This was found by reading the
-  code and was not seen on a live fabric; the fix was not run on one either. (#N)
+  code and was not seen on a live fabric; the fix was not run on one either. (#198)
 
 #### P4 proxy
 
