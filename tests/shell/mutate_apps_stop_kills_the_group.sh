@@ -34,6 +34,8 @@
 # error. Without the second a block that cannot run without another one would be red for every mutation.
 # 🔴 And a run that did not get to its end has caught nothing: it has to end with 1 and with the block's own
 # number of checks. TEST_TIMEOUT (seconds, default 1800) is for a run that hangs, not a limit to be near.
+# 🔴 A baseline that is red is printed whole. A suite that is red once in many runs cannot be asked again, and the
+# names of the red checks alone do not say why.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -55,6 +57,14 @@ run_against() {   # $1 = mutant dir, $2 = block (none: the whole suite)
 run_down_against() { NDT_UNDER_TEST="$1/ndt" timeout "$TEST_TIMEOUT" bash "$TEST_DOWN" 2>&1; }
 ran_of() { grep -oE '^Ran [0-9]+ checks' <<<"$1" | tail -1 | grep -oE '[0-9]+'; }   # $1 = a run's output
 declare -A BLOCK_RAN=()     # block -> its number of checks on the unmutated file
+# [Co-developed with claude code -- Adam]
+red_baseline() {   # $1 = what is wrong -- everything the last baseline run printed, then that, and the end of the gate
+    echo "  --- what that run printed (rc $BASE_RC):"
+    sed 's/^/  | /' <<<"$BASE_OUT"
+    echo "  --- end of that run"
+    echo "  $1"
+    exit 2
+}
 
 report() {   # $1 = mutation name, $2 = mutant dir, $3 = the block that sees it, $4 = case that must fail
     local out rc ran
@@ -122,23 +132,23 @@ cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
 BASE_OUT="$(run_against "$base")"; BASE_RC=$?; BASE_RAN="$(ran_of "$BASE_OUT")"
 tail -1 <<<"$BASE_OUT"
 [[ "$BASE_RC" -eq 0 && -n "$BASE_RAN" ]] \
-    || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  baseline is RED (rc $BASE_RC) -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
+    || red_baseline "baseline is RED (rc $BASE_RC) -- fix that first, mutations prove nothing on a red baseline"
 # [Co-developed with claude code -- Adam] Each block alone, and the sum. See the head of this file.
 BLOCKS="$(NDT_STOP_SUITE_BLOCK=--list bash "$TEST")" && [[ -n "$BLOCKS" ]] || { echo "  the suite does not list its blocks"; exit 2; }
 SUM=0
 for b in $BLOCKS; do
     t=$SECONDS; BASE_OUT="$(run_against "$base" "$b")"; BASE_RC=$?; n="$(ran_of "$BASE_OUT")"
     [[ "$BASE_RC" -eq 0 && "${n:-0}" -gt 0 ]] \
-        || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  block $b alone is not green (rc $BASE_RC, ${n:-no} checks) -- every mutation would look caught there"; exit 2; }
+        || red_baseline "block $b alone is not green (rc $BASE_RC, ${n:-no} checks) -- every mutation would look caught there"
     BLOCK_RAN[$b]="$n"; SUM=$((SUM + n))
     printf '  block %-9s alone: %s checks, green, %s s\n' "$b" "$n" "$((SECONDS - t))"
 done
 [[ "$SUM" -eq "$BASE_RAN" ]] || { echo "  the blocks have $SUM checks and the suite has $BASE_RAN -- a check is in no block, or in two"; exit 2; }
 BASE_OUT="$(run_against "$base" no-such-block)"; BASE_RC=$?
-[[ "$BASE_RC" -eq 2 && -z "$(ran_of "$BASE_OUT")" ]] || { echo "  a block that does not exist ended with rc $BASE_RC -- a mistyped one would be a run of nothing"; exit 2; }
+[[ "$BASE_RC" -eq 2 && -z "$(ran_of "$BASE_OUT")" ]] || red_baseline "a block that does not exist ended with rc $BASE_RC -- a mistyped one would be a run of nothing"
 t=$SECONDS; BASE_OUT="$(run_down_against "$base")"; BASE_RC=$?; BASE_DOWN_RAN="$(ran_of "$BASE_OUT")"
 [[ "$BASE_RC" -eq 0 && -n "$BASE_DOWN_RAN" ]] \
-    || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  the baseline of test_ndt_down_stops_only_ours.sh is RED (rc $BASE_RC) -- fix that first"; exit 2; }
+    || red_baseline "the baseline of test_ndt_down_stops_only_ours.sh is RED (rc $BASE_RC) -- fix that first"
 echo "  test_ndt_down_stops_only_ours.sh: $BASE_DOWN_RAN checks, green, $((SECONDS - t)) s"
 echo
 
@@ -226,7 +236,7 @@ m=$(mutant n6 "$NDT" \
         err "   reach the pids it can name. Restart it with this version of ndt to get a group."
         return 2
     fi
-    left="$(app_group_pids "$pgid")" || return 2' \
+    left="$(app_group_pids "$pgid")" || return $?' \
     '    left=any')
 report "N6 (control): the group signal is sent to ndt's own group" "$m" \
        refusals "🔴 app_kill_group refuses its own group -- the caller lives"
@@ -538,6 +548,165 @@ m=$(mutant p42 "$NDT" \
 report "P42: apps orphans offers a stop that will not signal the child" "$m" \
        S15 "  🔴 and does not offer the stop as its remedy"
 
+# --- a group is empty when the system says so (section 9c of the suite) --------------------------
+# [Co-developed with claude code -- Adam]
+
+m=$(mutant g1 "$NDT" \
+    '        group_has_members "$want" || return 0' \
+    '        return 0')
+report "G1: a group is empty when one list has nobody of it" "$m" \
+       S21 "🔴 S21 a process started while the app was told to end is stopped"
+
+m=$(mutant g2 "$NDT" \
+    '    [[ "$said" != *") - No such process" ]]' \
+    '    return 1')
+report "G2: a group in which nobody may be signalled is empty" "$m" \
+       S22 "🔴 S22 the same when nobody in it may be signalled"
+
+m=$(mutant g3 "$NDT" \
+    '    [[ "$said" != *") - No such process" ]]' \
+    '    return 0')
+report "G3 (control): no group is ever empty" "$m" \
+       S23 "S23 control: a group that has ended is empty after one list"
+
+m=$(mutant g4 "$NDT" \
+    '    [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]] || return 1' \
+    '    :')
+report "G4 (control): a number no process can have is a group with members" "$m" \
+       S23 "S23 control: a number no process can have is an empty group"
+
+m=$(mutant g5 "$NDT" \
+    '        group_has_members "$want" || return 0
+    done
+    return 3' \
+    '        group_has_members "$want" || return 0
+    done
+    return 0')
+report "G5: a group is empty when five lists have nobody of it" "$m" \
+       S22 "🔴 S22 no list shows who is in the group: rc 3 and no pid, not 'empty'"
+
+m=$(mutant g6 "$NDT" \
+    '        (( look == 0 )) && [[ -z "$left" ]] && return 0
+        group_reused_since' \
+    '        [[ -z "$left" ]] && return 0
+        group_reused_since')
+report "G6: nobody is seen after TERM, so the group is empty" "$m" \
+       S22 "🔴 S22 nobody is seen in the group after TERM: not empty"
+
+m=$(mutant g7 "$NDT" \
+    '    if (( look == 3 )); then group_has_members "$pgid" || return 0; return 3; fi' \
+    '    :')
+report "G7: a group in which nobody was seen is sent KILL" "$m" \
+       S22 "  and no KILL follows from that"
+
+m=$(mutant g8 "$NDT" \
+    '    (( look == 0 )) && [[ -z "$left" ]] && return 0
+    group_reused_since' \
+    '    [[ -z "$left" ]] && return 0
+    group_reused_since')
+report "G8: nobody is seen after KILL, so the group is empty" "$m" \
+       S22 "🔴 S22 nobody is seen in the group after KILL: not empty"
+
+m=$(mutant g9 "$NDT" \
+    '            APP_GROUP_STATE=unlisted' \
+    '            :')
+report "G9: a process in the group that cannot be named is only a search that could not be made" "$m" \
+       S22 "🔴 S22 a stop that finds nothing else ends 1 and keeps the record"
+
+m=$(mutant g10 "$NDT" \
+    '                    if (( ${#extra[@]} == 0 )) && [[ "$APP_GROUP_STATE" == unlisted ]]; then' \
+    '                    if false; then')
+report "G10: a stop throws away the record of a group that is not empty" "$m" \
+       S22 "🔴 S22 a stop that finds nothing else ends 1 and keeps the record"
+
+m=$(mutant g11 "$NDT" \
+    '    if [[ "$APP_GROUP_STATE" == unlisted ]]; then app_group_unlisted_say "$name" "$APP_GROUP"; return 1; fi' \
+    '    :')
+report "G11: the last look of a stop passes a group that is not empty" "$m" \
+       S22 "🔴 S22 the last look of a stop does not say that nothing is left, or only that it could not look"
+
+m=$(mutant g12 "$NDT" \
+    '        (( ${#APP_SURVIVORS[@]} == 0 )) && [[ "$APP_GROUP_STATE" != unlisted ]] && break' \
+    '        (( ${#APP_SURVIVORS[@]} == 0 )) && break')
+report "G12: the last look of a stop does not look again" "$m" \
+       S22 "  🔴 it looks again before it answers"
+
+m=$(mutant g13 "$NDT" \
+    '                       info "  process group $pgid: not empty, and /proc does not show who is in it; asked again once any pids below are stopped" ;;' \
+    '                       info "  process group $pgid: empty" ;;')
+report "G13: the stop says that such a group is empty" "$m" \
+       S22 "🔴 S22 a stop does not call such a group empty"
+
+m=$(mutant g14 "$NDT" \
+    '        if (( grc == 3 )); then' \
+    '        if false; then')
+report "G14: whether the pidfile of such a group is stale cannot be judged" "$m" \
+       S22 "🔴 S22 the pidfile is not stale"
+
+m=$(mutant g15 "$NDT" \
+    '    [[ "$APP_GROUP_STATE" == unlisted ]] && return 0' \
+    '    :')
+report "G15: ndt down takes such a group for a search that could not be made" "$m" \
+       S22 "🔴 S22 ndt down: it is something left running, and a failure"
+
+m=$(mutant g16 "$NDT" \
+    '    if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )) && [[ "$APP_GROUP_STATE" != unlisted ]]; then' \
+    '    if (( ${#APP_LEFT[@]} + ${#APP_LEFT_DOUBT[@]} == 0 )); then')
+report "G16: ndt down only warns about such a group" "$m" \
+       S22 "🔴 S22 ndt down: it is something left running, and a failure"
+
+m=$(mutant g17 "$NDT" \
+    '        elif [[ "$APP_GROUP_STATE" == unlisted ]]; then
+            :      # said below' \
+    '        elif false; then
+            :      # said below')
+report "G17: ndt down says that it stopped what was left, with somebody in the group" "$m" \
+       S22 "🔴 S22 ndt down: the log writer beside it is stopped, and it does not say that this was all"
+
+m=$(mutant g18 "$NDT" \
+    '    if [[ "$APP_GROUP_STATE" == unlisted ]]; then app_group_unlisted_say "$name" "$APP_GROUP"; rc=1; fi' \
+    '    :')
+report "G18: such a group does not fail ndt down" "$m" \
+       S22 "🔴 S22 ndt down: it is something left running, and a failure"
+
+m=$(mutant g19 "$NDT" \
+    '                    3) APP_STOP_GROUP="$name $pgid"' \
+    '                    3) :')
+report "G19: a group that no file records is forgotten when the app has ended" "$m" \
+       S22 "🔴 S22 no file records the group: the stop does not say that the app was stopped"
+
+m=$(mutant g20 "$NDT" \
+    '        [[ "$APP_STOP_GROUP" == "$1 $APP_GROUP" ]] && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"' \
+    '        :')
+report "G20: ndt down sends the user to a stop that will not find the group" "$m" \
+       S22 "  🔴 ndt down counts it, and names the group"
+
+m=$(mutant g21 "$NDT" \
+    '            APP_SURVIVOR_BLIND="${APP_SURVIVOR_BLIND:+$APP_SURVIVOR_BLIND; }process group: a process is in $out ($pgid), and /proc does not show which"' \
+    '            :')
+report "G21: apps orphans says nothing about such a group" "$m" \
+       S22 "🔴 S22 apps orphans does not say that nothing is there"
+
+m=$(mutant g22 "$NDT" \
+    '    left="$(app_group_pids "$pgid")" || return $?
+    [[ -z "$left" ]]' \
+    '    left="$(app_group_pids "$pgid")" || return 2
+    [[ -z "$left" ]]')
+report "G22: nobody is seen at the first look, so the group is refused" "$m" \
+       S22 "🔴 S22 nobody is seen in the group at the first look: not empty, and nothing is sent"
+
+m=$(mutant g23 "$NDT" \
+    '    if [[ "$APP_STOP_GROUP" == "$name "* ]] && group_has_members "${APP_STOP_GROUP#* }"; then' \
+    '    if [[ "$APP_STOP_GROUP" == "$name "* ]]; then')
+report "G23 (control): a remembered group that has ended is asked, and the recorded one is not" "$m" \
+       S23 "S23 control: a remembered group that has ended does not hide the recorded one"
+
+m=$(mutant g24 "$NDT" \
+    ' && ! app_group_recorded "$1" "$APP_GROUP" && app_group_unlisted_say "$1" "$APP_GROUP"' \
+    ' && app_group_unlisted_say "$1" "$APP_GROUP"')
+report "G24 (control): ndt down names a group that the next stop will name" "$m" \
+       S22 "🔴 S22 ndt down: a recorded group that a stop could not see into is counted, and the next stop names it"
+
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
 # What may be signalled at all is app_stop's, and P1 to P42 above are its guards.
@@ -641,8 +810,8 @@ report_down "D16 (control): a stop that answered 1 over an app that is gone is a
        "🔴 the stop answered 1 and nothing is left: not a failure"
 
 m=$(mutant d17 "$NDT" \
-    '    app_left_behind "$1" && return 0' \
-    '    :')
+    '    if app_left_behind "$1"; then' \
+    '    if false; then')
 report_down "D17: a group in doubt beside a stopped app is a clean teardown" "$m" \
        "🔴 a group in doubt beside a stopped app: the teardown ends 1"
 
