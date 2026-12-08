@@ -34,6 +34,8 @@
 # error. Without the second a block that cannot run without another one would be red for every mutation.
 # 🔴 And a run that did not get to its end has caught nothing: it has to end with 1 and with the block's own
 # number of checks. TEST_TIMEOUT (seconds, default 1800) is for a run that hangs, not a limit to be near.
+# 🔴 A baseline that is red is printed whole. A suite that is red once in many runs cannot be asked again, and the
+# names of the red checks alone do not say why.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -55,6 +57,14 @@ run_against() {   # $1 = mutant dir, $2 = block (none: the whole suite)
 run_down_against() { NDT_UNDER_TEST="$1/ndt" timeout "$TEST_TIMEOUT" bash "$TEST_DOWN" 2>&1; }
 ran_of() { grep -oE '^Ran [0-9]+ checks' <<<"$1" | tail -1 | grep -oE '[0-9]+'; }   # $1 = a run's output
 declare -A BLOCK_RAN=()     # block -> its number of checks on the unmutated file
+# [Co-developed with claude code -- Adam]
+red_baseline() {   # $1 = what is wrong -- everything the last baseline run printed, then that, and the end of the gate
+    echo "  --- what that run printed (rc $BASE_RC):"
+    sed 's/^/  | /' <<<"$BASE_OUT"
+    echo "  --- end of that run"
+    echo "  $1"
+    exit 2
+}
 
 report() {   # $1 = mutation name, $2 = mutant dir, $3 = the block that sees it, $4 = case that must fail
     local out rc ran
@@ -122,23 +132,23 @@ cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
 BASE_OUT="$(run_against "$base")"; BASE_RC=$?; BASE_RAN="$(ran_of "$BASE_OUT")"
 tail -1 <<<"$BASE_OUT"
 [[ "$BASE_RC" -eq 0 && -n "$BASE_RAN" ]] \
-    || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  baseline is RED (rc $BASE_RC) -- fix that first, mutations prove nothing on a red baseline"; exit 2; }
+    || red_baseline "baseline is RED (rc $BASE_RC) -- fix that first, mutations prove nothing on a red baseline"
 # [Co-developed with claude code -- Adam] Each block alone, and the sum. See the head of this file.
 BLOCKS="$(NDT_STOP_SUITE_BLOCK=--list bash "$TEST")" && [[ -n "$BLOCKS" ]] || { echo "  the suite does not list its blocks"; exit 2; }
 SUM=0
 for b in $BLOCKS; do
     t=$SECONDS; BASE_OUT="$(run_against "$base" "$b")"; BASE_RC=$?; n="$(ran_of "$BASE_OUT")"
     [[ "$BASE_RC" -eq 0 && "${n:-0}" -gt 0 ]] \
-        || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  block $b alone is not green (rc $BASE_RC, ${n:-no} checks) -- every mutation would look caught there"; exit 2; }
+        || red_baseline "block $b alone is not green (rc $BASE_RC, ${n:-no} checks) -- every mutation would look caught there"
     BLOCK_RAN[$b]="$n"; SUM=$((SUM + n))
     printf '  block %-9s alone: %s checks, green, %s s\n' "$b" "$n" "$((SECONDS - t))"
 done
 [[ "$SUM" -eq "$BASE_RAN" ]] || { echo "  the blocks have $SUM checks and the suite has $BASE_RAN -- a check is in no block, or in two"; exit 2; }
 BASE_OUT="$(run_against "$base" no-such-block)"; BASE_RC=$?
-[[ "$BASE_RC" -eq 2 && -z "$(ran_of "$BASE_OUT")" ]] || { echo "  a block that does not exist ended with rc $BASE_RC -- a mistyped one would be a run of nothing"; exit 2; }
+[[ "$BASE_RC" -eq 2 && -z "$(ran_of "$BASE_OUT")" ]] || red_baseline "a block that does not exist ended with rc $BASE_RC -- a mistyped one would be a run of nothing"
 t=$SECONDS; BASE_OUT="$(run_down_against "$base")"; BASE_RC=$?; BASE_DOWN_RAN="$(ran_of "$BASE_OUT")"
 [[ "$BASE_RC" -eq 0 && -n "$BASE_DOWN_RAN" ]] \
-    || { grep -A2 '^  FAILED' <<<"$BASE_OUT"; echo "  the baseline of test_ndt_down_stops_only_ours.sh is RED (rc $BASE_RC) -- fix that first"; exit 2; }
+    || red_baseline "the baseline of test_ndt_down_stops_only_ours.sh is RED (rc $BASE_RC) -- fix that first"
 echo "  test_ndt_down_stops_only_ours.sh: $BASE_DOWN_RAN checks, green, $((SECONDS - t)) s"
 echo
 
