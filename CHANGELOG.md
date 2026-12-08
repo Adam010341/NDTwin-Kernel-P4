@@ -704,7 +704,7 @@ repository.
   the group, says that no file records it, and exits 1 when something in it is still running. A later
   `ndt down` or `ndt apps stop` will not find that group, as the message says. Nothing more is signalled
   than before, and `ndt apps stop` still exits 1 in that case, as it did. This was found by reading the code
-  and was not seen on a live fabric; the fix was not run on one either. (#N)
+  and was not seen on a live fabric; the fix was not run on one either. (#201)
 - `ndt down` could end with rc 0 while a process of an app that it had found and not stopped was still
   running. When `ndt` found a process because it was writing to the app's log, and by the time the stop came
   to it the process no longer held the log open for writing (it had closed it, or the file had been renamed
@@ -716,7 +716,7 @@ repository.
   in the same way a process that an app it found running had started in a group shared with other programs,
   which it already counted without naming. `ndt apps stop` is unchanged. Nothing more is signalled than
   before. This was found by reading the code and was not seen on a live fabric; the fix was not run on one
-  either. (#N)
+  either. (#202)
 
 #### P4 proxy
 
