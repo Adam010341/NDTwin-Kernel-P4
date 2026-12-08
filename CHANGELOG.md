@@ -717,6 +717,15 @@ repository.
   which it already counted without naming. `ndt apps stop` is unchanged. Nothing more is signalled than
   before. This was found by reading the code and was not seen on a live fabric; the fix was not run on one
   either. (#202)
+- `ndt apps stop` could fail over a process that was on its way out. A process found writing to the app's log
+  that, when the stop came to it, no longer held the log open for writing was called NOT stopped at once, and
+  the stop exited 1, even when the process ended a moment later; `ndt down` counted it as well while it was
+  still running. The stop now waits up to 5 seconds for such a process, as it already did for a process the
+  app started in a group shared with other programs. One that ends meanwhile is neither named nor counted, and
+  does not make the stop fail; one that writes to the app's log again by then is stopped like any other
+  process that writes to it, which can take about 6 seconds more. A stop, or an `ndt down`, that meets such a
+  process prints nothing while it waits. This was found by reading the code and was not seen on a live fabric;
+  the change was not run on one either. (#203)
 
 #### P4 proxy
 

@@ -12708,6 +12708,14 @@ app_stop() {
                     err "   look at it, then:  kill $pid"
                     APP_STOP_LEFT+=("$pid"); rc=1
                 else
+                    # [Co-developed with claude code -- Adam] One that was found writing to the log may be ending, and
+                    # have closed it on its way out: waited for as the one above. Asked again after the wait: one that
+                    # writes to the log by then is stopped as a writer of it. One found by another channel is not waited for.
+                    if [[ "${e#* }" == "writing to "* ]]; then
+                        for epid in 1 2 3 4 5 6 7 8 9 10; do proc_gone "$pid" "$t0" && break; sleep 0.5; done
+                        proc_gone "$pid" "$t0" && continue
+                        [[ -z "$(app_log_writers "$name" "$pid")" ]] || { app_kill_by_existence "$pid" "$name" "${e#* }" "$t0" || rc=1; continue; }
+                    fi
                     # [Co-developed with claude code -- Adam] Remembered as the one above: the channel that found it no
                     # longer does, so once the app is gone nothing finds it again.
                     err "$name: pid $pid was NOT stopped: it was found because it was ${e#* }, and it no longer is"
@@ -15961,7 +15969,8 @@ usage: ndt <command>
                     the log, and so is an app that cannot be looked inside, unless
                     the pidfile names it or it is seen writing to its log. So is a
                     process found writing to the app's log that no longer does when
-                    the stop comes to it. The exit
+                    the stop comes to it, if it is still running 5 s later (one that
+                    writes to the log again by then is stopped as such). The exit
                     code is also 1 when, at the end, the system knows a process in the
                     app's group and /proc does not show which; the stop then says that
                     the group is not empty and how to look at it.

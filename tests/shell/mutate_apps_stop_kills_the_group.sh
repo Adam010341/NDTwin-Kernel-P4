@@ -859,6 +859,51 @@ m=$(mutant h21 "$NDT" \
 report "H21 (control): ndt down counts an app the stop failed over when nothing of it is left" "$m" \
        S25 "S25 control: a process the stop named that has ended by then is not counted"
 
+# --- the stop waits for a writer that no longer writes, as for one the app started (S25) --------
+# [Co-developed with claude code -- Adam]
+
+m=$(mutant w1 "$NDT" \
+    '                        for epid in 1 2 3 4 5 6 7 8 9 10; do proc_gone "$pid" "$t0" && break; sleep 0.5; done
+                        proc_gone "$pid" "$t0" && continue
+                        [[ -z "$(app_log_writers' \
+    '                        proc_gone "$pid" "$t0" && continue
+                        [[ -z "$(app_log_writers')
+report "W1: the stop does not wait for a writer that no longer writes" "$m" \
+       S25 "🔴 S25 a writer that no longer writes and ends while the stop waits for it is not named, and the stop ends 0"
+
+m=$(mutant w2 "$NDT" \
+    '                        proc_gone "$pid" "$t0" && continue
+                        [[ -z "$(app_log_writers' \
+    '                        [[ -z "$(app_log_writers')
+report "W2: one that ended during the wait is named all the same" "$m" \
+       S25 "🔴 S25 a writer that no longer writes and ends while the stop waits for it is not named, and the stop ends 0"
+
+m=$(mutant w3 "$NDT" \
+    '                        [[ -z "$(app_log_writers "$name" "$pid")" ]] || { app_kill_by_existence "$pid" "$name" "${e#* }" "$t0" || rc=1; continue; }' \
+    '                        :')
+report "W3: after the wait, whether it writes to the log is not asked again" "$m" \
+       S25 "🔴 S25 a writer that writes to the log again by the end of the wait is stopped as one, and the stop ends 0"
+
+m=$(mutant w4 "$NDT" \
+    '                        proc_gone "$pid" "$t0" && continue
+                        [[ -z "$(app_log_writers' \
+    '                        continue
+                        [[ -z "$(app_log_writers')
+report "W4 (control): a writer that no longer writes is never named, ended or not" "$m" \
+       S25 "🔴 S25 ndt down counts a process the stop named and did not stop, when it no longer writes to the app's log"
+
+m=$(mutant w5 "$NDT" \
+    '                    if [[ "${e#* }" == "writing to "* ]]; then' \
+    '                    if true; then')
+report "W5: a survivor found by another channel than the log is waited for too" "$m" \
+       S25 "S25 control: a survivor found by the app's port is named at once, and is not waited for"
+
+m=$(mutant w6 "$NDT" \
+    '                        [[ -z "$(app_log_writers "$name" "$pid")" ]] ||' \
+    '                        false ||')
+report "W6 (control): after the wait, a process that does not write to the log is signalled as if it did" "$m" \
+       S25 "  nothing is signalled that was not before, with the app found running"
+
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
 # What may be signalled at all is app_stop's, and P1 to P42 above are its guards.
