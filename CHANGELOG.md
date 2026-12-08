@@ -701,9 +701,10 @@ repository.
   processes of an app's group were still there after `ndt` had sent them TERM and then KILL, for example
   processes of another user, `ndt down` printed `could NOT stop <app>`, but once the app itself had ended
   and no file recorded its group, it did not look at that group again and did not count it. It now names
-  the group, says that no file records it, and exits 1 while anything in it runs.
-  Nothing more is signalled than before, and `ndt apps stop` still exits 1 in that case, as it did. This was
-  found by reading the code and was not seen on a live fabric; the fix was not run on one either. (#N)
+  the group, says that no file records it, and exits 1 when something in it is still running. A later
+  `ndt down` or `ndt apps stop` will not find that group, as the message says. Nothing more is signalled
+  than before, and `ndt apps stop` still exits 1 in that case, as it did. This was found by reading the code
+  and was not seen on a live fabric; the fix was not run on one either. (#N)
 
 #### P4 proxy
 
