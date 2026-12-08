@@ -705,6 +705,15 @@ repository.
   `ndt down` or `ndt apps stop` will not find that group, as the message says. Nothing more is signalled
   than before, and `ndt apps stop` still exits 1 in that case, as it did. This was found by reading the code
   and was not seen on a live fabric; the fix was not run on one either. (#N)
+- `ndt down` could end with rc 0 while a process it had named as not stopped was still running. When `ndt`
+  found a process of an app because it was writing to the app's log, and by the time the stop came to it the
+  process no longer wrote there (it had closed the log, or the log had been moved to another name), the stop
+  said that the process was NOT stopped and exited 1, as it still does. But `ndt down` did not count it, and
+  over an app that had already ended it said that it had stopped what the app left running. It now counts
+  it and exits 1 while that process runs, and over an app that had already ended it names the process. A
+  later `ndt down` or `ndt apps stop` will not find it unless it writes to the app's log again. Nothing more
+  is signalled than before. This was found by reading the code and was not seen on a live fabric; the fix
+  was not run on one either. (#N)
 
 #### P4 proxy
 

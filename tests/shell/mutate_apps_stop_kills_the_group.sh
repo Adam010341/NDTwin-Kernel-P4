@@ -723,6 +723,35 @@ m=$(mutant h2 "$NDT" \
 report "H2 (control): ndt down counts a remembered group that has ended" "$m" \
        S24 "S24 control: a group that has ended by then is not counted, and not named"
 
+# --- a process the stop named and did not stop, found by a log it no longer writes to (S25) -----
+# [Co-developed with claude code -- Adam]
+
+m=$(mutant h3 "$NDT" \
+    '                    APP_STOP_LEFT+=("$pid"); rc=1
+                fi' \
+    '                    rc=1
+                fi')
+report "H3: a process found by the log that no longer writes to it is forgotten" "$m" \
+       S25 "🔴 S25 ndt down counts a process the stop named and did not stop, when it no longer writes to the app's log"
+
+m=$(mutant h4 "$NDT" \
+    '        elif named="$(app_stop_left_running)"; then' \
+    '        elif false; then')
+report "H4: ndt down over an app that has ended does not ask what the stop named" "$m" \
+       S25 "🔴 S25 ndt down over an app that has ended counts what the stop named and did not stop"
+
+m=$(mutant h5 "$NDT" \
+    '        proc_running "$p" && out="${out:+$out }$p"' \
+    '        out="${out:+$out }$p"')
+report "H5 (control): ndt down over an app that has ended counts a named process that has ended" "$m" \
+       S25 "S25 control: what the stop named and has ended by then is not counted over an app that has ended"
+
+m=$(mutant h6 "$NDT" \
+    '        proc_running "$p" && return 0' \
+    '        return 0')
+report "H6 (control): ndt down counts a named process that has ended" "$m" \
+       S25 "S25 control: a process the stop named that has ended by then is not counted"
+
 # --- what `ndt down` does about processes an app left running after it ended --------------------
 # [Co-developed with claude code -- Adam]
 # What may be signalled at all is app_stop's, and P1 to P42 above are its guards.
