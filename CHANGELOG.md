@@ -527,7 +527,7 @@ repository.
   where a P4 program had put a label on it, in both directions, for as long as the labels were
   used. A stack cut by the capture keeps the L2 key. So does a stack with no bottom label within 8
   labels. So does a stack whose payload does not start like an IPv4 or IPv6 header as above. This
-  fix has not been run on a live fabric. (#N)
+  fix has not been run on a live fabric. (#204)
 
 #### `ndt`
 
