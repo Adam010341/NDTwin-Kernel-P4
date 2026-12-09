@@ -648,16 +648,16 @@ report "M-B24: a default action is INSERTed, which every target refuses" "$m" \
        "test_a_default_action_insert_is_sent_as_a_modify_and_says_so"
 
 m=$(mutant b19 "$CLIENT" \
-    '        self.stub.Write(req, timeout=RPC_TIMEOUT_S)
-
-        table_name = self._table_name(entry.table_id)' \
     '        try:
             self.stub.Write(req, timeout=RPC_TIMEOUT_S)
-        except grpc.RpcError:
-            update.type = TABLE_ENTRY_OPS["modify"]
-            self.stub.Write(req, timeout=RPC_TIMEOUT_S)
-
-        table_name = self._table_name(entry.table_id)')
+        except Exception as exc:' \
+    '        try:
+            try:
+                self.stub.Write(req, timeout=RPC_TIMEOUT_S)
+            except grpc.RpcError:
+                update.type = TABLE_ENTRY_OPS["modify"]
+                self.stub.Write(req, timeout=RPC_TIMEOUT_S)
+        except Exception as exc:')
 report "M-B19: the silent MODIFY fallback comes back, so an overwrite reports an insert" "$m" \
        "test_a_grpc_refusal_is_raised_and_not_retried_as_a_modify"
 

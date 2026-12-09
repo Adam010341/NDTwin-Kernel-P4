@@ -60,6 +60,10 @@ import tempfile
 import threading
 import time
 
+# [Co-developed with claude code -- Adam] Who the rule clock names for a POST /p4/table_entry
+# write. No cycle: rule_install_times imports only the standard library.
+from proxy_agent.rule_install_times import WRITER_API
+
 #: Turning replay on. Read through `RuleJournal.replay_enabled` so the parsing lives in one
 #: place and can be tested without touching the environment.
 REPLAY_ENV_VAR = "NDTWIN_RULE_JOURNAL_REPLAY"
@@ -1222,7 +1226,7 @@ class TableJournals:
             if client is None:
                 raise SwitchGone(f"switch {dpid} is no longer connected")
             try:
-                written = client.write_table_entry(spec, op)
+                written = client.write_table_entry(spec, op, writer=WRITER_API)
             except Exception as exc:  # noqa: BLE001 -- inspected, then re-raised unchanged
                 if (self.enabled and op == "delete" and refusal_is_not_found is not None
                         and refusal_is_not_found(exc)):

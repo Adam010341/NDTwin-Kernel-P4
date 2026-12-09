@@ -219,7 +219,7 @@ class AgainstARealTutorialsPipelineTest(unittest.TestCase):
         owned = getattr(p4_client_module, "TableOwnedByNDTwin",
                         type("TableOwnedByNDTwinIsNotDefinedYet", (Exception,), {}))
         with self.assertRaises(owned):
-            client.write_table_entry(spec)
+            client.write_table_entry(spec, writer="api")
         self.assertEqual(client.stub.requests, [],
                          "a refusal this proxy makes itself must not reach the switch")
 

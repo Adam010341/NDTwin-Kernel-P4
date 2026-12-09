@@ -47,8 +47,12 @@ comparing the two planes is comparing the same quantity.
 
 **The cost, stated plainly, because it is a real one.** An app that reroutes a bring-up
 destination -- MODIFY of an entry that already exists -- leaves that rule reading as old as the
-fabric, so a residue scan filtering by age will not see it. That is invisible on OVS too, and
-identically so. A rule an app *adds* is still visible, and an idempotent rewrite still cannot
+fabric, so a residue scan filtering by age will not see it. On NDTwin's P4 pipeline that is every
+route an app sets for a host, because the route table holds one entry per host; on OVS the app's
+rule is a rule of its own beside the router's. So the record also keeps, per entry, when a later
+write last landed on it, or may have landed (a write of identical content counts), and who wrote
+it (`record`'s `writer`), and GET /p4/rule_clock serves both. [Co-developed with claude code --
+Adam] A rule an app *adds* is still visible, and an idempotent rewrite still cannot
 make a rule look new -- which matters here because `install_initial_routes` is deliberately
 idempotent (`insert_ipv4_route` falls back to MODIFY) and the link watchdog re-runs it on every
 link transition, so a fabric flapping a link would otherwise reset every rule's age every few
@@ -66,6 +70,25 @@ from __future__ import annotations
 
 import threading
 import time
+
+# [Co-developed with claude code -- Adam]
+# Who wrote an entry's current content. Every write path names one, and `record` has no
+# default for it: a write that forgot to say who it was would otherwise be dated as somebody
+# else's. `api`: an application or an operator, through the proxy's write routes. `control_plane`:
+# the proxy's own routes (the bring-up refill, and the route a delete hands back). `package`: an
+# app package's own entries, and any entry the table-entry replay puts back, including ones first
+# written through POST /p4/table_entry.
+WRITER_API = "api"
+WRITER_CONTROL_PLANE = "control_plane"
+WRITER_PACKAGE = "package"
+WRITERS = (WRITER_API, WRITER_CONTROL_PLANE, WRITER_PACKAGE)
+
+
+def check_writer(writer):
+    """Raise ValueError unless `writer` is one of WRITERS. Returns it."""
+    if writer not in WRITERS:
+        raise ValueError(f"writer must be one of {list(WRITERS)}, got {writer!r}")
+    return writer
 
 
 def _value_key(value):
@@ -177,12 +200,32 @@ class RuleInstallTimes:
         self._lock = threading.Lock()
         #: entry_key -> monotonic reading at the FIRST accepted write of that entry
         self._at = {}
+        # [Co-developed with claude code -- Adam]
+        # When the entry was last written, and who wrote it. The first stamp above stays what
+        # `duration_sec` is counted from; these two answer the question it cannot: an app's
+        # route for a host is a MODIFY of the bring-up entry, which keeps the first stamp.
+        #: entry_key -> monotonic reading of the last write that landed, or may have landed, on
+        #: an entry that already had a stamp. Absent: not rewritten since the first stamp.
+        self._content_at = {}
+        #: entry_key -> writer of the current content, or None when the last write's outcome is
+        #: unknown (it may or may not have replaced the content).
+        self._writer = {}
 
     # --- writing ------------------------------------------------------------------
 
-    def record(self, dpid, table, priority, match, default=False):
+    def now(self):
+        """This record's clock. A write path reads it before sending, so an unknown outcome can
+        be dated at the attempt. [Co-developed with claude code -- Adam]"""
+        return self._monotonic()
+
+    def record(self, dpid, table, priority, match, default=False, *, writer):
         """
         Note that the switch has just accepted a write of this entry. Returns its key.
+
+        [Co-developed with claude code -- Adam]
+        `writer` is who wrote it (WRITERS), and it has no default. On a new entry it is the
+        first writer; on an entry that already has a stamp this write becomes the content's:
+        `content_at` moves to now and `writer` to this one, while the first stamp stays.
 
         Call this only after the write succeeded. A refused write installed nothing, and dating
         a rule that is not on the switch would put an age on somebody else's entry the next time
@@ -193,11 +236,34 @@ class RuleInstallTimes:
         it, so a P4 rule now answers the same question an OVS rule does. A rule only gets a new
         stamp after `forget` or `clear` -- that is, after it has actually left the switch.
         """
+        check_writer(writer)
         key = entry_key(dpid, table, priority, match, default)
         with self._lock:
             if key not in self._at:
                 self._at[key] = self._monotonic()
+            else:
+                self._content_at[key] = self._monotonic()
+            self._writer[key] = writer
         return key
+
+    def record_unknown_outcome(self, dpid, table, priority, match, default=False, *, at):
+        """
+        A write of this entry raised with no answer about the entry (a gRPC status and no
+        per-update error), so it may have landed. Returns whether the entry had a stamp.
+
+        [Co-developed with claude code -- Adam]
+        On an entry with a stamp, `content_at` becomes `at` (the attempt) and `writer` None:
+        the content may be the new one, and who wrote what is there is not known. The next
+        accepted write or a delete settles it. An entry with no stamp is left without one: it
+        is undated either way.
+        """
+        key = entry_key(dpid, table, priority, match, default)
+        with self._lock:
+            if key not in self._at:
+                return False
+            self._content_at[key] = at
+            self._writer[key] = None
+            return True
 
     def forget(self, dpid, table, priority, match, default=False):
         """
@@ -209,6 +275,8 @@ class RuleInstallTimes:
         """
         key = entry_key(dpid, table, priority, match, default)
         with self._lock:
+            self._content_at.pop(key, None)
+            self._writer.pop(key, None)
             return self._at.pop(key, None) is not None
 
     def clear(self):
@@ -221,8 +289,25 @@ class RuleInstallTimes:
         """
         with self._lock:
             self._at.clear()
+            self._content_at.clear()
+            self._writer.clear()
 
     # --- reading ------------------------------------------------------------------
+
+    def clock_of(self, dpid, table, priority, match, default=False):
+        """
+        `{"first_at", "content_at", "writer"}` for this entry, all None when it has no stamp.
+
+        [Co-developed with claude code -- Adam]
+        The raw monotonic readings, for `GET /p4/rule_clock`: `first_at` is the stamp
+        `duration_sec` counts from, `content_at` the last write on top of it (None: none), and
+        `writer` who wrote the current content (None: unknown, or no stamp).
+        """
+        key = entry_key(dpid, table, priority, match, default)
+        with self._lock:
+            return {"first_at": self._at.get(key),
+                    "content_at": self._content_at.get(key),
+                    "writer": self._writer.get(key)}
 
     def age_seconds(self, dpid, table, priority, match, default=False):
         """

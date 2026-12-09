@@ -359,7 +359,7 @@ class RuleInstallTimesTest(unittest.TestCase):
         self.assertIsNone(self.age())
 
     def test_a_recorded_entry_ages_with_the_clock(self):
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(12)
         self.assertAlmostEqual(self.age(), 12.0)
         self.clock.advance(20)
@@ -379,14 +379,14 @@ class RuleInstallTimesTest(unittest.TestCase):
         # the reroute case is at the client layer, where a reroute is a distinguishable call:
         # TheClientDatesWhatTheSwitchAcceptedTest.
         # test_an_app_rerouting_a_destination_does_not_make_the_rule_look_new.
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(30)
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
 
         self.assertAlmostEqual(self.age(), 30.0)
 
     def test_forgetting_an_entry_takes_its_age_with_it(self):
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.assertTrue(self.times.forget(1, LPM_TABLE, 0, self.match))
         self.assertIsNone(self.age())
 
@@ -394,16 +394,16 @@ class RuleInstallTimesTest(unittest.TestCase):
         self.assertFalse(self.times.forget(1, LPM_TABLE, 0, self.match))
 
     def test_a_reinstall_after_a_delete_is_dated_afresh(self):
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(60)
         self.times.forget(1, LPM_TABLE, 0, self.match)
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
 
         self.assertAlmostEqual(self.age(), 0.0)
 
     def test_clearing_forgets_every_entry(self):
-        self.times.record(1, LPM_TABLE, 0, self.match)
-        self.times.record(1, FIVE_TUPLE_TABLE, 100, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
+        self.times.record(1, FIVE_TUPLE_TABLE, 100, self.match, writer="api")
         self.assertEqual(len(self.times), 2)
 
         self.times.clear()
@@ -413,7 +413,7 @@ class RuleInstallTimesTest(unittest.TestCase):
 
     def test_a_clock_that_went_backwards_reports_zero_rather_than_a_negative_age(self):
         # duration_sec is unsigned on the wire; a negative here arrives as billions of seconds.
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(-5)
 
         self.assertEqual(self.age(), 0.0)
@@ -421,7 +421,7 @@ class RuleInstallTimesTest(unittest.TestCase):
     def test_the_wall_clock_time_is_derived_from_the_same_age(self):
         # Derived rather than stored: a second clock is a second answer, and the two disagree
         # the moment the system clock is stepped.
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(10)
         self.wall.advance(10)
 
@@ -435,26 +435,26 @@ class RuleInstallTimesTest(unittest.TestCase):
         # reach", and the newest stamp answers the opposite question -- it would say the record
         # began a moment ago however long it had actually been keeping rules, and an operator
         # reading it would conclude every undated rule on the switch predates the proxy.
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(600)
         self.wall.advance(600)
-        self.times.record(1, FIVE_TUPLE_TABLE, 100, self.match)
+        self.times.record(1, FIVE_TUPLE_TABLE, 100, self.match, writer="api")
 
         self.assertAlmostEqual(self.times.oldest_installed_at_epoch(), 1_700_000_000.0)
 
     def test_forgetting_the_oldest_entry_moves_the_reach_forward(self):
         # The stamp is gone with the rule, so the record no longer reaches back to it.
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(600)
         self.wall.advance(600)
-        self.times.record(1, FIVE_TUPLE_TABLE, 100, self.match)
+        self.times.record(1, FIVE_TUPLE_TABLE, 100, self.match, writer="api")
         self.times.forget(1, LPM_TABLE, 0, self.match)
 
         self.assertAlmostEqual(self.times.oldest_installed_at_epoch(), 1_700_000_600.0)
 
     def test_a_clock_that_went_backwards_does_not_date_the_record_in_the_future(self):
         # Same clamp age_seconds applies, and for a reader that will subtract this from now().
-        self.times.record(1, LPM_TABLE, 0, self.match)
+        self.times.record(1, LPM_TABLE, 0, self.match, writer="api")
         self.clock.advance(-5)
 
         self.assertAlmostEqual(self.times.oldest_installed_at_epoch(), 1_700_000_000.0)
@@ -483,7 +483,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
             self.client.device_id, entry["table"], entry["priority"], entry["match"])
 
     def test_an_accepted_route_install_is_dated(self):
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.clock.advance(12)
 
         self.assertAlmostEqual(self.age_of(read_back_lpm()), 12.0)
@@ -495,7 +495,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         client = a_client(stub=RecordingStub(
             write_error=FakeRpcError(grpc.StatusCode.UNKNOWN), always=True))
 
-        self.assertFalse(client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3))
+        self.assertFalse(client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"))
         self.assertIsNone(client.rule_install_times.age_seconds(
             1, LPM_TABLE, 0, read_back_lpm()["match"]))
 
@@ -505,7 +505,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         client = a_client(stub=RecordingStub(
             write_error=FakeRpcError(grpc.StatusCode.UNKNOWN), always=False))
 
-        self.assertTrue(client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3))
+        self.assertTrue(client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"))
         self.assertIsNotNone(client.rule_install_times.age_seconds(
             1, LPM_TABLE, 0, read_back_lpm()["match"]))
 
@@ -514,7 +514,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         # insert_ipv4_route falls back to MODIFY when bmv2 reports the entry already exists. So
         # `record` is called on the modify path too; it is only a no-op when a stamp is already
         # held.
-        self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 9)
+        self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 9, writer="api")
 
         self.assertIsNotNone(self.age_of(read_back_lpm()))
 
@@ -528,14 +528,14 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         # REROUTED reads as old as the fabric, so an age-filtered residue scan will not see it.
         # It would not see it on OVS either. A rule an app ADDS is still visible -- that is
         # test_an_accepted_route_install_is_dated -- and so is one it deletes and reinstalls.
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.clock.advance(600)
-        self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 9)
+        self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 9, writer="api")
 
         self.assertAlmostEqual(self.age_of(read_back_lpm()), 600.0)
 
     def test_an_accepted_delete_takes_the_date_away(self):
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.assertTrue(self.client.delete_ipv4_route("10.0.0.4", 32))
 
         self.assertIsNone(self.age_of(read_back_lpm()))
@@ -543,7 +543,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
     def test_a_refused_delete_keeps_the_date_because_the_rule_is_still_there(self):
         # 🔴 Control. Forgetting on a refused delete would leave a rule on the switch that this
         # proxy can no longer date -- residue it installed itself, reported as 0/0.
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.client.stub.write_error = FakeRpcError(grpc.StatusCode.INTERNAL)
         self.client.stub.always = True
 
@@ -551,7 +551,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         self.assertIsNotNone(self.age_of(read_back_lpm()))
 
     def test_a_delete_of_something_already_gone_still_clears_the_date(self):
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.client.stub.write_error = FakeRpcError(grpc.StatusCode.NOT_FOUND)
         self.client.stub.always = True
 
@@ -561,7 +561,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
     def test_an_accepted_five_tuple_install_is_dated(self):
         keys = {"hdr.ipv4.srcAddr": "10.0.0.1", "hdr.ipv4.dstAddr": "10.0.0.4",
                 "hdr.ipv4.protocol": 6, "meta.l4_dst_port": 80}
-        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3)
+        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3, writer="api")
         self.clock.advance(4)
 
         read_back = {
@@ -584,7 +584,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         # on a throwaway simple_switch_grpc). A write that kept the 0xffff mask would be dated
         # under a key no read-back ever has, and the rule would report 0/0.
         keys = {"standard_metadata.ingress_port": 2, "hdr.ipv4.dstAddr": "10.0.0.4"}
-        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3)
+        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3, writer="api")
         self.clock.advance(6)
 
         read_back = {
@@ -602,7 +602,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
 
     def test_a_five_tuple_delete_takes_its_date_away(self):
         keys = {"hdr.ipv4.dstAddr": "10.0.0.4", "hdr.ipv4.protocol": 6}
-        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3)
+        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3, writer="api")
         self.assertEqual(len(self.client.rule_install_times), 1)
 
         self.assertTrue(self.client.delete_5tuple_rule(keys, 101))
@@ -611,7 +611,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
 
     def test_a_five_tuple_rule_at_another_priority_is_a_different_rule(self):
         keys = {"hdr.ipv4.dstAddr": "10.0.0.4"}
-        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3)
+        self.client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3, writer="api")
         self.client.delete_5tuple_rule(keys, 102)
 
         self.assertEqual(len(self.client.rule_install_times), 1)
@@ -620,7 +620,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
         # 🔴 The join between the two sides, in the shape that breaks it. Written as four bytes,
         # read back as one; a key that compared raw bytes would report 0/0 for this rule -- and
         # 0/0 is the defect, so nothing downstream would look wrong.
-        self.client.insert_ipv4_route("0.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("0.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.clock.advance(9)
 
         self.assertAlmostEqual(self.age_of(read_back_lpm(dst=b"\x04")), 9.0)
@@ -633,7 +633,7 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
             fh.write(b"{}")
         self.addCleanup(os.unlink, path)
         client = a_client(clock=self.clock, json_path=path)
-        client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.assertEqual(len(client.rule_install_times), 1)
 
         client.set_forwarding_pipeline_config()
@@ -695,7 +695,7 @@ class TheEndpointReadsTheClientsOwnRecordTest(unittest.TestCase):
         clock = FakeClock()
         times = RuleInstallTimes(monotonic=clock)
         entry = read_back_lpm()
-        times.record(dpid, entry["table"], entry["priority"], entry["match"])
+        times.record(dpid, entry["table"], entry["priority"], entry["match"], writer="api")
         clock.advance(age)
         api_routes.topology = FakeTopology(
             switches={dpid: FlowStatsClient([entry], times)})

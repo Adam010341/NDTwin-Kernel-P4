@@ -158,7 +158,7 @@ class TheProxyAcceptsWhatTheExerciseWritesTest(unittest.TestCase):
         # TableEntryInvalid and `stub.requests` ends at 3.
         for index, entry in enumerate(the_real_entries()):
             with self.subTest(entry=index, table=entry["table"]):
-                self.client.write_table_entry(entry, "insert")
+                self.client.write_table_entry(entry, "insert", writer="api")
         self.assertEqual(len(self.stub.requests), 6,
                          "every entry the upstream exercise ships must reach the switch")
 
@@ -168,7 +168,7 @@ class TheProxyAcceptsWhatTheExerciseWritesTest(unittest.TestCase):
         # accepted by bmv2 as a tunnel id nobody asked for.
         entry = [e for e in the_real_entries()
                  if e["match"].get("hdr.myTunnel.dst_id") == [2]][0]
-        self.client.write_table_entry(entry, "insert")
+        self.client.write_table_entry(entry, "insert", writer="api")
         written = self.stub.requests[0].updates[0].entity.table_entry
         self.assertEqual(len(written.match), 1)
         self.assertEqual(written.match[0].exact.value, (2).to_bytes(2, "big"))
@@ -178,7 +178,7 @@ class TheProxyAcceptsWhatTheExerciseWritesTest(unittest.TestCase):
         # moved it.
         entry = dict(the_real_entries()[3])
         entry["match"] = {"hdr.myTunnel.dst_id": 2}
-        self.client.write_table_entry(entry, "insert")
+        self.client.write_table_entry(entry, "insert", writer="api")
         written = self.stub.requests[0].updates[0].entity.table_entry
         self.assertEqual(written.match[0].exact.value, (2).to_bytes(2, "big"))
 
@@ -187,7 +187,7 @@ class TheProxyAcceptsWhatTheExerciseWritesTest(unittest.TestCase):
         # of POST /p4/table_entry through a Python client can.
         entry = dict(the_real_entries()[3])
         entry["match"] = {"hdr.myTunnel.dst_id": (2,)}
-        self.client.write_table_entry(entry, "insert")
+        self.client.write_table_entry(entry, "insert", writer="api")
         written = self.stub.requests[0].updates[0].entity.table_entry
         self.assertEqual(written.match[0].exact.value, (2).to_bytes(2, "big"))
 
@@ -213,7 +213,7 @@ class TheProxyAcceptsWhatTheExerciseWritesTest(unittest.TestCase):
              # `build_table_entry` has already accepted the match -- so the test would pass on
              # broken code and fail on correct code, for a reason that is not the subject.
              "action_name": "MyIngress.myTunnel_forward",
-             "action_params": {"port": 1}}, "insert")
+             "action_params": {"port": 1}}, "insert", writer="api")
         written = self.stub.requests[0].updates[0].entity.table_entry
         self.assertEqual(written.match[0].exact.value,
                          bytes.fromhex("080000000111"))
@@ -231,7 +231,7 @@ class TheRefusalsThatStayTest(unittest.TestCase):
         entry = dict(the_real_entries()[3])
         entry["match"] = {"hdr.myTunnel.dst_id": value}
         with self.assertRaises(TableEntryInvalid) as caught:
-            self.client.write_table_entry(entry, "insert")
+            self.client.write_table_entry(entry, "insert", writer="api")
         self.assertEqual(self.stub.requests, [], "a refusal must reach no switch")
         return str(caught.exception)
 
@@ -286,7 +286,7 @@ class TheProxyAndPreFlightAgreeTest(unittest.TestCase):
 
     def proxy_accepts(self, entry):
         try:
-            self.client.write_table_entry(entry, "insert")
+            self.client.write_table_entry(entry, "insert", writer="api")
             return True
         except Exception:  # noqa: BLE001 -- the question is accept/refuse, not which refusal
             return False

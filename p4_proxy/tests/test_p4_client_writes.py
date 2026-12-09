@@ -429,11 +429,11 @@ class InsertRouteTest(unittest.TestCase):
     def test_a_successful_insert_reports_true_rather_than_none(self):
         # None is falsy, and route_flow does `bool(...)` on it, so a missing return turns every
         # successful install into {"status": "error"} at the REST layer.
-        result = self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        result = self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.assertIs(result, True)
 
     def test_the_entry_is_an_insert_into_ipv4_lpm_addressed_to_this_device(self):
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         request = self.client.stub.requests[0]
 
         self.assertEqual(request.device_id, 1)
@@ -444,7 +444,7 @@ class InsertRouteTest(unittest.TestCase):
     def test_the_prefix_length_the_caller_asked_for_is_the_one_sent(self):
         # A prefix pinned to /32 here would install a host route where a subnet route was asked
         # for, which forwards correctly for one address and blackholes the rest of the subnet.
-        self.client.insert_ipv4_route("10.0.0.0", 24, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.0", 24, "00:00:00:00:00:04", 3, writer="api")
         match = only_update(self.client.stub.requests[0]).entity.table_entry.match[0]
 
         self.assertEqual(match.field_id, DST_ADDR_FIELD_ID)
@@ -454,7 +454,7 @@ class InsertRouteTest(unittest.TestCase):
     def test_the_output_port_is_two_bytes_big_endian(self):
         # bit<9> in the pipeline. Little-endian would send port 3 as 0x0300 = 768, which is not a
         # port on any bmv2 here, so every packet matching the rule would be dropped.
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         params = {p.param_id: p.value
                   for p in only_update(self.client.stub.requests[0]).entity.table_entry
                   .action.action.params}
@@ -463,7 +463,7 @@ class InsertRouteTest(unittest.TestCase):
     def test_the_next_hop_mac_goes_in_the_dstAddr_parameter_as_six_raw_bytes(self):
         # Swapping the two parameter ids sends a MAC where a port is expected and vice versa;
         # PI accepts neither, and the resulting UNKNOWN used to be read as "already exists".
-        self.client.insert_ipv4_route("10.0.0.4", 32, "de:ad:be:ef:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "de:ad:be:ef:00:04", 3, writer="api")
         action = only_update(self.client.stub.requests[0]).entity.table_entry.action.action
 
         self.assertEqual(action.action_id, IPV4_FORWARD_ID)
@@ -474,7 +474,7 @@ class InsertRouteTest(unittest.TestCase):
         # A proxy restart against live switches must reprogram, not refuse. The old code left
         # the existing entry alone, so a recalculated path never took effect.
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.ALREADY_EXISTS))
-        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3), True)
+        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"), True)
 
         types = [only_update(r).type for r in self.client.stub.requests]
         self.assertEqual(types, [p4runtime_pb2.Update.INSERT, p4runtime_pb2.Update.MODIFY])
@@ -483,7 +483,7 @@ class InsertRouteTest(unittest.TestCase):
         # Measured against a real bmv2: a duplicate table entry comes back as UNKNOWN with an
         # empty details string, not ALREADY_EXISTS. This is the case a code-specific check missed.
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.UNKNOWN, details=""))
-        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3), True)
+        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"), True)
 
         types = [only_update(r).type for r in self.client.stub.requests]
         self.assertEqual(types, [p4runtime_pb2.Update.INSERT, p4runtime_pb2.Update.MODIFY])
@@ -493,7 +493,7 @@ class InsertRouteTest(unittest.TestCase):
         # asked for, otherwise a recomputed path is reported as installed while the switch keeps
         # forwarding out of the old port.
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.UNKNOWN, details=""))
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 7)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 7, writer="api")
 
         modify = only_update(self.client.stub.requests[1])
         params = {p.param_id: p.value for p in modify.entity.table_entry.action.action.params}
@@ -504,7 +504,7 @@ class InsertRouteTest(unittest.TestCase):
         # the same election id cannot help, and treating it as a duplicate would report success.
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.PERMISSION_DENIED),
                                          always=True)
-        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3), False)
+        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"), False)
         self.assertEqual(len(self.client.stub.requests), 1,
                          "a status that cannot mean 'already exists' was retried anyway")
 
@@ -512,7 +512,7 @@ class InsertRouteTest(unittest.TestCase):
         # always=True is the point: the fallback retries, so a stub that fails only once would
         # let the retry succeed and this would pass while asserting nothing.
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.UNKNOWN), always=True)
-        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3), False)
+        self.assertIs(self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"), False)
         self.assertEqual(len(self.client.stub.requests), 2,
                          "both an INSERT and a MODIFY should have been attempted")
 
@@ -531,7 +531,7 @@ class InsertRouteTest(unittest.TestCase):
 
         self.client.stub = Exploding()
         with self.assertRaises(Boom):
-            self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+            self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
 
 
 # --- delete ------------------------------------------------------------------------
@@ -590,17 +590,17 @@ class ModifyRouteTest(unittest.TestCase):
         # The bug this guards: the success path had no `return True`, so it fell off the end
         # returning None, topology_manager.modify_flow passed that through, and api_routes turned
         # every *successful* modify into HTTP 400.
-        self.assertIs(self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3), True)
+        self.assertIs(self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"), True)
 
     def test_it_is_a_modify_update_and_not_an_insert(self):
         # An INSERT here fails with a duplicate status against an entry that already exists,
         # which is the entire situation modify is called for.
-        self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.assertEqual(only_update(self.client.stub.requests[0]).type,
                          p4runtime_pb2.Update.MODIFY)
 
     def test_the_modify_carries_the_new_port_and_mac(self):
-        self.client.modify_ipv4_route("10.0.0.4", 32, "de:ad:be:ef:00:04", 9)
+        self.client.modify_ipv4_route("10.0.0.4", 32, "de:ad:be:ef:00:04", 9, writer="api")
         action = only_update(self.client.stub.requests[0]).entity.table_entry.action.action
         params = {p.param_id: p.value for p in action.params}
 
@@ -609,7 +609,7 @@ class ModifyRouteTest(unittest.TestCase):
 
     def test_a_failed_modify_is_reported_as_failure(self):
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.NOT_FOUND), always=True)
-        self.assertIs(self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3),
+        self.assertIs(self.client.modify_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api"),
                       False)
 
 
@@ -1127,7 +1127,7 @@ class WriteDeadlineTest(unittest.TestCase):
         self.client = a_client(self.stub)
 
     def test_an_insert_carries_a_deadline(self):
-        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
         self.assertTrue(self.stub.write_timeouts, "no Write reached the stub")
         for t in self.stub.write_timeouts:
             self.assertIsNotNone(t, "a Write was sent with no deadline")
@@ -1141,7 +1141,7 @@ class WriteDeadlineTest(unittest.TestCase):
 
     def test_the_deadline_is_not_so_short_that_a_slow_table_write_is_reported_as_failed(self):
         # A tighter bound would make DEADLINE_EXCEEDED report a rule that did land as failed.
-        self.client.insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4)
+        self.client.insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api")
         self.assertGreaterEqual(min(self.stub.write_timeouts), 1.0)
 
 
@@ -1433,7 +1433,7 @@ class TheElectionIdOnEveryRequestTest(unittest.TestCase):
 
     def test_an_ipv4_route_insert_carries_this_clients_election_id(self):
         stub = RecordingStub()
-        a_bidding_client(self.BID, stub).insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4)
+        a_bidding_client(self.BID, stub).insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api")
         req = stub.requests[-1]
         self.assertEqual((req.election_id.high, req.election_id.low), self.BID)
 
@@ -1445,7 +1445,7 @@ class TheElectionIdOnEveryRequestTest(unittest.TestCase):
 
     def test_an_ipv4_route_modify_carries_this_clients_election_id(self):
         stub = RecordingStub()
-        a_bidding_client(self.BID, stub).modify_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4)
+        a_bidding_client(self.BID, stub).modify_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api")
         req = stub.requests[-1]
         self.assertEqual((req.election_id.high, req.election_id.low), self.BID)
 
@@ -1453,7 +1453,7 @@ class TheElectionIdOnEveryRequestTest(unittest.TestCase):
         stub = RecordingStub()
         client = a_bidding_client(self.BID, stub)
         client.insert_5tuple_rule({"hdr.ipv4.dstAddr": "10.0.0.5"}, 101,
-                                  "00:00:00:00:00:05", 4)
+                                  "00:00:00:00:00:05", 4, writer="api")
         req = stub.requests[-1]
         self.assertEqual((req.election_id.high, req.election_id.low), self.BID)
 
@@ -1461,7 +1461,7 @@ class TheElectionIdOnEveryRequestTest(unittest.TestCase):
         stub = RecordingStub()
         client = a_bidding_client(self.BID, stub)
         client.modify_5tuple_rule({"hdr.ipv4.dstAddr": "10.0.0.5"}, 101,
-                                  "00:00:00:00:00:05", 4)
+                                  "00:00:00:00:00:05", 4, writer="api")
         req = stub.requests[-1]
         self.assertEqual((req.election_id.high, req.election_id.low), self.BID)
 
@@ -1474,7 +1474,7 @@ class TheElectionIdOnEveryRequestTest(unittest.TestCase):
 
     def test_the_default_is_still_the_literal_zero_one_the_fabric_has_always_bid(self):
         stub = RecordingStub()
-        a_client(stub).insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4)
+        a_client(stub).insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api")
         req = stub.requests[-1]
         self.assertEqual((req.election_id.high, req.election_id.low), (0, 1))
         self.assertEqual(p4_client_module.DEFAULT_ELECTION_ID, (0, 1))
@@ -1537,16 +1537,16 @@ class AReadOnlyClientTest(unittest.TestCase):
     def test_an_external_client_refuses_every_table_write(self):
         for label, call in (
                 ("insert_ipv4_route",
-                 lambda c: c.insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4)),
+                 lambda c: c.insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api")),
                 ("delete_ipv4_route", lambda c: c.delete_ipv4_route("10.0.0.5", 32)),
                 ("modify_ipv4_route",
-                 lambda c: c.modify_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4)),
+                 lambda c: c.modify_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api")),
                 ("insert_5tuple_rule",
                  lambda c: c.insert_5tuple_rule({"hdr.ipv4.dstAddr": "10.0.0.5"}, 101,
-                                                "00:00:00:00:00:05", 4)),
+                                                "00:00:00:00:00:05", 4, writer="api")),
                 ("modify_5tuple_rule",
                  lambda c: c.modify_5tuple_rule({"hdr.ipv4.dstAddr": "10.0.0.5"}, 101,
-                                                "00:00:00:00:00:05", 4)),
+                                                "00:00:00:00:00:05", 4, writer="api")),
                 ("delete_5tuple_rule",
                  lambda c: c.delete_5tuple_rule({"hdr.ipv4.dstAddr": "10.0.0.5"}, 101)),
         ):
@@ -1607,7 +1607,7 @@ class AReadOnlyClientTest(unittest.TestCase):
         # The negative half: the guard fires on the flag, not on some incidental property of the
         # fixture. Without this, deleting `arbitration` entirely would leave the suite green.
         stub = RecordingStub()
-        self.assertIs(a_client(stub).insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4),
+        self.assertIs(a_client(stub).insert_ipv4_route("10.0.0.5", 32, "00:00:00:00:00:05", 4, writer="api"),
                       True)
 
 
@@ -1829,7 +1829,7 @@ class BuildTableEntryTest(unittest.TestCase):
             client.write_table_entry({"table": "Synthetic.unspecified_table",
                                       "match": {"meta.probe_key": 7},
                                       "action_name": "MyIngress.send_to_cpu",
-                                      "action_params": {}})
+                                      "action_params": {}}, writer="api")
         self.assertEqual(client.stub.requests, [], "an unsupported table put a request on the wire")
 
     def test_the_match_type_name_comes_from_the_generated_enum(self):
@@ -1926,7 +1926,7 @@ class WriteTableEntryTest(unittest.TestCase):
         return spec
 
     def test_an_insert_is_an_insert_addressed_to_this_device_with_this_election_id(self):
-        result = self.client.write_table_entry(self.spec())
+        result = self.client.write_table_entry(self.spec(), writer="api")
         request = self.client.stub.requests[0]
         self.assertEqual(request.device_id, 1)
         self.assertEqual((request.election_id.high, request.election_id.low), (0, 1))
@@ -1936,15 +1936,15 @@ class WriteTableEntryTest(unittest.TestCase):
         self.assertFalse(result["priority_honoured"])
 
     def test_modify_and_delete_send_the_update_type_they_name(self):
-        self.client.write_table_entry(self.spec(), "modify")
-        self.client.write_table_entry(self.spec(), "delete")
+        self.client.write_table_entry(self.spec(), "modify", writer="api")
+        self.client.write_table_entry(self.spec(), "delete", writer="api")
         self.assertEqual([only_update(r).type for r in self.client.stub.requests],
                          [p4runtime_pb2.Update.MODIFY, p4runtime_pb2.Update.DELETE])
 
     def test_a_delete_may_omit_the_action_because_it_names_the_entry_not_what_it_did(self):
         spec = self.spec()
         del spec["action_name"], spec["action_params"]
-        self.client.write_table_entry(spec, "delete")
+        self.client.write_table_entry(spec, "delete", writer="api")
         self.assertEqual(only_update(self.client.stub.requests[0]).type,
                          p4runtime_pb2.Update.DELETE)
 
@@ -1952,12 +1952,12 @@ class WriteTableEntryTest(unittest.TestCase):
         spec = self.spec()
         del spec["action_name"], spec["action_params"]
         with self.assertRaises(p4_client_module.TableEntryInvalid):
-            self.client.write_table_entry(spec, "insert")
+            self.client.write_table_entry(spec, "insert", writer="api")
         self.assertEqual(self.client.stub.requests, [])
 
     def test_an_unknown_op_is_refused_and_nothing_is_written(self):
         with self.assertRaises(p4_client_module.TableEntryInvalid):
-            self.client.write_table_entry(self.spec(), "upsert")
+            self.client.write_table_entry(self.spec(), "upsert", writer="api")
         self.assertEqual(self.client.stub.requests, [])
 
     def test_a_default_action_insert_is_sent_as_a_modify_and_says_so(self):
@@ -1967,7 +1967,7 @@ class WriteTableEntryTest(unittest.TestCase):
         # the result reports what actually went on the wire.
         result = self.client.write_table_entry(
             {"table": "MyIngress.ipv4_lpm", "default_action": True,
-             "action_name": "MyIngress.send_to_cpu", "action_params": {}})
+             "action_name": "MyIngress.send_to_cpu", "action_params": {}}, writer="api")
         self.assertEqual(result["op"], "modify")
         self.assertTrue(result["op_substituted"])
         self.assertEqual(only_update(self.client.stub.requests[0]).type,
@@ -1983,7 +1983,7 @@ class WriteTableEntryTest(unittest.TestCase):
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.ALREADY_EXISTS),
                                          always=True)
         with self.assertRaises(grpc.RpcError):
-            self.client.write_table_entry(self.spec())
+            self.client.write_table_entry(self.spec(), writer="api")
         self.assertEqual([only_update(r).type for r in self.client.stub.requests],
                          [p4runtime_pb2.Update.INSERT],
                          "a MODIFY here would overwrite somebody's rule and report an insert")
@@ -1991,18 +1991,18 @@ class WriteTableEntryTest(unittest.TestCase):
     def test_an_accepted_write_is_dated_so_its_age_can_be_reported(self):
         # FIXED-ISSUES G-13: bmv2 cannot say how old an entry is, so the write path says it.
         self.assertEqual(len(self.client.rule_install_times), 0)
-        self.client.write_table_entry(self.spec())
+        self.client.write_table_entry(self.spec(), writer="api")
         self.assertEqual(len(self.client.rule_install_times), 1)
 
     def test_a_delete_forgets_the_stamp_so_the_next_rule_does_not_inherit_its_age(self):
-        self.client.write_table_entry(self.spec())
-        self.client.write_table_entry(self.spec(), "delete")
+        self.client.write_table_entry(self.spec(), writer="api")
+        self.client.write_table_entry(self.spec(), "delete", writer="api")
         self.assertEqual(len(self.client.rule_install_times), 0)
 
     def test_a_refused_write_dates_nothing(self):
         self.client.stub = RecordingStub(FakeRpcError(grpc.StatusCode.UNKNOWN), always=True)
         with self.assertRaises(grpc.RpcError):
-            self.client.write_table_entry(self.spec())
+            self.client.write_table_entry(self.spec(), writer="api")
         self.assertEqual(len(self.client.rule_install_times), 0)
 
     def test_a_ternary_entry_goes_on_the_wire_with_its_mask_and_its_priority(self):
@@ -2011,7 +2011,7 @@ class WriteTableEntryTest(unittest.TestCase):
              "match": {"hdr.ipv4.protocol": [6, 255]},
              "action_name": "MyIngress.ipv4_forward",
              "action_params": {"dstAddr": "08:00:00:00:01:11", "port": 1},
-             "priority": 100})
+             "priority": 100}, writer="api")
         sent = only_update(self.client.stub.requests[0]).entity.table_entry
         self.assertEqual(sent.match[0].ternary.value, b"\x06")
         self.assertEqual(sent.match[0].ternary.mask, b"\xff")
@@ -2022,7 +2022,7 @@ class WriteTableEntryTest(unittest.TestCase):
     def test_an_over_wide_value_reaches_no_switch(self):
         with self.assertRaises(p4_client_module.TableEntryInvalid):
             self.client.write_table_entry(self.spec(
-                action_params={"dstAddr": "08:00:00:00:01:11", "port": 512}))
+                action_params={"dstAddr": "08:00:00:00:01:11", "port": 512}), writer="api")
         self.assertEqual(self.client.stub.requests, [])
 
     def test_an_unknown_table_reaches_no_switch(self):
@@ -2032,18 +2032,18 @@ class WriteTableEntryTest(unittest.TestCase):
         # either that the switch refused their rule or that it accepted it, and in neither case
         # that they named a table this pipeline does not have.
         with self.assertRaises(KeyError):
-            self.client.write_table_entry(self.spec(table="MyIngress.firewall"))
+            self.client.write_table_entry(self.spec(table="MyIngress.firewall"), writer="api")
         self.assertEqual(self.client.stub.requests, [])
 
     def test_a_priority_this_table_cannot_honour_reaches_no_switch(self):
         with self.assertRaises(p4_client_module.TableEntryInvalid):
-            self.client.write_table_entry(self.spec(priority=777))
+            self.client.write_table_entry(self.spec(priority=777), writer="api")
         self.assertEqual(self.client.stub.requests, [])
 
     def test_a_read_only_client_writes_no_table_entry(self):
         self.client.arbitration = False
         with self.assertRaises(p4_client_module.ControlPlaneReadOnly) as caught:
-            self.client.write_table_entry(self.spec())
+            self.client.write_table_entry(self.spec(), writer="api")
         self.assertEqual(self.client.stub.requests, [])
         self.assertIn("external control plane", str(caught.exception))
 
@@ -2078,12 +2078,12 @@ class TheShapeRulesTest(unittest.TestCase):
 
     def refuse(self, spec, needle, op="insert"):
         with self.assertRaises(p4_client_module.TableEntryInvalid) as caught:
-            self.client.write_table_entry(spec, op)
+            self.client.write_table_entry(spec, op, writer="api")
         self.assertIn(needle, str(caught.exception))
         self.assertEqual(self.client.stub.requests, [], "a refused entry put a request on the wire")
 
     def accept(self, spec, op="insert"):
-        self.client.write_table_entry(spec, op)
+        self.client.write_table_entry(spec, op, writer="api")
         return only_update(self.client.stub.requests[-1]).entity.table_entry
 
     def range_spec(self, value, **extra):
@@ -2228,7 +2228,7 @@ class TheShapeRulesTest(unittest.TestCase):
     def test_the_message_names_the_table_and_the_field(self):
         with self.assertRaises(p4_client_module.TableEntryInvalid) as caught:
             self.client.write_table_entry(
-                self.ternary(**{"hdr.ipv4.dstAddr": ["10.0.0.1", "255.0.0.0"]}))
+                self.ternary(**{"hdr.ipv4.dstAddr": ["10.0.0.1", "255.0.0.0"]}), writer="api")
         self.assertIn("MyIngress.flow_5tuple.hdr.ipv4.dstAddr", str(caught.exception))
 
     # --- V8 ------------------------------------------------------------------------------------
@@ -2252,7 +2252,7 @@ class TheShapeRulesTest(unittest.TestCase):
     def test_a_default_entry_names_no_exact_field_and_that_is_fine(self):
         self.client.write_table_entry({"table": "MyIngress.l2_forward", "default_action": True,
                                        "action_name": "MyIngress.send_to_cpu",
-                                       "action_params": {}})
+                                       "action_params": {}}, writer="api")
         self.assertEqual(len(self.client.stub.requests), 1)
 
 
@@ -2288,7 +2288,7 @@ class ThePriorityRulesTest(unittest.TestCase):
 
     def refuse(self, spec, needle, op="insert"):
         with self.assertRaises(p4_client_module.TableEntryInvalid) as caught:
-            self.client.write_table_entry(spec, op)
+            self.client.write_table_entry(spec, op, writer="api")
         self.assertIn(needle, str(caught.exception))
         self.assertEqual(self.client.stub.requests, [], "a refused entry put a request on the wire")
 
@@ -2336,7 +2336,7 @@ class ThePriorityRulesTest(unittest.TestCase):
     def test_a_default_entry_with_priority_zero_or_none_is_accepted(self):
         for priority in (None, 0):
             self.client.stub.requests.clear()
-            self.client.write_table_entry(self.spec(default_action=True, priority=priority))
+            self.client.write_table_entry(self.spec(default_action=True, priority=priority), writer="api")
             sent = only_update(self.client.stub.requests[0]).entity.table_entry
             self.assertTrue(sent.is_default_action)
             self.assertEqual(sent.priority, 0)
@@ -2364,7 +2364,7 @@ class ThePriorityRulesTest(unittest.TestCase):
     def test_a_ternary_delete_carries_the_priority_it_was_given(self):
         spec = self.spec(match={"hdr.ipv4.protocol": [6, 255]}, priority=42)
         del spec["action_name"], spec["action_params"]
-        self.client.write_table_entry(spec, "delete")
+        self.client.write_table_entry(spec, "delete", writer="api")
         sent = only_update(self.client.stub.requests[0])
         self.assertEqual(sent.type, p4runtime_pb2.Update.DELETE)
         self.assertEqual(sent.entity.table_entry.priority, 42)
@@ -2394,14 +2394,14 @@ class TheSection15CatchAllIsRefusedTest(unittest.TestCase):
     def assert_refused_as_ndtwins_and_sent_for_a_user(self, spec):
         client = a_client()  # the class default: NDTwin's own pipeline
         with self.assertRaises(p4_client_module.TableOwnedByNDTwin) as caught:
-            client.write_table_entry(spec)
+            client.write_table_entry(spec, writer="api")
         self.assertIn(spec["table"], str(caught.exception))
         self.assertEqual(client.stub.requests, [],
                          "the catch-all reached the switch running NDTwin's pipeline")
 
         user = a_client()
         user.bind_routes(None)
-        user.write_table_entry(spec)
+        user.write_table_entry(spec, writer="api")
         return only_update(user.stub.requests[0]).entity.table_entry
 
     def test_an_empty_match_on_flow_5tuple_is_refused_as_ndtwins_table(self):
@@ -2424,13 +2424,13 @@ class TheSection15CatchAllIsRefusedTest(unittest.TestCase):
                 "priority": 10, "action_name": "MyIngress.send_to_cpu", "action_params": {}}
         client = a_client()
         with self.assertRaises(p4_client_module.TableOwnedByNDTwin):
-            client.write_table_entry(spec)
+            client.write_table_entry(spec, writer="api")
         self.assertEqual(client.stub.requests, [])
 
         user = a_client()
         user.bind_routes(None)
         with self.assertRaises(p4_client_module.TableEntryInvalid) as caught:
-            user.write_table_entry(spec)
+            user.write_table_entry(spec, writer="api")
         self.assertIn("omit the field", str(caught.exception))
         self.assertEqual(user.stub.requests, [])
 
@@ -2507,7 +2507,7 @@ class TheReadSideKnowsEveryMatchTypeTest(unittest.TestCase):
             # findability test (test_rule_install_times / mutate_p4_rule_install_time.sh M10).
             client = a_client()
             client.bind_routes(None)
-            client.write_table_entry(spec)
+            client.write_table_entry(spec, writer="api")
             sent = only_update(client.stub.requests[0]).entity.table_entry
             read_client = a_client(stub=RecordingStub(read_responses=[a_read_response([sent])]))
             read = read_client.read_table_entries()[0]
@@ -2555,15 +2555,15 @@ def baseline_write_capture():
     out = {}
 
     client = a_client()
-    client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3)
+    client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
     out["insert"] = _serialised(client.stub.requests)
 
     client = a_client(RecordingStub(write_error=FakeRpcError(grpc.StatusCode.ALREADY_EXISTS)))
-    client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 7)
+    client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 7, writer="api")
     out["insert_then_modify"] = _serialised(client.stub.requests)
 
     client = a_client()
-    client.modify_ipv4_route("10.0.0.0", 24, "0a:0b:0c:0d:0e:0f", 257)
+    client.modify_ipv4_route("10.0.0.0", 24, "0a:0b:0c:0d:0e:0f", 257, writer="api")
     out["modify"] = _serialised(client.stub.requests)
 
     client = a_client()
@@ -2579,8 +2579,8 @@ def baseline_write_capture():
     keys = {"hdr.ipv4.srcAddr": "10.0.0.1", "hdr.ipv4.dstAddr": "10.0.0.4",
             "hdr.ipv4.protocol": 6, "meta.l4_dst_port": 80}
     client = a_client()
-    client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3)
-    client.modify_5tuple_rule(keys, 101, "00:00:00:00:00:04", 2)
+    client.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04", 3, writer="api")
+    client.modify_5tuple_rule(keys, 101, "00:00:00:00:00:04", 2, writer="api")
     client.delete_5tuple_rule(keys, 101)
     out["five_tuple"] = _serialised(client.stub.requests)
 
@@ -2726,7 +2726,7 @@ class ARenamedBindingIsWhatGoesOnTheWireTest(unittest.TestCase):
         self.client = a_renamed_client()
 
     def test_a_renamed_insert_goes_into_the_renamed_table_through_the_renamed_action(self):
-        self.assertIs(self.client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3),
+        self.assertIs(self.client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api"),
                       True)
         entry = only_update(self.client.stub.requests[0]).entity.table_entry
         self.assertEqual(entry.table_id, RENAMED_TABLE_ID)
@@ -2735,13 +2735,13 @@ class ARenamedBindingIsWhatGoesOnTheWireTest(unittest.TestCase):
 
     def test_the_parameters_go_by_name_to_their_own_ids_and_the_port_is_one_byte(self):
         # NDTwin's order is MAC=1, port=2 on two bytes; here it is port=1 on ONE byte, MAC=2.
-        self.client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3)
+        self.client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api")
         self.assertEqual(params_of(self.client.stub.requests[0]),
                          {RENAMED_OUT_PORT_PARAM_ID: b"\x03",
                           RENAMED_NEXT_MAC_PARAM_ID: bytes.fromhex("080000000111")})
 
     def test_a_renamed_modify_and_delete_use_the_renamed_table_too(self):
-        self.client.modify_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 4)
+        self.client.modify_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 4, writer="api")
         self.client.delete_ipv4_route("10.0.1.1", 32)
         modify, delete = self.client.stub.requests
         self.assertEqual(only_update(modify).type, p4runtime_pb2.Update.MODIFY)
@@ -2752,7 +2752,7 @@ class ARenamedBindingIsWhatGoesOnTheWireTest(unittest.TestCase):
     def test_a_duplicate_insert_retries_as_a_modify_into_the_renamed_table(self):
         client = a_renamed_client(stub=RecordingStub(
             write_error=FakeRpcError(grpc.StatusCode.ALREADY_EXISTS)))
-        self.assertIs(client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3), True)
+        self.assertIs(client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api"), True)
         retry = client.stub.requests[1]
         self.assertEqual(only_update(retry).type, p4runtime_pb2.Update.MODIFY)
         self.assertEqual(only_update(retry).entity.table_entry.table_id, RENAMED_TABLE_ID)
@@ -2777,7 +2777,7 @@ class ARenamedBindingIsWhatGoesOnTheWireTest(unittest.TestCase):
         # would render duration 0/0 -- exactly the defect that record fixed.
         clock = [100.0]
         self.client.rule_install_times = RuleInstallTimes(monotonic=lambda: clock[0])
-        self.client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3)
+        self.client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api")
         clock[0] += 7
         age = self.client.rule_install_times.age_seconds(
             1, "RouteIngress.dest_routes", 0,
@@ -2798,8 +2798,8 @@ class NoBindingNoWriteTest(unittest.TestCase):
         self.assertEqual(caught.exception.reason, reason)
         self.assertEqual(client.stub.requests, [], "a refused route write reached the switch")
 
-    VERBS = (("insert", lambda c: c.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3)),
-             ("modify", lambda c: c.modify_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3)),
+    VERBS = (("insert", lambda c: c.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api")),
+             ("modify", lambda c: c.modify_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api")),
              ("delete", lambda c: c.delete_ipv4_route("10.0.1.1", 32)))
 
     def test_an_unbound_switch_is_never_written_with_ndtwins_literals(self):
@@ -2827,13 +2827,13 @@ class NoBindingNoWriteTest(unittest.TestCase):
             with self.subTest(bound=client.route_binding is not None):
                 self.assert_refused(client, "no_five_tuple_role",
                                     lambda c: c.insert_5tuple_rule(keys, 101, "00:00:00:00:00:04",
-                                                                   3))
+                                                                   3, writer="api"))
 
     def test_an_external_control_plane_refuses_before_the_binding_is_consulted(self):
         client = a_renamed_client(unbound=True)
         client.arbitration = False
         with self.assertRaises(p4_client_module.ControlPlaneReadOnly):
-            client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3)
+            client.insert_ipv4_route("10.0.1.1", 32, "08:00:00:00:01:11", 3, writer="api")
         self.assertEqual(client.stub.requests, [])
 
 
@@ -2866,7 +2866,7 @@ class TheFiveTupleMaskIsTheFieldsWidthTest(unittest.TestCase):
     @staticmethod
     def sent(field, value):
         stub = RecordingStub()
-        a_client(stub).insert_5tuple_rule({field: value}, 101, "00:00:00:00:00:05", 4)
+        a_client(stub).insert_5tuple_rule({field: value}, 101, "00:00:00:00:00:05", 4, writer="api")
         update = stub.requests[-1].updates[0]
         (match,) = update.entity.table_entry.match
         return match.ternary.value, match.ternary.mask
@@ -2914,7 +2914,7 @@ class TheFiveTupleMaskIsTheFieldsWidthTest(unittest.TestCase):
         before = len(stub.requests)
         with self.assertRaises(OverflowError):
             client.insert_5tuple_rule({"standard_metadata.ingress_port": 512}, 101,
-                                      "00:00:00:00:00:05", 4)
+                                      "00:00:00:00:00:05", 4, writer="api")
         self.assertEqual(len(stub.requests), before, "a value wider than bit<9> reached the wire")
 
 

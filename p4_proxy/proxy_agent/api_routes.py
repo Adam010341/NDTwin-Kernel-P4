@@ -6,6 +6,9 @@ from starlette.concurrency import run_in_threadpool
 import json
 import time
 from typing import Optional
+# [Co-developed with claude code -- Adam] GET /p4/rule_clock and the write handlers' count.
+import functools
+import threading
 # [Co-developed with claude code -- Adam] GET /p4/table_entry's own reader threads.
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -36,8 +39,11 @@ from proxy_agent import route_binding
 from proxy_agent.route_binding import RouteWriteUnsupported
 # [Co-developed with claude code -- Adam] What POST /p4/table_entry records into, and the one
 # place that decides whether a record may be called "journaled". No cycle: rule_journal imports
-# only the standard library.
+# only the standard library and rule_install_times.
 from proxy_agent import rule_journal
+# [Co-developed with claude code -- Adam] GET /p4/rule_clock. No cycle: neither imports this.
+from proxy_agent import boot_identity
+from proxy_agent.rule_install_times import WRITER_API
 from proxy_agent.rule_journal import ReplayPending, SwitchBusy, SwitchGone
 
 # We will attach the topology manager instance to the router later
@@ -47,6 +53,51 @@ topology = None # To be injected in main.py
 def inject_topology(topo: TopologyManager):
     global topology
     topology = topo
+
+
+# --- how many API writes are between their handler's entry and its return ---------------------
+# [Co-developed with claude code -- Adam]
+#
+# Served as `api_writes_in_flight` on GET /p4/rule_clock, so a reader that wants every write an
+# app sent to have landed (or failed) can wait for it to reach 0. Counted from the handler's
+# entry, before the body is read or a pool thread is awaited, down in `finally`: a write whose
+# HTTP caller gave up still counts until its handler returns. The five handlers are
+# /stats/flowentry/{add,modify,delete,delete_strict} and POST /p4/table_entry.
+
+
+class _InFlight:
+    """A counter shared by the event loop and the threadpool."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._n = 0
+
+    def up(self):
+        with self._lock:
+            self._n += 1
+
+    def down(self):
+        with self._lock:
+            self._n -= 1
+
+    def value(self):
+        with self._lock:
+            return self._n
+
+
+api_writes_in_flight = _InFlight()
+
+
+def _counts_as_api_write(handler):
+    """Count `handler` (an async route handler) in `api_writes_in_flight` while it runs."""
+    @functools.wraps(handler)
+    async def counted(*args, **kwargs):
+        api_writes_in_flight.up()
+        try:
+            return await handler(*args, **kwargs)
+        finally:
+            api_writes_in_flight.down()
+    return counted
 
 # Injected alongside the topology, for POST /p4/readopt/{dpid} (Phase 7 powerOn).
 # [Co-developed with claude code -- Adam]
@@ -730,6 +781,7 @@ ADD_FAILED_BODY = {"status": "error", "message": "Failed to add route"}
 
 
 @router.post("/stats/flowentry/add")
+@_counts_as_api_write
 async def add_flow_entry(request: Request):
     """
     Parses OpenFlow match/actions and delegates to P4 Client
@@ -824,6 +876,7 @@ async def add_flow_entry(request: Request):
 
 @router.post("/stats/flowentry/delete")
 @router.post("/stats/flowentry/delete_strict")
+@_counts_as_api_write
 async def delete_flow_entry(request: Request):
     """
     Both delete routes, because ofctl_rest serves both and the kernel uses both.
@@ -881,6 +934,7 @@ async def delete_flow_entry(request: Request):
     return JSONResponse(status_code=502, content=dict(DELETE_FAILED_BODY))
 
 @router.post("/stats/flowentry/modify")
+@_counts_as_api_write
 async def modify_flow_entry(request: Request):
     data = await _flowentry_body(request)
     _refuse_bool_or_float_dpid_and_priority(data, "modified")  # [Co-developed with claude code -- Adam]
@@ -1193,6 +1247,7 @@ def _table_entry_journal_view(dpid, recorded):
 
 
 @router.post("/p4/table_entry")
+@_counts_as_api_write
 async def table_entry(request: Request):
     """
     Write one table entry, in the shape tutorials' `sX-runtime.json` already uses.
@@ -1357,7 +1412,8 @@ async def table_entry(request: Request):
     recorded = False
     try:
         if table_journals is None:
-            written = await run_in_threadpool(client.write_table_entry, spec, op)
+            written = await run_in_threadpool(
+                functools.partial(client.write_table_entry, spec, op, writer=WRITER_API))
         else:
             # The lookup is a callable so the client is fetched INSIDE the journal's lock: a
             # readopt that swaps the client while this request waits must not leave it writing
@@ -2232,3 +2288,186 @@ def get_flow_stats(dpid: int):
             status_code=503,
             content={"error": f"reading tables from switch {dpid} failed: {reason}"},
         )
+
+
+
+# --- GET /p4/rule_clock: when each rule became what it is ----------------------------------------
+# [Co-developed with claude code -- Adam]
+
+#: Where the host's boot id is read. One value per boot of the host, readable without root.
+HOST_BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
+
+#: The version of the rule clock's body.
+RULE_CLOCK_VERSION = 1
+
+
+def _host_boot_id():
+    """This host's boot id, or None when it cannot be read."""
+    try:
+        with open(HOST_BOOT_ID_PATH) as fh:
+            value = fh.read().strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def _as_json(value):
+    """A value of `read_table_entries`' match, made JSON: bytes as "0x..." hex, as read."""
+    if isinstance(value, (bytes, bytearray)):
+        return "0x" + bytes(value).hex()
+    if isinstance(value, dict):
+        return {str(k): _as_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_as_json(v) for v in value]
+    return value
+
+
+def _rule_clock_shown(dpid, entry, binding):
+    """
+    The entry as `GET /stats/flow/{dpid}` lists it (`priority`, `match`, `actions`), or None
+    when that route leaves it out. Rendered one entry at a time, so a binding through a next-hop
+    table (whose rows are joined across two tables) shows nothing here.
+    """
+    if binding is not None and binding.next_table is not None:
+        return None
+    body, _unrendered = ryu_flow_stats.render_flow_stats_counted(dpid, [entry], binding=binding)
+    flows = body.get(str(dpid)) or []
+    if not flows:
+        return None
+    flow = flows[0]
+    return {"priority": flow.get("priority"), "match": flow.get("match"),
+            "actions": flow.get("actions")}
+
+
+def _rule_clock_replay_restored(dpid):
+    """How many entries the last table-entry replay of this switch put back; None if none ran."""
+    if table_journals is None:
+        return None
+    replay = table_journals.report(dpid).get("replay")
+    if replay is None:
+        return None
+    return len(replay.get("restored") or [])
+
+
+def _rule_clock_pipeline_ndtwin(dpid):
+    """Whether this switch runs NDTwin's own pipeline; None when there is no pipeline record."""
+    if pipelines_report is None:
+        return None
+    entry = pipelines_report().get(str(dpid))
+    if not entry or entry.get("ndtwin") is None:
+        return None
+    return bool(entry["ndtwin"])
+
+
+def _rule_clock_switch(dpid, client):
+    """One switch's part of GET /p4/rule_clock. Reads its tables: runs on a pool thread."""
+    out = {"pipeline_ndtwin": None, "read_ok": False, "read_error": None, "read_mono": None,
+           "complete": False, "complete_why": None, "replay_restored": None,
+           "unrendered_entries": 0, "undated_rows": 0, "entries": []}
+    if client is None:
+        out["read_error"] = f"switch {dpid} is not connected to the proxy"
+        out["complete_why"] = "no client: the proxy holds no record for this switch"
+        return out
+    out["pipeline_ndtwin"] = _rule_clock_pipeline_ndtwin(dpid)
+    out["replay_restored"] = _rule_clock_replay_restored(dpid)
+    # The record is the client's own; in this version it is reported whole whenever there is a
+    # client. A stamp can outlive its rule (a delete that raised, a pipeline push that raised)
+    # and that is not detected yet.
+    out["complete"] = True
+    try:
+        entries = client.read_table_entries()
+    except Exception as err:  # noqa: BLE001 -- the switch's answer, reported
+        reason = _grpc_status_name(err) or type(err).__name__
+        out["read_error"] = f"reading tables from switch {dpid} failed: {reason}"
+        return out
+    out["read_mono"] = time.monotonic()
+    out["read_ok"] = True
+    binding = getattr(client, "route_binding", route_binding.BASELINE)
+    times = client.rule_install_times
+    for entry in entries:
+        if entry.get("is_default"):
+            continue
+        clock = times.clock_of(dpid, entry.get("table"), entry.get("priority"),
+                               entry.get("match"))
+        shown = _rule_clock_shown(dpid, entry, binding)
+        if shown is None:
+            out["unrendered_entries"] += 1
+        if clock["first_at"] is None:
+            out["undated_rows"] += 1
+        out["entries"].append({
+            "table": entry.get("table"), "priority": entry.get("priority"),
+            "match": _as_json(entry.get("match") or {}), "shown": shown,
+            "first_at": clock["first_at"], "content_at": clock["content_at"],
+            "writer": clock["writer"]})
+    return out
+
+
+def _rule_clock_busy(dpid):
+    """A switch whose read slots stayed taken for TABLE_READ_WAIT_S: answered, not read."""
+    out = _rule_clock_switch(dpid, None)
+    out["read_error"] = (f"switch busy: no read slot of switch {dpid} came free within "
+                         f"{TABLE_READ_WAIT_S:g} s ({TABLE_READS_PER_SWITCH} reads at a time per "
+                         f"switch); nothing was read")
+    out["complete"], out["complete_why"] = True, None
+    out["pipeline_ndtwin"] = _rule_clock_pipeline_ndtwin(dpid)
+    out["replay_restored"] = _rule_clock_replay_restored(dpid)
+    return out
+
+
+@router.get("/p4/rule_clock")
+async def rule_clock():
+    """
+    When each rule on each switch became what it is, and who wrote it.
+
+    [Co-developed with claude code -- Adam]
+    `GET /stats/flow/{dpid}` dates a rule from the FIRST write of its entry, the way OpenFlow's
+    duration counts from the ADD; on NDTwin's P4 pipeline an app's route for a host replaces
+    that host's bring-up entry in place, so the age stays the bring-up's. This route reports,
+    for every table entry, `first_at` (that first stamp), `content_at` (the last write on top
+    of it that landed or may have landed; null: none) and `writer` (`api`, `control_plane`,
+    `package`, or null when the last write's outcome is unknown, or when the entry has no
+    stamp). Times are CLOCK_MONOTONIC seconds of the proxy's host; compare them only on a host
+    whose boot id is `host_boot_id`.
+
+    Every switch's tables are read at the request, each on its own switch's reader threads,
+    never on the event loop, after taking one of the switch's read slots (shared with
+    GET /p4/table_entry). A switch with no client, whose slots stayed taken for TABLE_READ_WAIT_S
+    ("switch busy"), or whose read failed answers `read_ok: false` with `read_error`; the others
+    still answer. 503 when the proxy has no topology yet. Not yet run on a live fabric.
+    """
+    if topology is None:
+        raise HTTPException(status_code=503, detail="proxy has no topology yet")
+    clients = dict(topology.switches)
+    # A switch the proxy has evidence of (a probe, a beacon) but no client for is answered too,
+    # as not connected. The liveness report keys dpids as strings, the switch map as integers.
+    known = {int(d) if str(d).isdigit() else d
+             for d in topology.switch_liveness().get("switches", {})}
+    dpids = sorted(set(clients) | known,
+                   key=lambda d: (0, int(d), "") if str(d).isdigit() else (1, 0, str(d)))
+    loop = asyncio.get_running_loop()
+
+    async def one(dpid):
+        client = clients.get(dpid)
+        if client is None:
+            return _rule_clock_switch(dpid, None)
+        # The switch's read slot, as GET /p4/table_entry takes it: a switch that does not answer
+        # holds at most its slots, and a busy switch answers busy here instead of queueing.
+        read_slots = _table_read_slot(dpid)
+        try:
+            await asyncio.wait_for(read_slots.acquire(), timeout=TABLE_READ_WAIT_S)
+        except asyncio.TimeoutError:
+            return _rule_clock_busy(dpid)
+        reader = loop.run_in_executor(_table_read_executor(dpid), _rule_clock_switch,
+                                      dpid, client)
+        # Given back when the read ends, not when this request does.
+        reader.add_done_callback(lambda _finished: read_slots.release())
+        return await asyncio.shield(reader)
+
+    answers = await asyncio.gather(*(one(dpid) for dpid in dpids))
+    return {"v": RULE_CLOCK_VERSION,
+            "host_boot_id": _host_boot_id(),
+            "proxy_boot_id": boot_identity.BOOT_ID,
+            "boot_mono": boot_identity.BOOT_MONO,
+            "mono_now": time.monotonic(),
+            "api_writes_in_flight": api_writes_in_flight.value(),
+            "switches": {str(dpid): answer for dpid, answer in zip(dpids, answers)}}

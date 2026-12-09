@@ -71,7 +71,7 @@ class FakeClient:
         self.verdict = verdict
         self.calls = []
 
-    def insert_ipv4_route(self, dst, prefix, mac, port):
+    def insert_ipv4_route(self, dst, prefix, mac, port, *, writer):
         self.calls.append(("insert_ipv4_route", dst, port))
         return self.verdict
 
@@ -79,11 +79,11 @@ class FakeClient:
         self.calls.append(("delete_ipv4_route", dst))
         return self.verdict
 
-    def modify_ipv4_route(self, dst, prefix, mac, port):
+    def modify_ipv4_route(self, dst, prefix, mac, port, *, writer):
         self.calls.append(("modify_ipv4_route", dst, port))
         return self.verdict
 
-    def insert_5tuple_rule(self, keys, prio, mac, port):
+    def insert_5tuple_rule(self, keys, prio, mac, port, *, writer):
         self.calls.append(("insert_5tuple_rule", prio, port))
         return self.verdict
 
@@ -91,7 +91,7 @@ class FakeClient:
         self.calls.append(("delete_5tuple_rule", prio))
         return self.verdict
 
-    def modify_5tuple_rule(self, keys, prio, mac, port):
+    def modify_5tuple_rule(self, keys, prio, mac, port, *, writer):
         self.calls.append(("modify_5tuple_rule", prio, port))
         return self.verdict
 

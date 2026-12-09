@@ -244,8 +244,8 @@ class TheRuleClockOnTheLivenessPayloadTest(unittest.TestCase):
 
     def test_a_switch_reports_how_many_of_its_rules_this_proxy_can_date(self):
         topo, client = self.a_switch()
-        client.rule_install_times.record(1, self.LPM, 0, self.a_route(4))
-        client.rule_install_times.record(1, self.LPM, 0, self.a_route(5))
+        client.rule_install_times.record(1, self.LPM, 0, self.a_route(4), writer="api")
+        client.rule_install_times.record(1, self.LPM, 0, self.a_route(5), writer="api")
 
         self.assertEqual(self.state(topo)["rules_timed"], 2)
 
@@ -254,7 +254,7 @@ class TheRuleClockOnTheLivenessPayloadTest(unittest.TestCase):
         # row count in both places makes every switch read as fully dated -- which is the
         # reassuring answer, arrived at without consulting the record at all.
         topo, client = self.a_switch()
-        client.rule_install_times.record(1, self.LPM, 0, self.a_route(4))
+        client.rule_install_times.record(1, self.LPM, 0, self.a_route(4), writer="api")
         client.note_table_read(rows=9)
 
         state = self.state(topo)
@@ -286,10 +286,10 @@ class TheRuleClockOnTheLivenessPayloadTest(unittest.TestCase):
     def test_the_record_reaches_back_to_its_oldest_stamp_in_epoch_seconds(self):
         clock, wall = FakeClock(), FakeClock(1_700_000_000.0)
         topo, client = self.a_switch(monotonic=clock, wall=wall)
-        client.rule_install_times.record(1, self.LPM, 0, self.a_route(4))
+        client.rule_install_times.record(1, self.LPM, 0, self.a_route(4), writer="api")
         clock.advance(600)
         wall.advance(600)
-        client.rule_install_times.record(1, self.LPM, 0, self.a_route(5))
+        client.rule_install_times.record(1, self.LPM, 0, self.a_route(5), writer="api")
 
         # Epoch rather than an age, because what it is compared against -- the rule journal, the
         # kernel log -- is stamped in epoch seconds. Oldest rather than newest, because the
