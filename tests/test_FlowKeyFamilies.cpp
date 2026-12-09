@@ -1229,3 +1229,403 @@ TEST_F(FlowKeyFamiliesTest, AVlanTaggedIpv6SampleIsIdentifiedAsIpv6AfterOneTagIs
     EXPECT_EQ(families().at("l2").get<uint64_t>(), 0u)
         << "one tag is stripped; a frame reported as L2 here means it was not";
 }
+
+// =================================================================================================
+// A flow keeps its identity on a hop where its packets carry an MPLS label
+//
+// [Co-developed with claude code -- Adam]
+// identifyFrame stripped one VLAN tag and then knew two ethertypes, IPv4 and IPv6. A frame of
+// ethertype 0x8847 fell through to the L2 family, so while a P4 program put a label on a stream
+// between two switches, that link counted the stream's bytes under a key made of the hop's MACs
+// and 0x8847, and the stream itself was missing from the link in both directions -- seen on a live
+// fabric, present before the labels and after them, absent for exactly as long as they were used.
+//
+// The central assertion of every case below: a packet behind a label stack has THE SAME KEY as the
+// same packet without the labels. Most cases call identifyFrame directly, because the key is the
+// whole property and because a direct call controls the buffer. A buffer longer than the length
+// the parser is told about holds well-formed bytes past the cut, so a parser that ignores the cut
+// keys them; a buffer that ends where the length does makes a read past the cut abort under the
+// address sanitizer, which is the only place a check that changes no key can be seen.
+// =================================================================================================
+
+namespace
+{
+
+/// One label stack entry: the label in the top 20 bits, traffic class 0, the bottom-of-stack bit,
+/// and a TTL of 64.
+void pushLabel(std::vector<uint8_t>& out, uint32_t label, bool bottom)
+{
+    const uint32_t entry = (label << 12) | (bottom ? 0x100u : 0u) | 64u;
+    out.push_back(static_cast<uint8_t>(entry >> 24));
+    out.push_back(static_cast<uint8_t>((entry >> 16) & 0xFF));
+    out.push_back(static_cast<uint8_t>((entry >> 8) & 0xFF));
+    out.push_back(static_cast<uint8_t>(entry & 0xFF));
+}
+
+/// @p unlabelled -- an untagged Ethernet frame -- with a label stack pushed between its Ethernet
+/// header and its IP header, and its ethertype rewritten to @p mplsEtherType. The last label
+/// carries the bottom-of-stack bit unless @p lastIsBottom is false.
+std::vector<uint8_t> withLabels(const std::vector<uint8_t>& unlabelled,
+                                const std::vector<uint32_t>& labels,
+                                uint16_t mplsEtherType = 0x8847,
+                                bool lastIsBottom = true)
+{
+    std::vector<uint8_t> out(unlabelled.begin(), unlabelled.begin() + 12);
+    pushBe16(out, mplsEtherType);
+    for (size_t i = 0; i < labels.size(); ++i)
+    {
+        pushLabel(out, labels[i], lastIsBottom && i + 1 == labels.size());
+    }
+    out.insert(out.end(), unlabelled.begin() + 14, unlabelled.end());
+    return out;
+}
+
+/// @p frame with one 802.1Q tag (VID 100) in front of its ethertype.
+std::vector<uint8_t> withVlanTag(const std::vector<uint8_t>& frame)
+{
+    std::vector<uint8_t> out(frame.begin(), frame.begin() + 12);
+    pushBe16(out, 0x8100);
+    pushBe16(out, 100);
+    out.insert(out.end(), frame.begin() + 12, frame.end());
+    return out;
+}
+
+sflow::FrameIdentity identify(const std::vector<uint8_t>& frame)
+{
+    return sflow::identifyFrame(frame.data(), frame.size());
+}
+
+/// The whole buffer is there; the parser is told only @p capturedLength of it.
+sflow::FrameIdentity identifyCapturedPart(const std::vector<uint8_t>& frame, size_t capturedLength)
+{
+    return sflow::identifyFrame(frame.data(), capturedLength);
+}
+
+/// An IPv4 TCP frame with a 20-byte TCP header whose ACK flag is set.
+std::vector<uint8_t> ipv4TcpAckFrame()
+{
+    std::vector<uint8_t> frame =
+        ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 6, 40000, 5201, 0, /*trailing=*/12);
+    frame[14 + 20 + 13] = 0x10; // TCP flags: ACK
+    return frame;
+}
+
+constexpr uint64_t kDstMac0x02 = 0x020202020202ULL;
+constexpr uint64_t kSrcMac0x01 = 0x010101010101ULL;
+
+/// Field by field first, so a red names the field; then the whole key, which is what the flow
+/// table compares.
+void expectSameKey(const sflow::FrameIdentity& labelled, const sflow::FrameIdentity& unlabelled)
+{
+    EXPECT_EQ(int(labelled.key.family), int(unlabelled.key.family)) << "0 ipv4, 1 ipv6, 2 l2";
+    EXPECT_EQ(labelled.identified, unlabelled.identified);
+    EXPECT_EQ(labelled.key.srcIP, unlabelled.key.srcIP);
+    EXPECT_EQ(labelled.key.dstIP, unlabelled.key.dstIP);
+    EXPECT_EQ(labelled.key.srcIp6, unlabelled.key.srcIp6);
+    EXPECT_EQ(labelled.key.dstIp6, unlabelled.key.dstIp6);
+    EXPECT_EQ(int(labelled.key.protocol), int(unlabelled.key.protocol));
+    EXPECT_EQ(labelled.key.srcPort, unlabelled.key.srcPort);
+    EXPECT_EQ(labelled.key.dstPort, unlabelled.key.dstPort);
+    EXPECT_EQ(labelled.key.ethType, unlabelled.key.ethType);
+    EXPECT_EQ(labelled.key.srcMac, unlabelled.key.srcMac);
+    EXPECT_EQ(labelled.key.dstMac, unlabelled.key.dstMac);
+    EXPECT_EQ(labelled.tcpAck, unlabelled.tcpAck);
+    EXPECT_TRUE(labelled.key == unlabelled.key) << "one packet, one key, with labels or without";
+}
+
+/// The L2 key a labelled frame had before labels were read, which is still the right one when
+/// what is behind the stack cannot be taken for IP.
+void expectTodaysL2Key(const sflow::FrameIdentity& identity, uint16_t mplsEtherType = 0x8847)
+{
+    EXPECT_EQ(int(identity.key.family), int(sflow::FlowKeyFamily::L2)) << "0 ipv4, 1 ipv6, 2 l2";
+    EXPECT_TRUE(identity.identified);
+    EXPECT_EQ(identity.key.ethType, mplsEtherType);
+    EXPECT_EQ(identity.key.dstMac, kDstMac0x02);
+    EXPECT_EQ(identity.key.srcMac, kSrcMac0x01);
+    EXPECT_EQ(identity.key.srcIP, 0u);
+    EXPECT_EQ(int(identity.key.protocol), 0);
+}
+
+} // namespace
+
+TEST_F(FlowKeyFamiliesTest, OneUdpStreamIsOneRowWhetherOrNotItsHopCarriesALabel)
+{
+    // What was seen live, through the whole datagram path: the first hop carries the stream
+    // without a label, the second with one (and with the MACs that hop rewrote). One row, and both
+    // hops inside it.
+    const std::vector<SampleSpec> plainHop{
+        {ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002), 1, 2}};
+    const std::vector<SampleSpec> labelledHop{
+        {withLabels(ipv4Frame(0xAA, 0xBB, "10.0.0.2", "10.0.0.4", 17, 47339, 5002), {1000}), 3, 4}};
+
+    auto first = brocadeDatagram(plainHop);
+    auto second = brocadeDatagram(labelledHop);
+    feedBytes(first);
+    feedBytes(second);
+
+    const auto table = m_collector->getFlowInfoTable();
+    ASSERT_EQ(table.size(), 1u);
+    const auto& [key, info] = *table.begin();
+    EXPECT_EQ(int(key.family), int(sflow::FlowKeyFamily::IPv4));
+    EXPECT_EQ(utils::ipToString(key.srcIP), "10.0.0.2");
+    EXPECT_EQ(utils::ipToString(key.dstIP), "10.0.0.4");
+    EXPECT_EQ(key.srcPort, 47339);
+    EXPECT_EQ(key.dstPort, 5002);
+    EXPECT_EQ(info.agentFlowStats.size(), 2u)
+        << "the labelled hop must be counted for the stream, not for a key of its own";
+    EXPECT_EQ(families().at("ipv4").get<uint64_t>(), 2u);
+    EXPECT_EQ(families().at("l2").get<uint64_t>(), 0u)
+        << "a labelled IPv4 packet counted as L2 means the stack was not read";
+}
+
+TEST_F(FlowKeyFamiliesTest, OneLabelOverIpv4UdpGivesTheKeyOfTheSamePacketWithoutIt)
+{
+    const auto plain = ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv4));
+    ASSERT_TRUE(unlabelled.identified);
+
+    expectSameKey(identify(withLabels(plain, {1000})), unlabelled);
+}
+
+TEST_F(FlowKeyFamiliesTest, TwoLabelsOverIpv4TcpGiveTheKeyAndTheAckFlagOfTheSamePacketWithoutThem)
+{
+    // Two labels move the TCP header by eight bytes; the ACK flag is read from it, so it is the
+    // check that the L4 offset moved with the stack and not only the addresses.
+    const auto plain = ipv4TcpAckFrame();
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv4));
+    ASSERT_TRUE(unlabelled.tcpAck);
+
+    expectSameKey(identify(withLabels(plain, {16, 1000})), unlabelled);
+}
+
+TEST_F(FlowKeyFamiliesTest, AnUpstreamAssignedLabelIsReadLikeAUnicastOne)
+{
+    // 0x8848 carries the same stack format as 0x8847.
+    const auto plain = ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv4));
+
+    expectSameKey(identify(withLabels(plain, {1000}, 0x8848)), unlabelled);
+}
+
+TEST_F(FlowKeyFamiliesTest, LabelsOverIpv6GiveTheKeyOfTheSamePacketWithoutThem)
+{
+    const auto plain = ipv6Frame(0x02, 0x01, 17, 5201, 33334);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv6));
+    ASSERT_TRUE(unlabelled.identified);
+
+    {
+        SCOPED_TRACE("one label");
+        expectSameKey(identify(withLabels(plain, {1000})), unlabelled);
+    }
+    {
+        SCOPED_TRACE("two labels");
+        expectSameKey(identify(withLabels(plain, {16, 1000})), unlabelled);
+    }
+}
+
+TEST_F(FlowKeyFamiliesTest, AVlanTagThenALabelGiveTheKeyOfTheSamePacketWithoutEither)
+{
+    // On the wire the tag comes first and the stack behind it; the tag is stripped as before and
+    // the stack is read after it.
+    const auto plain = ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv4));
+    {
+        SCOPED_TRACE("the tag alone: today's behaviour, the control for the case below");
+        expectSameKey(identify(withVlanTag(plain)), unlabelled);
+    }
+    {
+        SCOPED_TRACE("the tag, then one label");
+        expectSameKey(identify(withVlanTag(withLabels(plain, {1000}))), unlabelled);
+    }
+}
+
+TEST_F(FlowKeyFamiliesTest, ALabelStackIsWalkedToItsBoundAndNoFurther)
+{
+    const auto plain = ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv4));
+
+    const std::vector<uint32_t> eight{16, 17, 18, 19, 20, 21, 22, 23};
+    std::vector<uint32_t> nine = eight;
+    nine.push_back(24);
+    {
+        SCOPED_TRACE("eight labels, the bottom one the eighth: within the bound");
+        expectSameKey(identify(withLabels(plain, eight)), unlabelled);
+    }
+    {
+        SCOPED_TRACE("nine labels: the bottom of the stack is past the bound");
+        expectTodaysL2Key(identify(withLabels(plain, nine)));
+    }
+    {
+        SCOPED_TRACE("eight labels and none of them the bottom: the stack never ends");
+        expectTodaysL2Key(identify(withLabels(plain, eight, 0x8847, /*lastIsBottom=*/false)));
+    }
+}
+
+TEST_F(FlowKeyFamiliesTest, ALabelStackCutByTheCaptureFallsBackToTheL2Key)
+{
+    // Each buffer holds the whole labelled packet; the parser is told about only part of it. A
+    // parser that read past the cut would find a well-formed packet there and key it as IP.
+    const auto plain4 = ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002);
+    const auto plain6 = ipv6Frame(0x02, 0x01, 17, 5201, 33334);
+    {
+        SCOPED_TRACE("cut inside the second of two labels");
+        expectTodaysL2Key(identifyCapturedPart(withLabels(plain4, {16, 1000}), 14 + 4 + 2));
+    }
+    {
+        SCOPED_TRACE("one label, cut ten bytes into the IPv4 header");
+        expectTodaysL2Key(identifyCapturedPart(withLabels(plain4, {1000}), 14 + 4 + 10));
+    }
+    {
+        SCOPED_TRACE("one label, cut thirty bytes into the IPv6 header");
+        expectTodaysL2Key(identifyCapturedPart(withLabels(plain6, {1000}), 14 + 4 + 30));
+    }
+    {
+        // Here the buffer itself ends inside the stack, at the length the parser is told. The
+        // key cannot tell a walk that checks each entry from one that does not -- the check behind
+        // the stack refuses either way -- but the second reads past the end of the buffer, which
+        // a build with the address sanitizer stops.
+        const auto two = withLabels(plain4, {16, 1000});
+        for (int n : {15, 16, 17, 19, 20})
+        {
+            SCOPED_TRACE("the buffer ends after " + std::to_string(n) + " bytes");
+            expectTodaysL2Key(identify(std::vector<uint8_t>(two.begin(), two.begin() + n)));
+        }
+    }
+}
+
+TEST_F(FlowKeyFamiliesTest, AnIpv4HeaderWhoseOptionsTheCaptureCutsIsTheSameBehindALabel)
+{
+    // Behind the stack only the first 20 bytes of an IPv4 header are required. With options that
+    // the capture cuts, the packet is what it is without the label: IPv4, and not identified.
+    auto plain = ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002);
+    plain[14] = 0x46; // header length 6 words: the four bytes after the fixed header are options
+    const auto labelled = withLabels(plain, {1000});
+
+    const auto unlabelled = identifyCapturedPart(plain, 14 + 22);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv4));
+    ASSERT_FALSE(unlabelled.identified);
+
+    expectSameKey(identifyCapturedPart(labelled, 14 + 4 + 22), unlabelled);
+}
+
+TEST_F(FlowKeyFamiliesTest, AnOpaqueIpv6ChainBehindLabelsGetsTheL2KeyOfTheSamePacketWithoutThem)
+{
+    // Next header 50 (ESP) cannot be stepped over, so the packet falls back to its L2 key. Without
+    // labels that key names 0x86DD; behind labels it must too, which holds only because the stack
+    // is read before the fallback is assembled.
+    const auto plain = ipv6Frame(0x02, 0x01, 50, 0, 0);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::L2));
+    ASSERT_EQ(unlabelled.key.ethType, 0x86DD);
+
+    expectSameKey(identify(withLabels(plain, {1000})), unlabelled);
+}
+
+TEST_F(FlowKeyFamiliesTest, AVlanTagAndEightLabelsOverIpv6StillFitTheirPortsInA128ByteCapture)
+{
+    // 14 + 4 + 8 * 4 + 40 = 90: the ports are bytes 90 to 93 of the frame.
+    const auto plain = ipv6Frame(0x02, 0x01, 17, 5201, 33334);
+    const auto unlabelled = identify(plain);
+    ASSERT_EQ(int(unlabelled.key.family), int(sflow::FlowKeyFamily::IPv6));
+    ASSERT_EQ(unlabelled.key.srcPort, 5201);
+
+    auto framed = withVlanTag(withLabels(plain, {16, 17, 18, 19, 20, 21, 22, 23}));
+    framed.resize(128, 0x00);
+    {
+        SCOPED_TRACE("a 128-byte capture");
+        expectSameKey(identify(framed), unlabelled);
+    }
+    {
+        SCOPED_TRACE("a capture that ends with the destination port");
+        expectSameKey(identify(std::vector<uint8_t>(framed.begin(), framed.begin() + 94)),
+                      unlabelled);
+    }
+}
+
+TEST_F(FlowKeyFamiliesTest, APayloadWhoseFirstNibbleIsNeitherFourNorSixKeepsTheL2Key)
+{
+    // An Ethernet pseudowire with a control word starts with the nibble 0. Everything after that
+    // first byte is a well-formed IPv4 packet with 48 bytes behind the stack, enough for either
+    // header -- so only the nibble can decide.
+    auto frame = withLabels(
+        ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002, 0, /*trailing=*/20), {1000});
+    frame[14 + 4] = 0x05; // version 0, and the low nibble an IPv4 header length would have
+    expectTodaysL2Key(identify(frame));
+}
+
+TEST_F(FlowKeyFamiliesTest, APayloadThatOnlyStartsLikeIpv4KeepsTheL2Key)
+{
+    const auto labelled =
+        withLabels(ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002), {1000});
+    {
+        SCOPED_TRACE("nibble 4, header length 2 words");
+        auto frame = labelled;
+        frame[14 + 4] = 0x42;
+        expectTodaysL2Key(identify(frame));
+    }
+    {
+        SCOPED_TRACE("nibble 4, header length 5 words, total length 8 bytes");
+        auto frame = labelled;
+        frame[14 + 4 + 2] = 0x00;
+        frame[14 + 4 + 3] = 0x08;
+        expectTodaysL2Key(identify(frame));
+    }
+}
+
+TEST_F(FlowKeyFamiliesTest, FramesWithoutLabelsKeepTheKeysTheyHadBefore)
+{
+    // The control: none of these carries a label, and each key is stated outright rather than
+    // compared with another call to the same parser.
+    {
+        SCOPED_TRACE("IPv4 UDP");
+        const auto id = identify(ipv4Frame(0x02, 0x01, "10.0.0.2", "10.0.0.4", 17, 47339, 5002));
+        EXPECT_EQ(int(id.key.family), int(sflow::FlowKeyFamily::IPv4));
+        EXPECT_TRUE(id.identified);
+        EXPECT_EQ(utils::ipToString(id.key.srcIP), "10.0.0.2");
+        EXPECT_EQ(utils::ipToString(id.key.dstIP), "10.0.0.4");
+        EXPECT_EQ(int(id.key.protocol), 17);
+        EXPECT_EQ(id.key.srcPort, 47339);
+        EXPECT_EQ(id.key.dstPort, 5002);
+        EXPECT_EQ(id.key.ethType, 0u);
+        EXPECT_EQ(id.key.srcMac, 0u);
+    }
+    {
+        SCOPED_TRACE("IPv4 TCP with ACK");
+        const auto id = identify(ipv4TcpAckFrame());
+        EXPECT_EQ(int(id.key.family), int(sflow::FlowKeyFamily::IPv4));
+        EXPECT_EQ(int(id.key.protocol), 6);
+        EXPECT_EQ(id.key.srcPort, 40000);
+        EXPECT_EQ(id.key.dstPort, 5201);
+        EXPECT_TRUE(id.tcpAck);
+    }
+    {
+        SCOPED_TRACE("IPv6 UDP, and the same behind one VLAN tag");
+        for (bool tagged : {false, true})
+        {
+            const auto id = identify(ipv6Frame(0x02, 0x01, 17, 5201, 33334, tagged));
+            EXPECT_EQ(int(id.key.family), int(sflow::FlowKeyFamily::IPv6));
+            EXPECT_TRUE(id.identified);
+            EXPECT_EQ(id.key.srcIp6, kIpv6Src);
+            EXPECT_EQ(id.key.dstIp6, kIpv6Dst);
+            EXPECT_EQ(id.key.srcPort, 5201);
+            EXPECT_EQ(id.key.dstPort, 33334);
+            EXPECT_EQ(id.key.ethType, 0u);
+        }
+    }
+    {
+        SCOPED_TRACE("an exercise's own ethertype stays L2");
+        std::vector<uint8_t> frame = ethernetHeader(0x02, 0x01, 0x1234);
+        frame.insert(frame.end(), 32, 0x45);
+        const auto id = identify(frame);
+        EXPECT_EQ(int(id.key.family), int(sflow::FlowKeyFamily::L2));
+        EXPECT_EQ(id.key.ethType, 0x1234);
+        EXPECT_EQ(id.key.dstMac, kDstMac0x02);
+        EXPECT_EQ(id.key.srcMac, kSrcMac0x01);
+    }
+}

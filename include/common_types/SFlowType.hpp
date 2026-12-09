@@ -188,6 +188,9 @@ namespace frame
 constexpr uint16_t kEtherTypeIpv4 = 0x0800;
 constexpr uint16_t kEtherTypeIpv6 = 0x86DD;
 constexpr uint16_t kEtherTypeVlan = 0x8100;
+/// MPLS, unicast and upstream-assigned (multicast) labels. The stack format is the same for both.
+constexpr uint16_t kEtherTypeMplsUnicast = 0x8847;
+constexpr uint16_t kEtherTypeMplsMulticast = 0x8848;
 
 constexpr uint8_t kIpProtoIcmp = 1;
 constexpr uint8_t kIpProtoTcp = 6;
@@ -200,6 +203,11 @@ constexpr uint8_t kIpv6Fragment = 44;
 
 /// Extension-header chains can be walked forever by a crafted packet; this bounds the walk.
 constexpr int kMaxIpv6ExtensionHeaders = 8;
+
+/// Label stacks are bounded the same way. Eight labels still leave the ports inside a 128-byte
+/// capture: 14 (Ethernet) + 4 (VLAN tag) + 8 * 4 (labels) + 20 (IPv4) + 4 (ports) = 74 bytes, or
+/// 94 with a 40-byte IPv6 header.
+constexpr int kMaxMplsLabels = 8;
 
 inline bool
 fits(size_t offset, size_t need, size_t length)
@@ -249,6 +257,82 @@ isOpaqueExtensionHeader(uint8_t nextHeader)
            nextHeader == 135 || // mobility
            nextHeader == 139 || // HIP
            nextHeader == 140;   // shim6
+}
+
+/**
+ * @brief The IP packet behind an MPLS label stack, if there recognisably is one.
+ *
+ * [Co-developed with claude code -- Adam]
+ * @param offset In: where the first label entry starts. Out, only when an IP family is returned:
+ *               where the IP header starts.
+ * @return kEtherTypeIpv4 or kEtherTypeIpv6, or 0 when the payload is not recognisably IP.
+ *
+ * The stack is walked 4 bytes per entry until the bottom-of-stack bit (bit 8 of the entry), at
+ * most kMaxMplsLabels entries, and every read is checked against @p length first. A stack that is
+ * cut by the capture, or that has no bottom within the bound, returns 0.
+ *
+ * MPLS does not name its payload. The convention used here is the first nibble behind the stack
+ * (4 or 6), with sanity checks so that a payload which only starts like IP is not taken for it:
+ *   - IPv4: the whole 20-byte header is captured, its header length is at least 5 words, and its
+ *     total length is at least that header length;
+ *   - IPv6: the whole 40-byte header is captured.
+ * What can still be mistaken: an Ethernet pseudowire sent without a control word whose inner
+ * destination MAC begins with the nibble 4 or 6 and whose next bytes happen to pass the checks
+ * above. A pseudowire with a control word starts with the nibble 0 and is never taken for IP.
+ */
+inline uint16_t
+ipBehindMplsStack(const uint8_t* frame, size_t length, size_t& offset)
+{
+    size_t at = offset;
+    bool bottom = false;
+    for (int entry = 0; entry < kMaxMplsLabels; ++entry)
+    {
+        if (!fits(at, 4, length))
+        {
+            return 0; // the capture ends inside the stack
+        }
+        bottom = (frame[at + 2] & 0x01) != 0;
+        at += 4;
+        if (bottom)
+        {
+            break;
+        }
+    }
+    if (!bottom)
+    {
+        return 0; // no bottom of stack within the bound
+    }
+
+    // Twenty bytes is the smaller of the two headers; neither family is claimed without it.
+    if (!fits(at, 20, length))
+    {
+        return 0;
+    }
+    const uint8_t version = static_cast<uint8_t>(frame[at] >> 4);
+    if (version == 4)
+    {
+        const size_t headerBytes = static_cast<size_t>(frame[at] & 0x0F) * 4;
+        if (headerBytes < 20)
+        {
+            return 0;
+        }
+        if (static_cast<size_t>(be16(frame + at + 2)) < headerBytes)
+        {
+            return 0;
+        }
+        offset = at;
+        return kEtherTypeIpv4;
+    }
+    if (version == 6)
+    {
+        if (!fits(at, 40, length))
+        {
+            return 0;
+        }
+        offset = at;
+        return kEtherTypeIpv6;
+    }
+    return 0;
 }
 
 } // namespace frame
@@ -307,6 +391,26 @@ identifyFrame(const uint8_t* frame, size_t length)
     {
         ethType = be16(frame + payload + 2);
         payload += 4;
+    }
+
+    // An MPLS label stack, after the tag, which is the order they appear on the wire.
+    // [Co-developed with claude code -- Adam] A labelled frame used to fall through to the L2
+    // family, so on a hop where a pipeline pushed a label the stream was counted for a key made
+    // of that hop's MACs and 0x8847, and the stream itself was missing from that link. When the
+    // payload behind the stack is recognisably IPv4 or IPv6 (see ipBehindMplsStack), the frame
+    // is read from there on exactly as the same packet without labels, and so gets the same key.
+    // Otherwise nothing moves: ethType stays 0x8847 or 0x8848 and the L2 key below is today's.
+    // This sits before the lambda on purpose: it captures ethType by value, so an IPv6 packet
+    // whose chain is opaque falls back to the same L2 key with or without labels.
+    if (ethType == kEtherTypeMplsUnicast || ethType == kEtherTypeMplsMulticast)
+    {
+        size_t behindStack = payload;
+        const uint16_t carried = ipBehindMplsStack(frame, length, behindStack);
+        if (carried != 0)
+        {
+            ethType = carried;
+            payload = behindStack;
+        }
     }
 
     const auto fallBackToL2 = [&out, dstMac, srcMac, ethType]() {
