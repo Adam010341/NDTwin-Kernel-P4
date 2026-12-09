@@ -121,7 +121,7 @@ repository.
   except that a rule-clock read refreshes `rules_total` on `GET /p4/switch_state` and takes one of
   the four read slots per switch that `GET /p4/table_entry` also uses. Nothing `ndt` prints
   changes. Not yet run on a live fabric. See the API reference, "When each rule was last
-  written". (#204)
+  written". (#205)
 
 #### `ndt` commands
 
