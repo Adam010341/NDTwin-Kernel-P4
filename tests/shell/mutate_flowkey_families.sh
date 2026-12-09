@@ -15,12 +15,20 @@
 # user's own application with it (see the README). The guard is re-entrant, so
 # running this script under an outer guard is safe and does not deadlock.
 #
-# ⏱  Five of the eight mutations, and one of the two controls, are in
+# ⏱  Seventeen of the twenty mutations, and one of the two controls, are in
 # include/common_types/SFlowType.hpp, which ~46 translation units include, and at JOBS=1 each of
 # those is a multi-minute rebuild; the other three mutations and the other control rebuild one
 # file. Two more full rebuilds bracket the run -- the baseline (which touches both files, so it
-# cannot inherit a previous run's binary) and the final one from the restored tree. Budget two
-# hours. That asymmetry is why the table is capped at a handful of mutations.
+# cannot inherit a previous run's binary) and the final one from the restored tree. Budget about
+# five hours.
+#
+# The M-B rows are the MPLS label stack, one mutation per rule identifyFrame applies to it. One
+# rule has no row: the per-entry length check inside the stack walk. In this plain build its
+# removal changes no key -- a stack the capture cuts leaves the walk past the captured length,
+# where the header check behind the stack refuses it anyway -- so it is seen red only in a build
+# with the address sanitizer, where the arms of
+# FlowKeyFamiliesTest.ALabelStackCutByTheCaptureFallsBackToTheL2Key whose buffer ends inside the
+# stack read past the end of the buffer and abort.
 #
 # Usage:  tests/shell/mutate_flowkey_families.sh
 #   BUILD_DIR=build       configured build directory (ninja), relative to the worktree root
@@ -108,6 +116,29 @@ add_anchor "mac-hash"      "$SFLOW" "$MAC_HASH"
 add_anchor "ipv4-clears-l2" "$SFLOW" "$IPV4_CLEARS_L2"
 add_anchor "chain-bound"   "$SFLOW" "$CHAIN_BOUND"
 add_anchor "control-hdr"   "$SFLOW" "$CONTROL_HDR"
+
+# [Co-developed with claude code -- Adam] The MPLS label stack.
+MPLS_ETHERTYPES='    if (ethType == kEtherTypeMplsUnicast || ethType == kEtherTypeMplsMulticast)'
+MPLS_BOTTOM='        bottom = (frame[at + 2] & 0x01) != 0;'
+MPLS_BOUND='    for (int entry = 0; entry < kMaxMplsLabels; ++entry)'
+MPLS_MIN_HEADER='    if (!fits(at, 20, length))'
+MPLS_IPV6_HEADER='        if (!fits(at, 40, length))'
+MPLS_IPV4_IHL='        if (headerBytes < 20)'
+MPLS_IPV4_TOTAL='        if (static_cast<size_t>(be16(frame + at + 2)) < headerBytes)'
+MPLS_NIBBLE4='    if (version == 4)'
+MPLS_NIBBLE6='    if (version == 6)'
+L2_FALLBACK='    const auto fallBackToL2 = [&out, dstMac, srcMac, ethType]() {'
+
+add_anchor "mpls-ethertypes"  "$SFLOW" "$MPLS_ETHERTYPES"
+add_anchor "mpls-bottom"      "$SFLOW" "$MPLS_BOTTOM"
+add_anchor "mpls-bound"       "$SFLOW" "$MPLS_BOUND"
+add_anchor "mpls-min-header"  "$SFLOW" "$MPLS_MIN_HEADER"
+add_anchor "mpls-ipv6-header" "$SFLOW" "$MPLS_IPV6_HEADER"
+add_anchor "mpls-ipv4-ihl"    "$SFLOW" "$MPLS_IPV4_IHL"
+add_anchor "mpls-ipv4-total"  "$SFLOW" "$MPLS_IPV4_TOTAL"
+add_anchor "mpls-nibble4"     "$SFLOW" "$MPLS_NIBBLE4"
+add_anchor "mpls-nibble6"     "$SFLOW" "$MPLS_NIBBLE6"
+add_anchor "l2-fallback"      "$SFLOW" "$L2_FALLBACK"
 
 # 🔴 `grep -cF` is the WRONG TOOL for a multi-line anchor and it fails in the direction that hides
 # the problem: grep splits an -F pattern on newlines and counts LINES matching any piece. The
@@ -400,6 +431,87 @@ mutate "M-A8 the IPv6 chain walk stops one turn short of noticing exhaustion" "$
 "$CHAIN_BOUND" \
 '        for (int hop = 0; hop < kMaxIpv6ExtensionHeaders; ++hop)' \
     SFlowParsingFixture.AChainWithinTheBoundResolvesAndOneBeyondItDoesNot
+
+# M-B1..M-B12. [Co-developed with claude code -- Adam] The MPLS label stack. Each row removes or
+# widens one rule identifyFrame applies to a labelled frame; the tests named are the ones whose
+# assertion that rule decides.
+
+# M-B1. 0x8847 is no longer read past its labels: a labelled stream gets the hop's L2 key again,
+# which is the defect seen on a live fabric.
+mutate "M-B1 a frame of ethertype 0x8847 is not read past its labels" "$SFLOW" \
+"$MPLS_ETHERTYPES" \
+'    if (ethType == kEtherTypeMplsMulticast)' \
+    FlowKeyFamiliesTest.OneUdpStreamIsOneRowWhetherOrNotItsHopCarriesALabel \
+    FlowKeyFamiliesTest.OneLabelOverIpv4UdpGivesTheKeyOfTheSamePacketWithoutIt \
+    FlowKeyFamiliesTest.TwoLabelsOverIpv4TcpGiveTheKeyAndTheAckFlagOfTheSamePacketWithoutThem \
+    FlowKeyFamiliesTest.LabelsOverIpv6GiveTheKeyOfTheSamePacketWithoutThem \
+    FlowKeyFamiliesTest.AVlanTagThenALabelGiveTheKeyOfTheSamePacketWithoutEither \
+    FlowKeyFamiliesTest.ALabelStackIsWalkedToItsBoundAndNoFurther
+
+mutate "M-B2 a frame of ethertype 0x8848 is not read past its labels" "$SFLOW" \
+"$MPLS_ETHERTYPES" \
+'    if (ethType == kEtherTypeMplsUnicast)' \
+    FlowKeyFamiliesTest.AnUpstreamAssignedLabelIsReadLikeAUnicastOne
+
+# M-B3. Labels are read only straight after the Ethernet header, i.e. before the tag is stripped.
+mutate "M-B3 a label stack behind a VLAN tag is not read" "$SFLOW" \
+"$MPLS_ETHERTYPES" \
+'    if (payload == 14 && (ethType == kEtherTypeMplsUnicast || ethType == kEtherTypeMplsMulticast))' \
+    FlowKeyFamiliesTest.AVlanTagThenALabelGiveTheKeyOfTheSamePacketWithoutEither
+
+# M-B4. The first entry is taken for the bottom of the stack, so a second label is read as the
+# first byte of the packet.
+mutate "M-B4 the bottom-of-stack bit is ignored and the first label ends the stack" "$SFLOW" \
+"$MPLS_BOTTOM" \
+'        bottom = true;' \
+    FlowKeyFamiliesTest.TwoLabelsOverIpv4TcpGiveTheKeyAndTheAckFlagOfTheSamePacketWithoutThem \
+    FlowKeyFamiliesTest.LabelsOverIpv6GiveTheKeyOfTheSamePacketWithoutThem \
+    FlowKeyFamiliesTest.ALabelStackIsWalkedToItsBoundAndNoFurther
+
+# M-B5. One entry more than the bound; eight entries still resolve, so only the nine-label arm can
+# see it.
+mutate "M-B5 the label walk goes one entry past its bound" "$SFLOW" \
+"$MPLS_BOUND" \
+'    for (int entry = 0; entry <= kMaxMplsLabels; ++entry)' \
+    FlowKeyFamiliesTest.ALabelStackIsWalkedToItsBoundAndNoFurther
+
+mutate "M-B6 the IP header behind the stack need not be captured" "$SFLOW" \
+"$MPLS_MIN_HEADER" \
+'    if (false)' \
+    FlowKeyFamiliesTest.ALabelStackCutByTheCaptureFallsBackToTheL2Key
+
+mutate "M-B7 the IPv6 header behind the stack need not be captured whole" "$SFLOW" \
+"$MPLS_IPV6_HEADER" \
+'        if (false)' \
+    FlowKeyFamiliesTest.ALabelStackCutByTheCaptureFallsBackToTheL2Key
+
+mutate "M-B8 an IPv4 header length below 5 words is taken for IPv4" "$SFLOW" \
+"$MPLS_IPV4_IHL" \
+'        if (false)' \
+    FlowKeyFamiliesTest.APayloadThatOnlyStartsLikeIpv4KeepsTheL2Key
+
+mutate "M-B9 an IPv4 total length shorter than its header is taken for IPv4" "$SFLOW" \
+"$MPLS_IPV4_TOTAL" \
+'        if (false)' \
+    FlowKeyFamiliesTest.APayloadThatOnlyStartsLikeIpv4KeepsTheL2Key
+
+mutate "M-B10 any first nibble but 6 is taken for IPv4" "$SFLOW" \
+"$MPLS_NIBBLE4" \
+'    if (version != 6)' \
+    FlowKeyFamiliesTest.APayloadWhoseFirstNibbleIsNeitherFourNorSixKeepsTheL2Key
+
+mutate "M-B11 any first nibble but 4 is taken for IPv6" "$SFLOW" \
+"$MPLS_NIBBLE6" \
+'    if (true)' \
+    FlowKeyFamiliesTest.APayloadWhoseFirstNibbleIsNeitherFourNorSixKeepsTheL2Key
+
+# M-B12. The L2 fallback names the frame's outer ethertype instead of the one the label stack
+# resolved to, which is what reading the stack after the fallback is assembled would do: an IPv6
+# packet whose chain cannot be read gets 0x8847 behind labels and 0x86DD without them.
+mutate "M-B12 the L2 fallback of an IP packet behind labels names 0x8847" "$SFLOW" \
+"$L2_FALLBACK" \
+'    const auto fallBackToL2 = [&out, dstMac, srcMac, ethType = be16(frame + 12)]() {' \
+    FlowKeyFamiliesTest.AnOpaqueIpv6ChainBehindLabelsGetsTheL2KeyOfTheSamePacketWithoutThem
 
 # --- 6. negative controls -----------------------------------------------------------------------
 # One per file. They must SURVIVE. If the suite goes red on a comment, the gate above is measuring

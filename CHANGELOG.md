@@ -519,6 +519,15 @@ repository.
 - Under Mininet, `/ndt/get_power_report` no longer reads 0 mW for a switch that is up. It read 0
   for every switch for up to 10 s after the kernel started, and showed a switch's old figure for
   up to 10 s after a power change; each entry now follows the switch's current state. (#157)
+- A sampled frame that carries an MPLS label stack (ethertype `0x8847` or `0x8848`) is counted and
+  keyed as the same packet without the labels when the bytes behind the stack start like an IPv4
+  header (version 4, consistent length fields, its first 20 bytes captured) or an IPv6 header
+  (version 6, its 40 bytes captured). It used to get an L2 key made of the hop's MAC addresses:
+  measured on a bmv2 fabric on 2026-12-09, a stream was missing from the `flow_set` of the link
+  where a P4 program had put a label on it, in both directions, for as long as the labels were
+  used. A stack cut by the capture keeps the L2 key. So does a stack with no bottom label within 8
+  labels. So does a stack whose payload does not start like an IPv4 or IPv6 header as above. This
+  fix has not been run on a live fabric. (#N)
 
 #### `ndt`
 
