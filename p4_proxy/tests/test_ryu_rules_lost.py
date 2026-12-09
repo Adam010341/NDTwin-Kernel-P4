@@ -205,6 +205,10 @@ class InstallTimes:
     def __len__(self):
         return 0
 
+    def void(self, why):
+        """What a readopt whose push raised calls on the client it keeps. [Co-developed with
+        claude code -- Adam]"""
+
     def oldest_installed_at_epoch(self):
         return None
 

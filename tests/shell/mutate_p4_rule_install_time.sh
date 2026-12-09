@@ -609,10 +609,10 @@ report "B5: no topology is not a 503" "$m" \
 m=$(mutant a1 "$ROUTES" \
     '            await asyncio.wait_for(read_slots.acquire(), timeout=TABLE_READ_WAIT_S)
         except asyncio.TimeoutError:
-            return _rule_clock_busy(dpid)' \
+            return _rule_clock_busy(dpid, client)' \
     '            pass
         except asyncio.TimeoutError:
-            return _rule_clock_busy(dpid)')
+            return _rule_clock_busy(dpid, client)')
 report "A1: the rule clock reads a switch without taking a read slot" "$m" \
        "test_a_busy_switch_is_answered_busy_and_the_others_still_answer"
 
@@ -679,6 +679,240 @@ m=$(mutant e2 "$TIMES" \
             self._content_at.clear()')
 report "E2: a push keeps the writers of the rules it destroyed" "$m" \
        "test_a_push_then_a_rewrite_starts_the_entry_afresh"
+
+# [Co-developed with claude code -- Adam] A rule's date ends with the rule. A delete answered with
+# an error is settled by reading the entry back (DL1-DL14); a pipeline push that raised drops the
+# dates of every client of the switch unless the switch refused it (PV1-PV6); the rule clock
+# reports the record's completeness (RC1-RC2); the route writes look their client up under the
+# slot lock (SL1-SL4).
+
+m=$(mutant dl1 "$CLIENT" \
+    '        if there and (status_name(exc) in DELETE_MAY_STILL_LAND or status_name(exc) is None):
+            times.unsettled(self.device_id, table, priority, match, default)
+        elif there:
+            times.settled(self.device_id, table, priority, match, default)
+        else:
+            times.forget(self.device_id, table, priority, match, default)
+        return there' \
+    '        times.forget(self.device_id, table, priority, match, default)
+        return there')
+report "DL1: a refused delete forgets the date whatever the read-back says" "$m" \
+       "test_a_refused_delete_keeps_the_date_because_the_rule_is_still_there"
+
+m=$(mutant dl2 "$CLIENT" \
+    '        except Exception:
+            times.unsettled(self.device_id, table, priority, match, default)
+            raise' \
+    '        except Exception:
+            raise')
+report "DL2: a delete whose read-back failed leaves the record complete" "$m" \
+       "test_a_route_delete_whose_read_back_failed_keeps_the_date_and_is_incomplete"
+
+m=$(mutant dl3 "$CLIENT" \
+    '        if status_name(exc) == "NOT_FOUND":
+            times.forget(self.device_id, table, priority, match, default)
+            return False
+        try:
+            there = bool(present())' \
+    '        try:
+            there = bool(present())')
+report "DL3: a delete answered NOT_FOUND is read back instead of forgotten" "$m" \
+       "test_a_five_tuple_delete_answered_not_found_forgets_without_reading"
+
+m=$(mutant dl4 "$CLIENT" \
+    '        elif there:
+            times.settled(self.device_id, table, priority, match, default)' \
+    '        elif there:
+            pass')
+report "DL4: a read-back that finds the entry does not end the doubt about it" "$m" \
+       "test_a_later_read_back_of_the_route_ends_the_doubt"
+
+m=$(mutant dl5 "$TIMES" \
+    '            self._unsettled.discard(key)
+            return self._at.pop(key, None) is not None' \
+    '            return self._at.pop(key, None) is not None')
+report "DL5: a delete that removes the entry does not end the doubt about it" "$m" \
+       "test_a_later_delete_of_the_route_ends_the_doubt"
+
+m=$(mutant dl6 "$TIMES" \
+    '            self._writer.clear()
+            self._unsettled.clear()
+            self._voided = None' \
+    '            self._writer.clear()
+            self._voided = None')
+report "DL6: a push that lands does not end the doubts about deletes" "$m" \
+       "test_a_push_that_lands_ends_the_doubt"
+
+m=$(mutant dl7 "$CLIENT" \
+    '            try:
+                there = self._settle_refused_delete(
+                    e, lambda: self._ipv4_route_present(dst_ip, prefix_len),' \
+    '            try:
+                if e.code() != grpc.StatusCode.UNKNOWN:
+                    raise grpc.RpcError()
+                there = self._settle_refused_delete(
+                    e, lambda: self._ipv4_route_present(dst_ip, prefix_len),')
+report "DL7: a route delete is read back only when it was answered UNKNOWN (as before)" "$m" \
+       "test_a_refused_delete_of_a_rule_that_is_gone_forgets_the_date"
+
+m=$(mutant dl8 "$CLIENT" \
+    '            match = self._five_tuple_match(keys)
+            try:
+                self._settle_refused_delete(
+                    e, lambda: self._entry_present(self.FIVE_TUPLE_TABLE, priority, match),
+                    self.FIVE_TUPLE_TABLE, priority, match)
+            except Exception:  # noqa: BLE001 -- the doubt is recorded; the answer is False
+                pass
+            return False' \
+    '            return False')
+report "DL8: a refused 5-tuple delete keeps the date on any error (as before)" "$m" \
+       "test_a_refused_five_tuple_delete_that_reads_back_gone_forgets_the_date"
+
+m=$(mutant dl9 "$CLIENT" \
+    '            if op == "delete" and status_name(exc) is not None and not entry.is_default_action:
+                try:' \
+    '            if False:
+                try:')
+report "DL9: a refused table-entry delete keeps the date on any error (as before)" "$m" \
+       "test_a_refused_table_entry_delete_that_reads_back_gone_forgets_the_date"
+
+m=$(mutant pv1 "$CLIENT" \
+    '            why = push_void_reason(exc)
+            if why is not None:
+                self.rule_install_times.void(why)
+            raise' \
+    '            raise')
+report "PV1: a push that raised keeps the dates from before it (as before)" "$m" \
+       "test_a_push_that_raised_drops_the_dates_until_a_push_lands"
+
+m=$(mutant pv2 "$TIMES" \
+    '    if name in PUSH_REFUSED_STATUSES:
+        return None
+    return (' \
+    '    return (')
+report "PV2: a push the switch refused untouched drops the dates too" "$m" \
+       "test_a_push_the_switch_refused_untouched_keeps_the_dates"
+
+m=$(mutant pv3 "$TOPO" \
+    '                    why = push_void_reason(e)
+                    if why is not None and old is not None:
+                        old.rule_install_times.void(why)
+                return failed' \
+    '                return failed')
+report "PV3: the client a failed readopt keeps goes on serving its dates" "$m" \
+       "test_a_failed_readopt_stops_the_old_client_serving_its_dates"
+
+m=$(mutant pv4 "$TOPO" \
+    '                    if why is not None and old is not None:' \
+    '                    if old is not None:')
+report "PV4: a failed readopt drops the old client's dates whatever the push's status" "$m" \
+       "test_a_readopt_whose_push_the_switch_refused_untouched_keeps_the_old_dates"
+
+m=$(mutant pv5 "$TIMES" \
+    '            for held in (self._at, self._content_at, self._writer, self._unsettled):
+                held.clear()
+            self._voided = str(why)' \
+    '            self._voided = str(why)')
+report "PV5: a push that raised marks the record incomplete but keeps serving the dates" "$m" \
+       "test_a_push_that_raised_drops_the_dates_until_a_push_lands"
+
+m=$(mutant pv6 "$TIMES" \
+    '            self._unsettled.clear()
+            self._voided = None' \
+    '            self._unsettled.clear()')
+report "PV6: a push that lands does not end the record's incompleteness after a raised push" "$m" \
+       "test_a_push_that_raised_drops_the_dates_until_a_push_lands"
+
+m=$(mutant rc1 "$ROUTES" \
+    '    why = client.rule_install_times.incomplete_why()
+    out["complete"], out["complete_why"] = why is None, why
+    try:' \
+    '    out["complete"], out["complete_why"] = True, None
+    try:')
+report "RC1: the rule clock reports a read switch complete whatever its record says" "$m" \
+       "test_a_failed_readopt_stops_the_old_client_serving_its_dates"
+
+m=$(mutant rc2 "$ROUTES" \
+    '                         f"switch); nothing was read")
+    why = client.rule_install_times.incomplete_why()
+    out["complete"], out["complete_why"] = why is None, why' \
+    '                         f"switch); nothing was read")
+    out["complete"], out["complete_why"] = True, None')
+report "RC2: the rule clock reports a busy switch complete whatever its record says" "$m" \
+       "test_a_busy_switch_still_says_whether_its_record_is_whole"
+
+m=$(mutant sl1 "$TOPO" \
+    '            client = self.switches[dpid]
+            success = self._write_slot(
+                dpid, ipv4_dst, client,
+                lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,' \
+    '            success = self._write_slot(
+                dpid, ipv4_dst, client,
+                lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,')
+report "SL1: route_flow writes through the client it looked up before the slot lock" "$m" \
+       "test_route_flow_writes_through_the_client_it_finds_under_the_lock"
+
+m=$(mutant sl2 "$TOPO" \
+    '            client = self.switches[dpid]
+            restore_port = (' \
+    '            restore_port = (')
+report "SL2: unroute_flow writes through the client it looked up before the slot lock" "$m" \
+       "test_unroute_flow_writes_through_the_client_it_finds_under_the_lock"
+
+m=$(mutant sl3 "$TOPO" \
+    '            client = self.switches[dpid]
+            if named is not None:' \
+    '            if named is not None:')
+report "SL3: modify_flow writes through the client it looked up before the slot lock" "$m" \
+       "test_modify_flow_writes_through_the_client_it_finds_under_the_lock"
+
+m=$(mutant sl4 "$TOPO" \
+    '                with self.slot_priorities().lock(src, ipv4_dst):
+                    # Under the slot lock, as in route_flow: a readopt may swap the client
+                    # while this waits. [Co-developed with claude code -- Adam]
+                    client = self.switches[src]' \
+    '                client = self.switches[src]
+                with self.slot_priorities().lock(src, ipv4_dst):')
+report "SL4: the refill writes through the client it looked up before the slot lock" "$m" \
+       "test_the_refill_writes_through_the_client_it_finds_under_the_lock"
+
+m=$(mutant dl10 "$CLIENT" \
+    '        if there and (status_name(exc) in DELETE_MAY_STILL_LAND or status_name(exc) is None):' \
+    '        if False:')
+report "DL10: a delete that timed out and reads back there ends the doubt about the entry" "$m" \
+       "test_a_delete_that_timed_out_and_reads_back_there_keeps_the_date_in_doubt"
+
+m=$(mutant dl11 "$CLIENT" \
+    'if op == "delete" and status_name(exc) is not None and not entry.is_default_action:' \
+    'if op == "delete" and status_name(exc) is not None:')
+report "DL11: a refused delete of a default entry is read back, and the read forgets its date" "$m" \
+       "test_a_refused_delete_of_a_default_entry_is_not_read_back_and_keeps_its_date"
+
+m=$(mutant dl12 "$CLIENT" \
+    '            except Exception:  # noqa: BLE001 -- as before for UNKNOWN; the others never read
+                if e.code() == grpc.StatusCode.UNKNOWN:
+                    raise
+                there = None' \
+    '            except Exception:  # noqa: BLE001 -- as before for UNKNOWN; the others never read
+                raise')
+report "DL12: a route delete answered INTERNAL raises what its read-back raised" "$m" \
+       "test_a_route_delete_whose_read_back_raises_answers_as_before"
+
+m=$(mutant dl13 "$CLIENT" \
+    '            except Exception:  # noqa: BLE001 -- as before for UNKNOWN; the others never read
+                if e.code() == grpc.StatusCode.UNKNOWN:
+                    raise
+                there = None' \
+    '            except Exception:  # noqa: BLE001 -- as before for UNKNOWN; the others never read
+                there = None')
+report "DL13: a route delete answered UNKNOWN swallows what its read-back raised" "$m" \
+       "test_a_route_delete_whose_read_back_raises_answers_as_before"
+
+m=$(mutant dl14 "$CLIENT" \
+    'if op == "delete" and status_name(exc) is not None and not entry.is_default_action:' \
+    'if op == "delete" and not entry.is_default_action:')
+report "DL14: a table-entry delete that raised with no status is read back" "$m" \
+       "test_a_table_entry_delete_that_raised_with_no_status_reads_nothing"
 
 echo
 [[ "$(sha256sum "$TIMES" | cut -d' ' -f1)" == "$BASE_TIMES" ]] || { echo "🔴 baseline CHANGED -- rule_install_times.py was written during the gate"; exit 3; }

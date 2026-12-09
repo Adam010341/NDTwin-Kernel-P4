@@ -18,7 +18,8 @@ from proxy_agent import route_binding as route_binding_module
 from proxy_agent.match_shape import (BUILDABLE_MATCH_TYPES, TableEntryInvalid,  # noqa: F401 -- re-exported
                                      TableEntryUnsupported, encode_value)
 from proxy_agent.route_binding import RouteWriteUnsupported  # noqa: F401 -- re-exported
-from proxy_agent.rule_install_times import RuleInstallTimes, check_writer, entry_key
+from proxy_agent.rule_install_times import (RuleInstallTimes, check_writer, entry_key,
+                                            push_void_reason, status_name)
 from proxy_agent.sflow_emitter import (TelemetryHeaderMissing, packet_in_metadata_ids,
                                        packet_out_metadata_ids, sample_from_packet_in)
 
@@ -33,6 +34,12 @@ from proxy_agent.sflow_emitter import (TelemetryHeaderMissing, packet_in_metadat
 # 5 s rather than tighter: bmv2 table writes are not fast under load, and a spurious
 # DEADLINE_EXCEEDED would report a rule that did land as a failed install.
 RPC_TIMEOUT_S = 5.0
+
+
+# [Co-developed with claude code -- Adam]
+# The statuses of a failed delete that carry no answer: the request may never have been sent, or
+# may have reached the switch, which can still carry it out after a read-back has found the entry.
+DELETE_MAY_STILL_LAND = frozenset({"DEADLINE_EXCEEDED", "UNAVAILABLE", "CANCELLED"})
 
 
 def write_outcome_unknown(exc):
@@ -806,6 +813,16 @@ class P4RuntimeClient:
         self.pipeline_push_epoch += 1
         try:
             self.stub.SetForwardingPipelineConfig(req, timeout=RPC_TIMEOUT_S)
+        except Exception as exc:
+            # [Co-developed with claude code -- Adam]
+            # Raised unchanged. A push that raised may still have emptied the tables, unless
+            # its status is taken to say the switch refused it untouched (PUSH_REFUSED_STATUSES
+            # in rule_install_times). Then no date from before it may be served: the record drops
+            # them and stays incomplete until a push lands.
+            why = push_void_reason(exc)
+            if why is not None:
+                self.rule_install_times.void(why)
+            raise
         finally:
             self.pipeline_push_epoch += 1
         # [Co-developed with claude code -- Adam]
@@ -1603,6 +1620,20 @@ class P4RuntimeClient:
                 self.rule_install_times.record_unknown_outcome(
                     self.device_id, table_name, entry.priority, recorded_match,
                     entry.is_default_action, at=attempted_at)
+            # [Co-developed with claude code -- Adam] A delete the switch answered with an
+            # error: its date is settled by reading the entry back (`_settle_refused_delete`).
+            # The delete's own error is what is raised, whatever the read-back did.
+            # A default entry is never settled this way: a read of every table does not return
+            # it, so the read-back would forget the date of an entry that is still there.
+            if op == "delete" and status_name(exc) is not None and not entry.is_default_action:
+                try:
+                    self._settle_refused_delete(
+                        exc, lambda: self._entry_present(table_name, entry.priority,
+                                                         recorded_match,
+                                                         entry.is_default_action),
+                        table_name, entry.priority, recorded_match, entry.is_default_action)
+                except Exception:  # noqa: BLE001 -- the doubt is recorded
+                    pass
             raise
 
         if op == "delete":
@@ -2480,6 +2511,15 @@ class P4RuntimeClient:
             return True
         except grpc.RpcError as e:
             print(f"[{self.device_id}] Failed to delete 5-tuple rule: {e.code()} - {e.details()}")
+            # [Co-developed with claude code -- Adam] The rule's date is settled by reading it
+            # back (`_settle_refused_delete`); the answer stays a failed delete either way.
+            match = self._five_tuple_match(keys)
+            try:
+                self._settle_refused_delete(
+                    e, lambda: self._entry_present(self.FIVE_TUPLE_TABLE, priority, match),
+                    self.FIVE_TUPLE_TABLE, priority, match)
+            except Exception:  # noqa: BLE001 -- the doubt is recorded; the answer is False
+                pass
             return False
 
     def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port, *, writer):
@@ -2559,6 +2599,48 @@ class P4RuntimeClient:
                 return True
         return False
 
+    def _settle_refused_delete(self, exc, present, table, priority, match, default=False):
+        """
+        Settle the date of an entry whose delete the switch answered with the error `exc`.
+
+        [Co-developed with claude code -- Adam]
+        A delete that raised may still have removed the entry, and a date kept for a rule that
+        is gone is inherited by the next rule written at that key. NOT_FOUND means gone: the
+        date is forgotten. Any other answer is settled by `present()`, which reads the switch:
+        still there keeps the date (and ends a doubt about it), gone forgets it. A read that
+        raised keeps the date, marks the entry unsettled (the switch's record is incomplete),
+        and raises what the read raised. Still there after DELETE_MAY_STILL_LAND, or after an
+        error with no status, keeps the date and marks the entry unsettled too: no answer came
+        back, so whether the switch will carry the delete out after the read is not known.
+
+        Returns whether the entry is still there. Changes nothing a caller is told: each delete
+        path decides its answer as before.
+        """
+        times = self.rule_install_times
+        if status_name(exc) == "NOT_FOUND":
+            times.forget(self.device_id, table, priority, match, default)
+            return False
+        try:
+            there = bool(present())
+        except Exception:
+            times.unsettled(self.device_id, table, priority, match, default)
+            raise
+        if there and (status_name(exc) in DELETE_MAY_STILL_LAND or status_name(exc) is None):
+            times.unsettled(self.device_id, table, priority, match, default)
+        elif there:
+            times.settled(self.device_id, table, priority, match, default)
+        else:
+            times.forget(self.device_id, table, priority, match, default)
+        return there
+
+    def _entry_present(self, table, priority, match, default=False):
+        """Whether the switch holds this entry, by the key the record uses. Reads every table.
+        [Co-developed with claude code -- Adam]"""
+        want = entry_key(self.device_id, table, priority, match, default)
+        return any(entry_key(self.device_id, e["table"], e["priority"], e["match"],
+                             e["is_default"]) == want
+                   for e in self.read_table_entries())
+
     def _forget_route(self, dst_ip, prefix_len):
         """
         Drop this route's install stamp, on every path delete_ipv4_route calls success.
@@ -2567,7 +2649,9 @@ class P4RuntimeClient:
         UNKNOWN with empty details rather than NOT_FOUND (live, 2026-08-16), so the read-back
         branch below is the one that actually fires, and a stamp left behind there would be
         inherited by the next rule written to the same destination.
-        [Co-developed with claude code -- Adam]
+        [Co-developed with claude code -- Adam] The read-back branch forgets through
+        `_settle_refused_delete`, which also forgets a route an error answer left gone when
+        the delete is still reported failed.
         """
         self.rule_install_times.forget(self.device_id, self.IPV4_LPM_TABLE,
                                        self.LPM_ENTRY_PRIORITY,
@@ -2609,13 +2693,25 @@ class P4RuntimeClient:
             # insert_ipv4_route's duplicate case, resolved the same way: by checking whether
             # the caller's goal state holds. Gone -- no matter who removed it -- is done;
             # still present, or unreadable, stays an honest failure.
-            if e.code() == grpc.StatusCode.UNKNOWN:
-                try:
-                    if not self._ipv4_route_present(dst_ip, prefix_len):
-                        self._forget_route(dst_ip, prefix_len)
-                        return True
-                except grpc.RpcError:
-                    pass
+            #
+            # [Co-developed with claude code -- Adam]
+            # Every other answer is read back too, to settle the route's date
+            # (`_settle_refused_delete`). What the caller is told does not change: only an
+            # UNKNOWN whose read-back finds the route gone is a success, and only that
+            # read-back may raise something other than an RpcError out of here.
+            try:
+                there = self._settle_refused_delete(
+                    e, lambda: self._ipv4_route_present(dst_ip, prefix_len),
+                    self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
+                    self._lpm_match(dst_ip, prefix_len))
+            except grpc.RpcError:
+                there = None
+            except Exception:  # noqa: BLE001 -- as before for UNKNOWN; the others never read
+                if e.code() == grpc.StatusCode.UNKNOWN:
+                    raise
+                there = None
+            if e.code() == grpc.StatusCode.UNKNOWN and there is False:
+                return True
             print(f"[{self.device_id}] Failed to delete route: {e.code()} - {e.details()}")
             return False
 

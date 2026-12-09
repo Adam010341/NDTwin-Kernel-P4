@@ -723,11 +723,13 @@ m=$(mutant k3 "$INSTALL" \
         with self._lock:
             self._content_at.pop(key, None)
             self._writer.pop(key, None)
+            self._unsettled.discard(key)
             return self._at.pop(key, None) is not None' \
     '        key = entry_key(dpid, table, priority, match)
         with self._lock:
             self._content_at.pop(key, None)
             self._writer.pop(key, None)
+            self._unsettled.discard(key)
             return self._at.pop(key, None) is not None')
 report 'M-J71: forgetting ignores that an entry is a default' "$m" \
        'test_deleting_the_default_does_not_forget_a_catch_alls_install_time'
