@@ -110,6 +110,67 @@ def entries(*rows):
     return [{"dpid": d, "flows": {str(d): rs}} for d, rs in sorted(by_dpid.items())]
 
 
+# --- the P4 proxy's rule clock (GET /p4/rule_clock, doc/2026-01-02_ndt_api.md) ------------------
+# [Co-developed with claude code -- Adam]
+# Times are CLOCK_MONOTONIC seconds. ndt read its own clock at M0 before the request and at M1
+# after it; the proxy answered mono_now between the two, on the same host in the same boot.
+M0, M1 = 5000.0, 5000.4
+BOOT = "boot-a"
+
+
+def ctx(code="200", m0=M0, m1=M1, boot=BOOT):
+    """The report's readings, as residue_report hands them to residue_rule_lines."""
+    return "%s %s %s %s" % (code, m0, m1, boot)
+
+
+def p4entry(first_at, writer="api", content_at=None, table="MyIngress.ipv4_lpm",
+            dst="10.0.0.2", priority=0, out=2, shown=True):
+    """One entry of the rule clock: the raw P4 key and the form GET /stats/flow shows."""
+    return {"table": table, "priority": priority,
+            "match": {"hdr.ipv4.dstAddr": {"type": "lpm", "value": dst, "prefix_len": 32}},
+            "shown": ({"priority": priority, "match": {"dl_type": 2048, "nw_dst": dst},
+                       "actions": ["OUTPUT:%d" % out]} if shown else None),
+            "first_at": first_at, "content_at": content_at, "writer": writer}
+
+
+def p4switch(*ents, **kw):
+    sw = {"pipeline_ndtwin": True, "read_ok": True, "read_error": None, "read_mono": M0 + 0.1,
+          "complete": True, "complete_why": None, "replay_restored": None,
+          "unrendered_entries": 0,
+          "undated_rows": sum(1 for e in ents if e["first_at"] is None),
+          "entries": list(ents)}
+    sw.update(kw)
+    return sw
+
+
+def clock(switches, **kw):
+    """A rule clock body; switches = {dpid: p4switch(...)}."""
+    body = {"v": 1, "host_boot_id": BOOT, "proxy_boot_id": "proxy-1", "boot_mono": 100.0,
+            "mono_now": M0 + 0.2, "api_writes_in_flight": 0,
+            "switches": {str(d): s for d, s in switches.items()}}
+    body.update(kw)
+    return json.dumps(body)
+
+
+def kernel_of(switches, extra=()):
+    """The kernel's table for those switches: one row per shown entry, aged 9000 s (the
+    kernel's duration is never read on P4), plus `extra` (dpid, row) pairs."""
+    rows = []
+    for d, sw in switches.items():
+        for en in sw["entries"]:
+            if en.get("shown"):
+                _, row = flow(9000, dpid=d, priority=en["shown"]["priority"],
+                              actions=en["shown"]["actions"], match=en["shown"]["match"])
+                rows.append((d, row))
+    rows.extend(extra)
+    return entries(*rows)
+
+
+LIVE = "live %.1f" % (M0 - 600)                       # an app that started 600 s ago, running
+REC = "rec 4000.0 4500.0 pending %s" % BOOT          # a stop's record, same boot, tail pending
+REC_CLOSED = "rec 4000.0 4500.0 closed %s" % BOOT    # ... whose writes were seen to drain
+
+
 class SuspectRules(unittest.TestCase):
     def setUp(self):
         self.suspect_rules = load_suspect_rules()
@@ -266,37 +327,51 @@ class ThePlaneWithNoClock(unittest.TestCase):
         ns = load_region()
         self.suspect_rules = ns["suspect_rules"]
         self.window_blindspot = ns["window_blindspot"]
+        self.p4_rule_lines = ns["p4_rule_lines"]
 
     def p4row(self, **kw):
         dpid, row = flow(0, **kw)
         row["duration_nsec"] = 0
         return (dpid, row)
 
-    # --- the plane says so ------------------------------------------------------------------
+    # --- on P4 duration_sec is never an age -------------------------------------------------
+    # [Co-developed with claude code -- Adam]
+    # Until the proxy's rule clock existed every P4 rule was age=UNKNOWN. duration_sec on P4 now
+    # counts from a rule's FIRST write, and an app's route for a host rewrites that host's entry
+    # in place, so the duration would date the app's route as old as the fabric. These four
+    # cases keep their place: P4 still never dates a rule by duration_sec.
 
     def test_on_p4_every_rule_is_unknown_however_old_it_claims_to_be(self):
-        out = self.suspect_rules(entries(flow(300), flow(9000, dpid=1)),
-                                 APP_STARTED, NOW, "p4")
+        """With no usable rule clock, a P4 row's duration dates nothing, young or old."""
+        blind, out = self.p4_rule_lines(entries(flow(300), flow(9000, dpid=1)),
+                                        "live %f" % (M0 - 600), ctx("503"), "")
+        self.assertTrue(blind)
         self.assertEqual(2, len(out), out)
         for line in out:
-            self.assertIn("age=UNKNOWN (P4 plane", line)
+            self.assertIn("age=UNKNOWN (P4", line)
+            self.assertNotIn("installed", line)
 
     def test_on_p4_the_baseline_is_listed_too_because_nothing_can_be_excluded(self):
-        """🔴 The one place "list everything" is right -- and it has to SAY that is why."""
-        out = self.suspect_rules(entries(flow(300, priority=96),
-                                         flow(9000, priority=65535, dpid=1)),
-                                 APP_STARTED, NOW, "p4")
+        """🔴 With no usable rule clock "list everything" is right -- and it has to SAY why."""
+        blind, out = self.p4_rule_lines(entries(flow(300, priority=96),
+                                                flow(9000, priority=65535, dpid=1)),
+                                        "live %f" % (M0 - 600), ctx("000"), "")
+        self.assertIn("gave no answer", blind)
         self.assertEqual(2, len(out), out)
         self.assertTrue(any("pri=65535" in l for l in out), out)
 
     def test_p4_is_named_as_blind_before_any_rule_is_read(self):
-        why = self.window_blindspot(entries(flow(300)), "p4")
-        self.assertIn("synthesise", why)
-        self.assertIn("carry NO install time", why)
+        """The reason a P4 table cannot be windowed is the rule clock's, said once."""
+        blind, _ = self.p4_rule_lines(entries(flow(300)), "live 1", ctx("503"), "")
+        self.assertIn("answered HTTP 503", blind)
+        self.assertEqual("", self.window_blindspot(entries(flow(300)), "p4"),
+                         "window_blindspot no longer answers for the P4 plane")
 
     def test_p4_is_blind_even_with_an_empty_table(self):
-        """The plane's answer must not depend on what happens to be installed right now."""
-        self.assertNotEqual("", self.window_blindspot([], "p4"))
+        """With no usable rule clock the answer does not depend on what is installed now."""
+        blind, out = self.p4_rule_lines([], "live 1", ctx("503"), "")
+        self.assertNotEqual("", blind)
+        self.assertEqual([], out)
 
     # --- or the data says so ----------------------------------------------------------------
 
@@ -374,6 +449,15 @@ class TheSubjectIsTheShippedCode(unittest.TestCase):
         self.assertEqual(1, report.count('residue_rule_lines "$started" "$now" "$plane"'))
         self.assertEqual(1, report.count('plane="$(live_dataplane_kind)"'))
         self.assertEqual(1, text.count('plane = sys.argv[3]'))
+        # [Co-developed with claude code -- Adam]
+        # On P4 the window on CLOCK_MONOTONIC, the report's readings and the rule clock's body
+        # have to arrive too, or every P4 window reads as "no usable rule clock".
+        self.assertEqual(1, report.count(
+            'residue_rule_lines "$started" "$now" "$plane" "$wend" "$p4w" "$p4ctx"'))
+        self.assertEqual(1, report.count('RESIDUE_P4_CLOCK="$(proxy_rule_clock)"'))
+        self.assertEqual(1, text.count('3<&0 4<<<"${RESIDUE_P4_CLOCK:-}"'))
+        self.assertEqual(1, text.count(
+            'blind, rule_lines = p4_rule_lines(entries, p4win, p4ctx,'))
 
     def test_the_window_end_reaches_the_selector_from_the_shell(self):
         """🔴 The fourth argument is the bound, and a bound nothing passes is not a bound.
@@ -396,6 +480,10 @@ class TheSubjectIsTheShippedCode(unittest.TestCase):
             text = fh.read()
         self.assertEqual(1, text.count('print("CANNOTWINDOW " + blind)'))
         self.assertIn('CANNOTWINDOW\\ *', text)
+        # [Co-developed with claude code -- Adam] and the P4 report's own questions are read
+        report = body_of(text, "residue_report() {")
+        self.assertEqual(1, report.count('residue_rule_lines 0 "$now" p4 "" PREMISE "$p4ctx"'))
+        self.assertEqual(1, report.count('QUESTION\\ *) warn'))
 
     def test_the_three_call_sites_that_report_residue_are_wired(self):
         """`stop`, `orphans` and (since 09-07) `status --check`. One wired and one not is the
@@ -486,6 +574,408 @@ class TheWindowHasARightEdge(unittest.TestCase):
         out = self.suspect_rules(entries(flow(None)), APP_STARTED, NOW, "ovs", NOW - 60)
         self.assertEqual(1, len(out), out)
         self.assertIn("age=UNKNOWN", out[0])
+
+
+class P4Base(unittest.TestCase):
+    """[Co-developed with claude code -- Adam] p4_rule_lines, driven with fake rule clocks."""
+
+    def setUp(self):
+        ns = load_region()
+        self.p4_rule_lines = ns["p4_rule_lines"]
+        self.p4_key = ns["_p4_key"]
+
+    def run_p4(self, switches, win=LIVE, text=None, c=None, kernel=None, **body):
+        """(blind, [(key, line)]) for one window."""
+        if text is None:
+            text = clock(switches, **body)
+        if kernel is None:
+            kernel = kernel_of(switches)
+        blind, lines = self.p4_rule_lines(kernel, win, c or ctx(), text)
+        out = []
+        for l in lines:
+            self.assertTrue(l.startswith("@"), "a P4 line carries its identity: %r" % l)
+            key, _, rest = l[1:].partition(" ")
+            out.append((key, rest))
+        return blind, out
+
+    def premise(self, switches, text=None, c=None, kernel=None, **body):
+        if text is None:
+            text = clock(switches, **body)
+        if kernel is None:
+            kernel = kernel_of(switches)
+        blind, lines = self.p4_rule_lines(kernel, "PREMISE", c or ctx(), text)
+        self.assertEqual("", blind)
+        self.assertEqual("END", lines[-1], "the premise ends with END: %r" % lines)
+        return lines[:-1]
+
+    def assert_all_unknown(self, out, n):
+        self.assertEqual(n, len(out), out)
+        for _k, l in out:
+            self.assertIn("age=UNKNOWN", l)
+
+    # One healthy switch: the twin's own route (control_plane) and an app's 5-tuple-like write
+    # long BEFORE the live window. Read whole, it lists nothing.
+    def healthy(self, **kw):
+        return {1: p4switch(p4entry(4000.0, "control_plane", dst="10.0.0.1", out=1),
+                            p4entry(3000.0, "api", dst="10.0.0.2", out=2), **kw)}
+
+
+class P4RuleClockUnusable(P4Base):
+    """Rule 2 and rule 3: no P4 rule can be dated, every kernel row is UNKNOWN, one question.
+
+    Each case names ONE cause, over a body that is otherwise healthy, so dropping that cause from
+    p4_clock dates the rules and the case goes red.
+    """
+
+    def blind_case(self, text, c=None, reason=None):
+        sws = self.healthy()
+        blind, out = self.run_p4(sws, text=text, c=c)
+        self.assertNotEqual("", blind, "the rule clock was used: %r" % out)
+        self.assert_all_unknown(out, 2)          # both kernel rows, the baseline included
+        if reason:
+            self.assertIn(reason, blind)
+        q = self.premise(sws, text=text, c=c)
+        self.assertEqual(1, sum(1 for l in q if l.startswith("QUESTION")), q)
+
+    def test_control_the_healthy_body_is_used(self):
+        """🔴 The control for every case below: the same body, dated, lists nothing."""
+        blind, out = self.run_p4(self.healthy())
+        self.assertEqual("", blind)
+        self.assertEqual([], out)
+        self.assertEqual([], self.premise(self.healthy()))
+
+    def test_rule2_no_answer(self):
+        self.blind_case("", c=ctx("000"), reason="gave no answer")
+
+    def test_rule2_http_503(self):
+        self.blind_case(clock(self.healthy()), c=ctx("503"), reason="answered HTTP 503")
+
+    def test_rule2_http_500_with_a_body_that_looks_whole(self):
+        """🔴 500 is rule 2 as much as 503: a fault after a switch's read answers 500."""
+        self.blind_case(clock(self.healthy()), c=ctx("500"), reason="answered HTTP 500")
+
+    def test_rule2_http_404_an_older_proxy(self):
+        self.blind_case('{"detail": "Not Found"}', c=ctx("404"), reason="answered HTTP 404")
+
+    def test_rule2_not_json(self):
+        self.blind_case("<html>busy</html>", reason="did not answer JSON")
+
+    def test_rule2_json_that_is_not_an_object(self):
+        self.blind_case("[1, 2]", reason="not an object")
+
+    def test_rule2_version_other_than_1(self):
+        self.blind_case(clock(self.healthy(), v=2), reason="version 2, not 1")
+
+    def test_rule2_version_true_is_not_1(self):
+        self.blind_case(clock(self.healthy(), v=True), reason="not 1")
+
+    def test_rule2_a_body_ndt_cannot_walk(self):
+        sws = self.healthy()
+        body = json.loads(clock(sws))
+        body["switches"]["1"]["entries"][1]["first_at"] = "3000"
+        self.blind_case(json.dumps(body), reason="could not be read")
+
+    def test_rule3_ndt_boot_id_unreadable(self):
+        self.blind_case(clock(self.healthy()), c=ctx(boot="-"), reason="this host's boot id")
+
+    def test_rule3_proxy_host_boot_id_null(self):
+        self.blind_case(clock(self.healthy(), host_boot_id=None), reason="its host's boot id")
+
+    def test_rule3_proxy_host_boot_id_differs(self):
+        self.blind_case(clock(self.healthy(), host_boot_id="boot-b"), reason="boot id differs")
+
+    def test_rule3_ndt_clock_unreadable(self):
+        self.blind_case(clock(self.healthy()), c=ctx(m1="-"), reason="its own monotonic clock")
+
+    def test_rule3_proxy_clock_before_ndt_read_it(self):
+        self.blind_case(clock(self.healthy(), mono_now=M0 - 1.01), reason="does not agree")
+
+    def test_rule3_proxy_clock_after_ndt_read_it(self):
+        self.blind_case(clock(self.healthy(), mono_now=M1 + 1.01), reason="does not agree")
+
+    def test_rule3_the_bound_is_one_second_either_side(self):
+        """The edges themselves are inside: [m0 - 1, m1 + 1]."""
+        for mono in (M0 - 1, M1 + 1):
+            blind, out = self.run_p4(self.healthy(), mono_now=mono)
+            self.assertEqual("", blind, mono)
+
+
+class P4SwitchUnanswered(P4Base):
+    """Rule 4: a switch whose rules cannot be dated is one question, and its entries (else its
+    kernel rows) are UNKNOWN under every window; the other switches are still answered.
+
+    The entry on the switch in question is an api write from BEFORE the window -- excluded when
+    the switch is answered -- so dropping a cause turns UNKNOWN into nothing listed.
+    """
+
+    def two(self, **kw):
+        return {1: p4switch(p4entry(3000.0, "api", dst="10.0.0.1"), **kw),
+                2: p4switch(p4entry(3000.0, "api", dst="10.0.0.2"))}
+
+    def unanswered_case(self, sws, why, text=None, kernel=None, n=1):
+        blind, out = self.run_p4(sws, text=text, kernel=kernel)
+        self.assertEqual("", blind)
+        self.assert_all_unknown(out, n)
+        for _k, l in out:
+            self.assertTrue(l.startswith("dpid=1 "), l)
+            self.assertIn(why, l)
+        q = [l for l in self.premise(sws, text=text, kernel=kernel) if l.startswith("QUESTION")]
+        self.assertEqual(1, len(q), q)
+        self.assertIn("switch 1 ", q[0])
+
+    def test_control_both_switches_answered(self):
+        blind, out = self.run_p4(self.two())
+        self.assertEqual(("", []), (blind, out))
+
+    def test_rule4_absent_from_the_rule_clock(self):
+        """Its kernel rows stand in: the rule clock has no entry for it."""
+        sws = self.two()
+        kernel = kernel_of(sws)
+        text = clock({2: sws[2]})
+        self.unanswered_case(sws, "is absent from the proxy's rule clock", text=text, kernel=kernel)
+
+    def test_rule4_no_client(self):
+        sws = self.two(read_ok=False, read_error="switch 1 is not connected", complete=False,
+                       pipeline_ndtwin=None, entries=[])
+        sws[1]["entries"] = []
+        self.unanswered_case(sws, "could not be read by the proxy (switch 1 is not connected)",
+                             kernel=kernel_of(self.two()))
+
+    def test_rule4_switch_busy(self):
+        sws = self.two(read_ok=False, read_error="switch busy: no read slot within 3 s")
+        sws[1]["entries"] = []
+        self.unanswered_case(sws, "switch busy", kernel=kernel_of(self.two()))
+
+    def test_rule4_read_ok_false_with_entries_still_unanswered(self):
+        self.unanswered_case(self.two(read_ok=False, read_error="read failed"), "could not be read")
+
+    def test_rule4_pipeline_not_ndtwin(self):
+        self.unanswered_case(self.two(pipeline_ndtwin=False), "does not run NDTwin's own pipeline")
+
+    def test_rule4_pipeline_unknown(self):
+        self.unanswered_case(self.two(pipeline_ndtwin=None), "has no pipeline record")
+
+    def test_rule4_record_incomplete(self):
+        self.unanswered_case(self.two(complete=False, complete_why="a delete left in doubt"),
+                             "incomplete record at the proxy (a delete left in doubt)")
+
+    def test_rule4_unrendered_entries(self):
+        self.unanswered_case(self.two(unrendered_entries=1), "cannot show")
+
+    def test_rule4_replay_restored(self):
+        self.unanswered_case(self.two(replay_restored=3), "a replay put back")
+
+    def test_rule4_replay_restored_zero_is_answered(self):
+        blind, out = self.run_p4(self.two(replay_restored=0))
+        self.assertEqual(("", []), (blind, out))
+
+    def test_rule4_a_switch_only_the_rule_clock_has_is_evaluated(self):
+        """dpid 9 is not in the kernel's table: its api write inside the window is DATED."""
+        sws = {9: p4switch(p4entry(M0 - 100, "api", dst="10.0.0.9"))}
+        blind, out = self.run_p4(sws, kernel=[])
+        self.assertEqual("", blind)
+        self.assertEqual(1, len(out), out)
+        self.assertIn("dpid=9 ", out[0][1])
+        self.assertIn("installed 1m40s ago", out[0][1])
+
+    def test_rule4_dpid_keys_match_as_numbers(self):
+        """The kernel says 1, the rule clock "1": the same switch, answered."""
+        sws = self.two()
+        kernel = kernel_of(sws)
+        for sw in kernel:
+            sw["dpid"] = str(sw["dpid"])
+        blind, out = self.run_p4(sws, kernel=kernel)
+        self.assertEqual(("", []), (blind, out))
+
+
+class P4OtherBoot(P4Base):
+    """Rule 6, with values that overlap: a record from boot A, window [100, 200] on A's clock;
+    ndt and the proxy are now in boot B, where 150 means something else."""
+
+    def test_rule6_other_boot_is_never_compared(self):
+        sws = {1: p4switch(p4entry(150.0, "api", dst="10.0.0.1"),
+                           p4entry(None, None, dst="10.0.0.2"))}
+        win = "rec 100.0 200.0 pending boot-a"
+        c = ctx(boot="boot-b")
+        blind, out = self.run_p4(sws, win=win, c=c, host_boot_id="boot-b")
+        self.assertEqual("", blind)
+        self.assertEqual(1, len(out), "the api write at 150 is not listed: %r" % out)
+        self.assertIn("nw_dst\": \"10.0.0.2", out[0][1])
+        self.assertIn("age=UNKNOWN", out[0][1])
+
+    def test_rule6_control_same_values_same_boot_are_dated(self):
+        """🔴 The control: the same numbers in the same boot ARE compared (150 is in [100, 200])."""
+        sws = {1: p4switch(p4entry(150.0, "api", dst="10.0.0.1"))}
+        blind, out = self.run_p4(sws, win="rec 100.0 200.0 pending %s" % BOOT)
+        self.assertEqual(1, len(out), out)
+        self.assertIn("installed", out[0][1])
+
+
+class P4PerEntry(P4Base):
+    """Rule 7 under one window, and rule 8's identity."""
+
+    def one(self, en, win=LIVE):
+        blind, out = self.run_p4({1: p4switch(en)}, win=win)
+        self.assertEqual("", blind)
+        return out
+
+    def test_7a_control_plane_is_never_listed(self):
+        """The twin's own route, written inside the window, rewritten too."""
+        self.assertEqual([], self.one(p4entry(M0 - 10, "control_plane", content_at=M0 - 5)))
+
+    def test_7b_no_stamp_is_unknown(self):
+        out = self.one(p4entry(None, "api"))
+        self.assert_all_unknown(out, 1)
+        self.assertIn("no write time", out[0][1])
+
+    def test_7b_writer_null_is_unknown(self):
+        """An unknown outcome on a stamp from long before the window: UNKNOWN, not excluded."""
+        out = self.one(p4entry(3000.0, None))
+        self.assert_all_unknown(out, 1)
+        self.assertIn("outcome of the last write", out[0][1])
+
+    def test_7b_package_is_unknown(self):
+        out = self.one(p4entry(3000.0, "package"))
+        self.assert_all_unknown(out, 1)
+        self.assertIn("app package", out[0][1])
+
+    def test_7b_a_writer_ndt_does_not_know_is_unknown(self):
+        self.assert_all_unknown(self.one(p4entry(3000.0, "operator")), 1)
+
+    def test_7c_rewritten_inside_the_window_is_unknown(self):
+        """Every app's route for a host: the bring-up entry, rewritten in place by the app."""
+        out = self.one(p4entry(3000.0, "api", content_at=M0 - 10))
+        self.assert_all_unknown(out, 1)
+        self.assertIn("rewritten in place inside this window", out[0][1])
+
+    def test_7c_never_dated_at_first_at(self):
+        """🔴 first_at AND content_at inside the window: UNKNOWN, not dated (rc 4)."""
+        out = self.one(p4entry(M0 - 100, "api", content_at=M0 - 10))
+        self.assert_all_unknown(out, 1)
+        self.assertNotIn("installed", out[0][1])
+
+    def test_7c_not_under_the_first_writers_window(self):
+        """first_at in window A, content_at in window B: listed under B only."""
+        en = p4entry(4100.0, "api", content_at=4700.0)
+        a = self.one(en, win="rec 4000.0 4200.0 closed %s" % BOOT)
+        b = self.one(en, win="rec 4600.0 4800.0 closed %s" % BOOT)
+        self.assertEqual([], a, "listed under the first writer's window: %r" % a)
+        self.assert_all_unknown(b, 1)
+
+    def test_7c_rewritten_before_the_window_is_not_listed(self):
+        self.assertEqual([], self.one(p4entry(3000.0, "api", content_at=3500.0)))
+
+    def test_7d_a_write_inside_the_window_is_dated(self):
+        out = self.one(p4entry(M0 - 100, "api"))
+        self.assertEqual(1, len(out), out)
+        self.assertIn("installed 1m40s ago", out[0][1])
+        self.assertNotIn("age=UNKNOWN", out[0][1])
+
+    def test_7d_a_write_before_the_window_is_excluded(self):
+        self.assertEqual([], self.one(p4entry(M0 - 601, "api")))
+
+    def test_7d_the_window_start_is_inclusive(self):
+        self.assertEqual(1, len(self.one(p4entry(M0 - 600, "api"))))
+
+    def test_7d_a_write_after_a_closed_window_is_excluded(self):
+        self.assertEqual([], self.one(p4entry(4600.0, "api"), win=REC_CLOSED))
+
+    def test_7d_inside_a_recorded_window_is_dated(self):
+        out = self.one(p4entry(4400.0, "api"), win=REC)
+        self.assertEqual(1, len(out), out)
+        self.assertIn("installed", out[0][1])
+
+    def test_7e_a_write_after_a_pending_tail_is_unknown(self):
+        """Nothing waited for the app's writes to drain: a later api write may be the app's."""
+        out = self.one(p4entry(4600.0, "api"), win=REC)
+        self.assert_all_unknown(out, 1)
+        self.assertIn("does not yet wait for writes to drain", out[0][1])
+
+    def test_7e_a_rewrite_after_a_pending_tail_is_unknown(self):
+        self.assert_all_unknown(self.one(p4entry(3000.0, "api", content_at=4600.0), win=REC), 1)
+
+    def test_7e_an_open_tail_is_read_as_pending(self):
+        win = "rec 4000.0 4500.0 open %s" % BOOT
+        self.assert_all_unknown(self.one(p4entry(4600.0, "api"), win=win), 1)
+
+    def test_7e_a_closed_tail_excludes_a_later_rewrite(self):
+        self.assertEqual([], self.one(p4entry(3000.0, "api", content_at=4600.0), win=REC_CLOSED))
+
+    def test_rule8_one_rule_has_one_key_under_every_window(self):
+        """UNKNOWN under one window, dated under another: the same identity (the report then
+        counts it once, as dated)."""
+        en = p4entry(4400.0, "api")
+        k1 = self.one(en, win=REC)[0]
+        k2 = self.one(dict(en, content_at=4450.0), win=REC)[0]
+        self.assertIn("installed", k1[1])
+        self.assertIn("age=UNKNOWN", k2[1])
+        self.assertEqual(k1[0], k2[0])
+
+    def test_rule8_equal_shown_in_different_tables_are_two_rules(self):
+        """Two entries that print alike but live in different tables are two rules."""
+        a = p4entry(M0 - 100, "api", table="MyIngress.ipv4_lpm")
+        b = p4entry(M0 - 100, "api", table="MyIngress.ipv4_host")
+        blind, out = self.run_p4({1: p4switch(a, b)})
+        self.assertEqual(2, len(out), out)
+        self.assertNotEqual(out[0][0], out[1][0])
+        self.assertEqual({"MyIngress.ipv4_lpm", "MyIngress.ipv4_host"},
+                         {l.split()[1].split("=", 1)[1] for _k, l in out})
+
+    def test_the_line_carries_what_a_delete_needs(self):
+        """dpid, priority and the match in the form the kernel's delete takes."""
+        out = self.one(p4entry(M0 - 100, "api", dst="10.0.0.7", priority=5))
+        line = out[0][1]
+        self.assertTrue(line.startswith("dpid=1 table=MyIngress.ipv4_lpm pri=5 match="), line)
+        self.assertIn('"nw_dst": "10.0.0.7"', line)
+
+    def test_dated_rules_are_listed_before_unknown_ones(self):
+        blind, out = self.run_p4({1: p4switch(p4entry(None, "api", dst="10.0.0.1"),
+                                              p4entry(M0 - 100, "api", dst="10.0.0.2"))})
+        self.assertIn("installed", out[0][1])
+        self.assertIn("age=UNKNOWN", out[1][1])
+
+
+class P4KernelCrossCheck(P4Base):
+    """Rule 9 and the kernel's cached table: printed, never counted, never a date."""
+
+    def test_rule9_a_kernel_row_the_proxy_did_not_read_is_a_note(self):
+        sws = self.healthy()
+        _, gone = flow(9000, dpid=1, priority=0, match={"dl_type": 2048, "nw_dst": "10.0.0.9"})
+        q = self.premise(sws, kernel=kernel_of(sws, extra=[(1, gone)]))
+        notes = [l for l in q if l.startswith("NOTE")]
+        self.assertEqual(1, len(notes), q)
+        self.assertIn("not on the switch at the proxy's read (not counted)", notes[0])
+        self.assertIn("10.0.0.9", notes[0])
+        self.assertEqual([], [l for l in q if l.startswith("QUESTION")])
+        blind, out = self.run_p4(sws, kernel=kernel_of(sws, extra=[(1, gone)]))
+        self.assertEqual([], out, "the row the proxy did not read is not listed")
+
+    def test_rule9_a_matching_kernel_row_is_no_note(self):
+        self.assertEqual([], self.premise(self.healthy()))
+
+    def test_rule9_the_kernels_staleness_markers_are_printed(self):
+        sws = self.healthy()
+        kernel = kernel_of(sws)
+        kernel[0]["stale_since"] = 1757000000
+        kernel[0]["stale_polls"] = 3
+        kernel[0]["last_error"] = "no_response"
+        kernel.append({"dpid": 1, "flows": {}, "never_read": True})
+        q = self.premise(sws, kernel=kernel)
+        self.assertTrue(any("stale since 1757000000" in l for l in q), q)
+        self.assertTrue(any("never read" in l for l in q), q)
+        self.assertEqual([], [l for l in q if l.startswith("QUESTION")])
+
+    def test_an_old_kernel_row_does_not_date_the_rule(self):
+        """The kernel's row is 9000 s old; the rule clock says inside the window."""
+        out = self.run_p4({1: p4switch(p4entry(M0 - 100, "api"))})[1]
+        self.assertEqual(1, len(out), out)
+        self.assertIn("installed 1m40s ago", out[0][1])
+
+    def test_an_entry_with_no_kernel_row_is_listed(self):
+        """Written since the kernel's last poll -- the proxy's read is the one that counts."""
+        out = self.run_p4({1: p4switch(p4entry(M0 - 5, "api"))}, kernel=[])[1]
+        self.assertEqual(1, len(out), out)
+        self.assertIn("installed 5s ago", out[0][1])
 
 
 if __name__ == "__main__":

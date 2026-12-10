@@ -229,7 +229,9 @@ rules-in-window (nothing below is deleted)
     tally: 0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable
 EOF
 
-# Every P4 fabric, every run: the flow stats carry no clock, so no rule can be placed.
+# [Co-developed with claude code -- Adam]
+# P4, after an app set its routes: each route rewrote a host's entry in place, which the proxy's
+# rule clock cannot date (its first write is the bring-up's), so each is listed age=UNKNOWN.
 mk p4_undated <<'EOF'
   ok  no untracked app processes
 
@@ -238,7 +240,7 @@ rules-in-window (nothing below is deleted)
     lock  graph_lock free
     lock  power_lock free
     sim    window 2026-09-10 16:35:02 -> now (31s)
-  !!      CANNOT WINDOW -- the P4 plane synthesises flow stats (proxy_agent/ryu_flow_stats.py) and they carry NO install time.
+  XX      rule  dpid=1 table=MyIngress.ipv4_lpm pri=0 match={"dl_type": 2048, "nw_dst": "10.0.0.2"} actions=["OUTPUT:2"]  age=UNKNOWN (P4: rewritten in place inside this window; its first write does not date what it holds now)
   XX      40 rule(s) listed: 0 dated inside the window, 40 with age=UNKNOWN.
     NOT deleted, and nothing here deletes them.
     tally: 0 dated rule(s) in a window, 0 lock(s) held, 40 rule(s) that could not be dated, 0 question(s) not answerable
@@ -623,13 +625,13 @@ has   "  and the verdict says which of the two it was"    "a liveness channel wa
 hasnt "  🔴 and it is not reported as a running orphan"   "processes=running" "$OUT"
 
 # =================================================================================================
-section "Undated rules are a NOTE -- every P4 fabric, every run"
+section "Undated rules are a NOTE -- on P4, every route an app rewrote in place"
 # =================================================================================================
 OUT="$(verdict "$FIX/p4_undated" 5)"
 check "  🔴 rc 0 -- a P4 fabric must be able to pass"     "0"  "$(rc_of "$OUT")"
 has   "  network=0/0/40"                                  "network=0/0/40" "$OUT"
 has   "  and the 40 are noted"                            "NOTE: 40 rule(s) could not be dated" "$OUT"
-has   "  with ndt's sentence for why"                     "CANNOT WINDOW" "$OUT"
+has   "  and the note says where each one's reason is"   "each with its reason" "$OUT"
 
 # =================================================================================================
 section "🔴 KERNEL DOWN 1/3 -- after 'ndt down' the network half cannot be checked, and says so"
@@ -1040,7 +1042,7 @@ else
     quoted_in_ndt "ndt still says: the kernel is not up (:8000 closed)" "the kernel is not up (:8000 closed) -- rules and locks CANNOT be checked."
     quoted_in_ndt "ndt still says: NOT CHECKED -- :8000 is closed"  "NOT CHECKED -- :8000 is closed, so no rule and no lock was read"
     quoted_in_ndt "ndt still says: CANNOT WINDOW"                   "CANNOT WINDOW -- "
-    quoted_in_ndt "ndt still explains WHY a P4 table cannot be windowed" "the P4 plane synthesises flow stats (proxy_agent/ryu_flow_stats.py) and they"
+    quoted_in_ndt "ndt still explains WHY a P4 rule could not be dated" "rewritten in place inside this window"
     quoted_in_ndt "ndt still says: NOT CHECKED (<the kernel's own words>)" "NOT CHECKED ("
     quoted_in_ndt "ndt still says: ...could not be asked whether they ran here at all" "could not be asked whether they ran here at all"
     quoted_in_ndt "ndt still says: the window is LOST"              "the window is LOST,"

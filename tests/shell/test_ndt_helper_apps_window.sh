@@ -245,6 +245,20 @@ sudo() {
     return 0
 }
 '
+# [Co-developed with claude code -- Adam]
+# The P4 half of the seam. app_stop and `ndt apps stop` read this host's CLOCK_MONOTONIC and boot
+# id (FX_MONO, FX_BOOT here), and a P4 residue report reads the proxy's rule clock, from
+# $REPO/rule_clock.json (no file = no answer). `curl` is a guard: every call is logged to
+# curl_guard.log and answers nothing, and the last check of the suite fails on any line there.
+STUBS="$STUBS"'
+mono_boot_read() { echo "${FX_MONO:-5000.400000} ${FX_BOOT:-boot-a}"; }
+proxy_rule_clock() {
+    [[ -f "$REPO/rule_clock.json" ]] || { printf "\n000"; return 0; }
+    cat "$REPO/rule_clock.json"; printf "\n200"
+}
+proxy_switch_state() { cat "$REPO/switch_state.json" 2>/dev/null; }
+curl() { echo "curl $*" >> "$REPO/curl_guard.log"; return 7; }
+'
 inner() {   # inner <shell code> -- run it with ndt sourced and the seam in place
     bash -c "source '$NDT' >/dev/null 2>&1
 $STUBS
@@ -823,6 +837,17 @@ check "  it carries a start and an end, both epoch seconds" "yes" \
 check "🔴 the start is the window the stop read, not the moment it wrote the file" "yes" \
       "$(if [[ "$WSTART" =~ ^[0-9]+$ && "$WEND" =~ ^[0-9]+$ ]] && (( WSTART <= WEND )); \
          then echo yes; else echo "no (start=$WSTART end=$WEND)"; fi)"
+# [Co-developed with claude code -- Adam]
+# And beside it the same window on CLOCK_MONOTONIC, for the P4 plane: the clock reads 5000.4 here.
+WCLK="$(cat "$WINDIR/sim.window.clock" 2>/dev/null)"
+wclk() { sed -n "s/^$1=//p" <<<"$WCLK"; }
+check "🔴 the verified stop (helper app) left a clock record, tail pending" "pending" "$(wclk tail)"
+check "  it belongs to that .window: the same wall start and end" "$WSTART $WEND" \
+      "$(wclk wall_start) $(wclk wall_end)"
+check "  its start was read from the live process, in this boot" "etimes boot-a" \
+      "$(wclk start_src) $(wclk boot_id)"
+check "  its end is the clock read after the stop"       "5000.400000 5000.400000" \
+      "$(wclk mono_seen) $(wclk mono_end)"
 # --- the reader: a LATER process, with nothing left to read the window from ----------------
 # Without the record this is section 8's state exactly: no pidfile, no live process, a non-empty
 # log in the helper's tree -> "the window is LOST", counted blind, rc 5.
@@ -857,6 +882,8 @@ OUT="$(FX_START_PS="$SIMFIX4 $SIM_ARGV" inner 'app_start sim; echo "RC=$?"')"
 check "a start of the same app -> rc 0"                  "0" "$(rc_of "$OUT")"
 check "🔴 and it cleared the window its last stop left"  "no" \
       "$(if [[ -f "$WINDIR/sim.window" ]]; then echo yes; else echo no; fi)"
+check "🔴 and the clock record beside it (P4)"            "no" \
+      "$(if [[ -f "$WINDIR/sim.window.clock" ]]; then echo yes; else echo no; fi)"
 kill -KILL "$SIMFIX4" 2>/dev/null
 # The control: an app that was never stopped here has no record, and nothing invents one.
 check "control: no record for an app nobody stopped"     "no" \
@@ -956,6 +983,76 @@ else
 fi
 rm -f "$FIX/.test_run/pids"/app_*.pid "$FIX/.test_run/logs"/app_te.log
 mk_entries 300
+
+section "12P. P4: the clock record is written by a verified stop only, and read by nothing else"
+# [Co-developed with claude code -- Adam]
+# `<app>.window.clock` carries a stop's window on CLOCK_MONOTONIC for the P4 plane. app_stop
+# writes it beside the `.window` it has just written -- on a verified stop of either branch, and
+# never on a stop that failed (rc 1) -- with tail=pending (nothing waited for the app's writes to
+# drain). app_start removes it with the `.window`; registry_clear_stale, whose windows are file
+# times, writes none. nsr's branch is driven with its channels stubbed and its verification
+# answered by FX_VRC, so the cases are about where the record is written, not about stopping.
+WINDIR="$FIX/.test_run/apps"
+rm -rf "$WINDIR"; rm -f "$FIX/.test_run/pids"/app_*.pid
+spawn_fixture "$SIM_ARGV"; NSRFIX="$FIXTURE_PID"
+NSR_STOP='
+pid_is_app() { return 0; }
+app_probe() { APP_STATE=running; APP_LIVE_PIDS=('"$NSRFIX"'); APP_GROUP=""; APP_GROUP_STATE=""; }
+app_survivors() { APP_SURVIVORS=(); APP_SURVIVOR_BLIND=""; }
+app_pid_tied() { return 0; }
+app_kill_pid() { return 0; }
+app_log_writers() { echo writer; }
+app_verify_stopped() { return "${FX_VRC:-0}"; }'
+for vrc in 0 2; do
+    rm -rf "$WINDIR"; echo "$NSRFIX" > "$FIX/.test_run/pids/app_nsr.pid"
+    OUT="$(FX_VRC=$vrc inner "$NSR_STOP
+app_stop nsr; echo \"RC=\$?\"")"
+    check "  premise: nsr's stop, verification $vrc -> rc 0" "0" "$(rc_of "$OUT")"
+    check "🔴 nsr's verified stop ($vrc) leaves a clock record, tail pending" "pending" \
+          "$(sed -n 's/^tail=//p' "$WINDIR/nsr.window.clock" 2>/dev/null)"
+    check "  and it belongs to the .window beside it ($vrc)" \
+          "$(sed -n 's/^start=//p' "$WINDIR/nsr.window" 2>/dev/null) $(sed -n 's/^end=//p' "$WINDIR/nsr.window" 2>/dev/null)" \
+          "$(sed -n 's/^wall_start=//p' "$WINDIR/nsr.window.clock" 2>/dev/null) $(sed -n 's/^wall_end=//p' "$WINDIR/nsr.window.clock" 2>/dev/null)"
+done
+rm -rf "$WINDIR"; echo "$NSRFIX" > "$FIX/.test_run/pids/app_nsr.pid"
+OUT="$(FX_VRC=1 inner "$NSR_STOP
+app_stop nsr; echo \"RC=\$?\"")"
+check "  premise: nsr's stop that could not be verified -> rc 1" "1" "$(rc_of "$OUT")"
+check "🔴 an rc-1 stop (nsr) writes no clock record"       "no" \
+      "$(if [[ -e "$WINDIR/nsr.window.clock" ]]; then echo yes; else echo no; fi)"
+rm -rf "$WINDIR"; echo "$NSRFIX" > "$FIX/.test_run/pids/app_sim.pid"
+OUT="$(inner "$NSR_STOP
+app_probe() { APP_STATE=running; APP_LIVE_PIDS=($NSRFIX); APP_SESSION_WITHOUT_PROCESS=0; }
+app_wait_stopped() { return 1; }
+app_stop sim; echo \"RC=\$?\"")"
+check "  premise: sim's stop that never saw it go -> rc 1" "1" "$(rc_of "$OUT")"
+check "🔴 an rc-1 stop (sim) writes no clock record"       "no" \
+      "$(if [[ -e "$WINDIR/sim.window.clock" ]]; then echo yes; else echo no; fi)"
+kill -KILL "$NSRFIX" 2>/dev/null
+rm -f "$FIX/.test_run/pids"/app_*.pid
+# registry_clear_stale: a stale pidfile's window is recorded, as a file time, with no clock record.
+rm -rf "$WINDIR"
+( : ) & DEADPID=$!; wait "$DEADPID" 2>/dev/null
+echo "$DEADPID" > "$FIX/.test_run/pids/app_te.pid"; touch -d "@$(( $(date +%s) - 600 ))" "$FIX/.test_run/pids/app_te.pid"
+printf 'the app wrote this\n' > "$FIX/.test_run/logs/app_te.log"
+OUT="$(inner 'registry_clear_stale; echo "RC=$?"')"
+check "  premise: registry_clear_stale recorded te's window" "yes" \
+      "$(if [[ -f "$WINDIR/te.window" ]]; then echo yes; else echo "no: $OUT"; fi)"
+check "🔴 registry_clear_stale writes no clock record"     "no" \
+      "$(if [[ -e "$WINDIR/te.window.clock" ]]; then echo yes; else echo no; fi)"
+# A pidfile reader beside a clock record: the record is not in .test_run/pids, and the window
+# reader answers what it answered without it.
+W1="$(inner 'app_window_read te')"
+printf 'wall_start=1\nwall_end=2\nstart_src=etimes\nmono_start=1\nmono_seen=2\nmono_end=2\ntail=pending\nboot_id=boot-a\n' \
+    > "$WINDIR/te.window.clock"
+W2="$(inner 'app_window_read te')"
+check "🔴 a .window.clock beside a .window does not change what app_window_read answers" "$W1" "$W2"
+check "  and nothing of it is in .test_run/pids"         "" "$(ls "$FIX/.test_run/pids" | grep -F clock)"
+check "  and the pidfile readers still find no app pidfile there" "" \
+      "$(inner 'for f in "$REPO"/.test_run/pids/*.pid; do [[ -e "$f" ]] && echo "$f"; done')"
+rm -rf "$WINDIR"; rm -f "$FIX/.test_run/logs/app_te.log"
+check "🔴 no case in this suite reached a port (curl guard log is empty)" "" \
+      "$(cat "$FIX/curl_guard.log" 2>/dev/null)"
 
 section "13. this suite reaps its own fixtures"
 check "no fixture survives this run"                     "0" "$(reap_fixtures)"

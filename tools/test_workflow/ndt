@@ -10760,6 +10760,78 @@ app_window_read() {
     echo "$s $e"
 }
 
+# --- the same window on CLOCK_MONOTONIC, for the P4 plane --------------------------------------
+#
+# [Co-developed with claude code -- Adam]
+# The P4 proxy dates every rule on CLOCK_MONOTONIC of its host, so a recorded window can be
+# compared with those dates only if its edges were read on that clock too: `<app>.window.clock`
+# beside `<app>.window`, written by app_stop only, and only when it has just written the
+# `.window` (a verified stop). Lines of key=value:
+#
+#   wall_start=, wall_end=   the `.window` it belongs to; a pair that does not match is not used
+#   start_src=               etimes (the app was dated by its live process) | other (a file time,
+#                            or nothing) -- only etimes can be used on P4
+#   mono_start=              CLOCK_MONOTONIC read BEFORE that etimes, minus etimes, minus 1 s
+#   mono_seen=               CLOCK_MONOTONIC read after the stop was verified
+#   mono_end=                the window's right edge on that clock (mono_seen)
+#   tail=                    pending: nothing waited for the app's writes to drain, so a write
+#                            landing after mono_end may still be the app's (read as open);
+#                            open | closed are read too
+#   boot_id=                 the boot all of the above belong to, `-` when it could not be read
+#
+# Never in .test_run/pids/: the pidfile readers walk that directory. Removed by app_start with
+# the `.window`; registry_clear_stale writes none (its windows are file times).
+app_windowclockfile() { echo "$REPO/.test_run/apps/$1.window.clock"; }
+
+# app_window_clock_record <name> <wall-start> <mono-start|""> <start-src> <boot> <mono-seen> -- the
+# clock record of the `.window` app_window_record has just written. No record when the `.window`
+# is not the one that start belongs to; an earlier clock record is removed then.
+app_window_clock_record() {
+    local name="$1" wstart="$2" ms="$3" src="$4" boot="$5" seen="$6" f w
+    f="$(app_windowclockfile "$name")"
+    w="$(app_window_read "$name")" && [[ -n "$wstart" && "${w%% *}" == "$wstart" ]] \
+        || { rm -f "$f"; return 1; }
+    [[ "$src" == etimes && "$ms" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { src=other; ms=""; }
+    [[ "$seen" =~ ^[0-9]+(\.[0-9]+)?$ ]] || seen=""
+    [[ "$boot" =~ ^[A-Za-z0-9._-]+$ ]] || boot="-"
+    printf 'wall_start=%s\nwall_end=%s\nstart_src=%s\nmono_start=%s\nmono_seen=%s\nmono_end=%s\ntail=pending\nboot_id=%s\n' \
+        "${w%% *}" "${w##* }" "$src" "$ms" "$seen" "$seen" "$boot" >"$f" 2>/dev/null \
+        || { rm -f "$f"; return 1; }
+}
+
+# app_window_clock_read <name> <wall-start> <wall-end> -- "rec <mono-start> <mono-end> <tail>
+# <boot>" for the `.window` [wall-start, wall-end], or "nc <why>" when that window cannot be used
+# on P4. Always rc 0: the caller prints the reason.
+app_window_clock_read() {
+    local f k v ws="" we="" src="" ms="" me="" tail="" boot=""
+    f="$(app_windowclockfile "$1")"
+    if [[ ! -f "$f" || -L "$f" ]]; then
+        echo "nc it has no clock record (written by an older ndt, or by 'ndt down' for an app that had already ended)"
+        return 0
+    fi
+    while IFS='=' read -r k v; do
+        case "$k" in
+            wall_start) ws="$v" ;; wall_end) we="$v" ;; start_src) src="$v" ;;
+            mono_start) ms="$v" ;; mono_end) me="$v" ;; tail) tail="$v" ;; boot_id) boot="$v" ;;
+        esac
+    done <"$f"
+    if [[ "$ws" != "$2" || "$we" != "$3" ]]; then
+        echo "nc its clock record belongs to another stop"; return 0
+    fi
+    if [[ "$src" != etimes ]]; then
+        echo "nc its start was read from a file time, not from the running process"; return 0
+    fi
+    if ! [[ "$ms" =~ ^[0-9]+(\.[0-9]+)?$ && "$me" =~ ^[0-9]+(\.[0-9]+)?$ ]] \
+        || ! awk -v s="$ms" -v e="$me" 'BEGIN { exit !(e >= s) }'; then
+        echo "nc its clock record cannot be read"; return 0
+    fi
+    if [[ -z "$boot" || "$boot" == - ]]; then
+        echo "nc the boot it was recorded in could not be read"; return 0
+    fi
+    case "$tail" in closed|open|pending) ;; *) tail=open ;; esac
+    echo "rec $ms $me $tail $boot"
+}
+
 # app_evidence_log <name> -- the file that answers "did this app ever run HERE", or rc 1 when
 # nothing can answer it. NOT the file we write to: the file whoever STARTED it writes to.
 #
@@ -12366,6 +12438,7 @@ app_start() {
     # answers for an app that is not running, and this app is about to be. Leaving it would put a
     # yesterday-shaped window beside a live process, and the reader would have two answers.
     rm -f "$(app_windowfile "$name")"
+    rm -f "$(app_windowclockfile "$name")"   # [Co-developed with claude code -- Adam] and its clock record
     case "$name" in
         # [Co-developed with claude code -- Adam]
         # G-6. Was: `sudo -n "$LAB" <name>-start >/dev/null && ok "<name> started (tmux: <name>)"`.
@@ -12470,7 +12543,14 @@ app_stop() {
     # this is the last moment the app can be dated at all. Unlike RESIDUE_WINDOW this one is
     # written to disk (app_window_record, below the two removals), because the process that
     # holds a shell variable is not the process that asks the question.
+    # [Co-developed with claude code -- Adam]
+    # And on CLOCK_MONOTONIC for the P4 plane (app_window_clock_record): that clock is read
+    # BEFORE the etimes it is combined with (mono_start_of says why), and the app's live process
+    # is the only source it takes; wseen is read only once the stop is verified.
+    local wmono wboot wet wms="" wsrc=other wseen=""
+    read -r wmono wboot <<<"$(mono_boot_read)"
     local wstart; wstart="$(app_started_at "$name")" || wstart=""
+    wet="$(app_started_etimes "$name")" && wms="$(mono_start_of "$wmono" "$wet")" && wsrc=etimes
     case "$name" in
         # [Co-developed with claude code -- Adam]
         # G-6. Was: `sudo -n "$LAB" <name>-stop >/dev/null 2>&1; ok "<name> stopped"`. Note the
@@ -12501,6 +12581,7 @@ app_stop() {
             fi
             sudo -n "$LAB" "$name-stop" >/dev/null 2>&1 || true
             app_wait_stopped "$name" || return 1
+            wseen="$(mono_boot_read)"; wseen="${wseen%% *}"   # [Co-developed with claude code -- Adam] verified gone
             # [Co-developed with claude code -- Adam]
             # 🔴 The pidfile app_start now writes is removed HERE, on a VERIFIED stop, for
             # the same reason the nsr|viz|te branch removes its own: app_started_at dates a dead
@@ -12519,6 +12600,7 @@ app_stop() {
             # The window this stop is about to destroy, written down first. `|| true` because
             # a window that could not be read (an app nothing could date) is not a failed stop.
             app_window_record "$name" "$wstart" || true
+            app_window_clock_record "$name" "$wstart" "$wms" "$wsrc" "$wboot" "$wseen" || true
             rm -f "$(app_pidfile "$name")"
             # 🔴 `$was`, not `$APP_STATE`. app_wait_stopped polls app_probe until it answers
             # not-running, so by the time this line runs APP_STATE has been overwritten with the
@@ -12729,10 +12811,12 @@ app_stop() {
             fi
             if (( rc == 0 )); then
                 app_verify_stopped "$name"; local vrc=$?
+                wseen="$(mono_boot_read)"; wseen="${wseen%% *}"   # [Co-developed with claude code -- Adam] verified gone
                 # The same record as the energy|sim branch above and for the same reason:
                 # written on a VERIFIED stop only, because an unverified one has not established
                 # that the window is closed. See app_windowfile.
                 (( vrc == 0 || vrc == 2 )) && { app_window_record "$name" "$wstart" || true; }
+                (( vrc == 0 || vrc == 2 )) && { app_window_clock_record "$name" "$wstart" "$wms" "$wsrc" "$wboot" "$wseen" || true; }
                 case "$vrc" in
                     0) [[ "$poisoned" == 0 ]] && rm -f "$p"
                        rm -f "$(app_pgidfile "$name")"
@@ -12995,6 +13079,35 @@ app_started_at() {
     return 1
 }
 
+# app_started_etimes <name> -- the `ps etimes` app_started_at dates this app by, read again, or
+# rc 1 when app_started_at would not date it by a live process.
+#
+# [Co-developed with claude code -- Adam]
+# For the P4 plane, whose rules are dated on CLOCK_MONOTONIC: the caller reads that clock FIRST
+# and then turns this into a start with mono_start_of. The sources are app_started_at's, in its
+# order: the pidfile's live process, then -- only when there is no pidfile, or its mtime cannot
+# be read -- the oldest live process the scan claims. A pidfile whose process is gone is dated
+# by a file time, which is not a reading of this clock: rc 1, and the window cannot be used on P4.
+app_started_etimes() {
+    local name="$1" pid et p oldest=""
+    if pid="$(app_pidfile_pid "$name" 2>/dev/null)" && [[ -n "$pid" ]]; then
+        et="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+        [[ "$et" =~ ^[0-9]+$ ]] && { echo "$et"; return 0; }
+    fi
+    p="$(app_pidfile "$name")"
+    if [[ -f "$p" ]]; then
+        [[ "$(stat -c %Y "$p" 2>/dev/null)" =~ ^[0-9]+$ ]] && return 1
+    fi
+    app_scan_here "$name"
+    for pid in ${APP_SCAN_HERE[@]+"${APP_SCAN_HERE[@]}"}; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        et="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+        [[ "$et" =~ ^[0-9]+$ ]] && (( et > ${oldest:--1} )) && oldest="$et"
+    done
+    [[ -n "$oldest" ]] && { echo "$oldest"; return 0; }
+    return 1
+}
+
 # app_window_seal <name> -- "<end-epoch> <why>" for a window that has to be CLOSED, or rc 1 when
 # it does not.
 #
@@ -13059,6 +13172,52 @@ app_window_seal() {
 
 http_get_flow_entries() {
     curl -sf --max-time 10 http://localhost:8000/ndt/get_switch_openflow_table_entries 2>/dev/null
+}
+
+# proxy_rule_clock -- the P4 proxy's GET /p4/rule_clock: its body, a newline, and the HTTP status
+# (000 when nothing answered).
+#
+# [Co-developed with claude code -- Adam]
+# Its own time limit, because the route reads every switch's tables at the request: up to 3 s
+# for a read slot and a 5 s read per switch, all switches at once, plus converting the entries
+# (about 8 s by the route's own documentation; how long it takes at 128 hosts is not measured).
+# A request that runs out of time is no answer, and the report then dates no P4 rule.
+PROXY_RULE_CLOCK_MAX_TIME=15
+proxy_rule_clock() {
+    curl -s --max-time "$PROXY_RULE_CLOCK_MAX_TIME" -w '\n%{http_code}' \
+        http://localhost:8081/p4/rule_clock 2>/dev/null
+}
+
+# mono_boot_read -- "<CLOCK_MONOTONIC seconds> <boot id>" of this host, in ONE python call; the
+# boot id is `-` when it cannot be read.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 CLOCK_MONOTONIC and nothing else: the proxy stamps rules with python's time.monotonic(),
+# and /proc/uptime is CLOCK_BOOTTIME, which runs on through a suspend -- after one, every
+# comparison between the two would be off by the time the machine slept.
+mono_boot_read() {
+    python3 -c '
+import time
+m = time.monotonic()
+try:
+    b = open("/proc/sys/kernel/random/boot_id").read().strip() or "-"
+except Exception:
+    b = "-"
+print("%.6f %s" % (m, b))' 2>/dev/null || echo "- -"
+}
+
+# mono_start_of <mono> <etimes> -- the earliest CLOCK_MONOTONIC instant a process `ps` gave
+# that etimes could have started at, or rc 1.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 <mono> MUST HAVE BEEN READ BEFORE the etimes. etimes is whole seconds, truncated: a process
+# `etimes` seconds old at the moment ps asked started after (that moment - etimes - 1). Taking
+# <mono> first puts it at or before that moment, so <mono> - etimes - 1 is never later than the
+# start; a <mono> read after ps would be later than that moment by however long passed, and a
+# rule the app wrote in its first second could fall in front of its window.
+mono_start_of() {
+    [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ && "$2" =~ ^[0-9]+$ ]] || return 1
+    awk -v m="$1" -v e="$2" 'BEGIN { printf "%.6f\n", m - e - 1 }'
 }
 
 # flow_table_rows -- flow-entries JSON on stdin, how many rows the WHOLE table holds, or
@@ -13147,23 +13306,29 @@ v = d.get(sys.argv[1]) if isinstance(d, dict) else None
 print("?" if v is None else v)' "$2" 2>/dev/null || echo "?"
 }
 
-# residue_rule_lines <started-epoch> <now-epoch> <plane> [<window-end-epoch>] -- flow entries
-# JSON on stdin, one line per rule that cannot be excluded from this app's window. A leading
-# `CANNOTWINDOW <reason>` line means the plane has no time axis at all and everything after it is
-# UNKNOWN.
+# residue_rule_lines <started-epoch> <now-epoch> <plane> [<window-end-epoch>] [<p4-window>
+# <p4-readings>] -- flow entries JSON on stdin, one line per rule that cannot be excluded from this
+# app's window. A leading `CANNOTWINDOW <reason>` line means no rule in the table can be dated at
+# all and everything after it is UNKNOWN.
 #
 # [Co-developed with claude code -- Adam]
 # The fourth argument is the window's RIGHT edge and is empty for a live app, whose window
 # runs to now. It exists because a window read from disk (app_window_read) belongs to an app that
 # has already stopped, and a rule installed after it stopped is somebody else's.
+#
+# [Co-developed with claude code -- Adam]
+# On the P4 plane the rules are dated from the proxy's rule clock instead (p4_rule_lines below):
+# its body is RESIDUE_P4_CLOCK, handed in on fd 4; the fifth argument is the window on
+# CLOCK_MONOTONIC (or PREMISE for the report's one-off questions and notes), the sixth the
+# report's readings. Each P4 line starts `@<identity> ` so the report counts rules, not lines.
 residue_rule_lines() {
     # 🔴 `3<&0` BEFORE the heredoc, and the JSON is read from fd 3. `python3 - <<'PY'` takes the
     # script itself on stdin, so a `json.load(sys.stdin)` here reads the end of its own source
     # and reports the flow table as unreadable -- a clean-looking "no residue" produced by a
     # plumbing bug, which is the exact failure shape G-12 is about. Redirections apply left to
     # right, so fd 3 is the caller's pipe and fd 0 is the script.
-    python3 - "$1" "$2" "${3:-unknown}" "${4:-}" 3<&0 <<'PY'
-import json, os, sys
+    python3 - "$1" "$2" "${3:-unknown}" "${4:-}" "${5:-}" "${6:-}" 3<&0 4<<<"${RESIDUE_P4_CLOCK:-}" <<'PY'
+import hashlib, json, os, sys
 # --- BEGIN residue_rules (pure; extracted verbatim by tests/python/test_app_residue_rules.py) ---
 # Imported inside the markers as well as above them: the test execs this region on its own, and
 # a region that only works because of a line outside it is a region the test is not testing.
@@ -13193,7 +13358,10 @@ def _no_time_axis(f):
     installed on the P4 plane and /ndt/get_switch_openflow_table_entries read twice, +12 s and
     +32 s later. That entry and EVERY pre-existing entry reported duration_sec 0 and
     duration_nsec 0, while packet_count and byte_count moved. p4_proxy/proxy_agent/
-    ryu_flow_stats.py synthesises these rows and has no install time to put in them.
+    ryu_flow_stats.py synthesised these rows and had no install time to put in them.
+    [Co-developed with claude code -- Adam] It has stamped every rule it writes since, and a row
+    it holds no stamp for still reads 0/0; on the P4 plane the report no longer reads
+    duration_sec at all (p4_rule_lines), so this test is for a table whose plane was not named.
 
     A real switch does not produce this pair: OpenFlow's duration is (sec, nsec) since install,
     so a rule installed under a second ago has duration_sec 0 and a NON-zero nsec, and one
@@ -13207,18 +13375,18 @@ def _no_time_axis(f):
 
 
 def window_blindspot(entries, plane):
-    """Why NO rule on this plane can be dated -- '' when they can.
+    """Why NO rule in this table can be dated -- '' when they can.
 
-    Two ways to be blind, and both are stated rather than worked around:
-      * the plane is P4. Its flow stats are synthesised by the proxy and carry no time axis at
-        all, so the answer does not depend on what happens to be in the table right now.
-      * every row in the table reports duration 0/0. That is the same synthetic signature seen
-        from the data instead of from the plane, and it covers a P4 table read through a path
-        that did not tell us the plane.
+    Every row in the table reports duration 0/0: the synthetic signature of a P4 proxy's rows,
+    seen from the data, and it covers a P4 table read through a path that did not tell us the
+    plane.
+
+    [Co-developed with claude code -- Adam]
+    The P4 plane itself is not asked about here any more. On P4 the report dates rules from the
+    proxy's rule clock (p4_rule_lines below), never from duration_sec: on NDTwin's own pipeline
+    duration_sec counts from a rule's FIRST write, and an app's route for a host rewrites that
+    host's entry in place, so the duration says nothing about the app.
     """
-    if plane == "p4":
-        return ("the P4 plane synthesises flow stats (proxy_agent/ryu_flow_stats.py) and they"
-                " carry NO install time")
     rows = _all_rows(entries)
     if rows and all(_no_time_axis(f) for f in rows):
         return ("every flow entry in this table reports duration_sec=0 AND duration_nsec=0 --"
@@ -13238,14 +13406,16 @@ def suspect_rules(entries, started, now, plane="unknown", until=None):
     the same failure G-12 is about -- an existing verb going green over something it never
     looked at. Those rules are listed with age UNKNOWN and counted separately.
 
-    🔴 AND A ZERO IS NOT AN AGE. Decided after the 09-07 P4 run above: on the P4 plane
-    duration is 0/0 for every rule, so believing it dates the whole table to "just installed"
-    -- inside every window, however short. That is worse than listing nothing, because a
-    caller cannot tell a table full of genuine residue from a plane that cannot answer. Those
-    rows go to UNKNOWN, and window_blindspot() says once, at the top, that the plane is blind.
+    🔴 AND A ZERO IS NOT AN AGE. Decided after the 09-07 P4 run above: a proxy's synthesised
+    rows read duration 0/0, so believing it dates the whole table to "just installed" -- inside
+    every window, however short. That is worse than listing nothing, because a caller cannot
+    tell a table full of genuine residue from a table that cannot answer. Those rows go to
+    UNKNOWN, and window_blindspot() says once, at the top, that the table is blind.
+
+    [Co-developed with claude code -- Adam]
+    Not called on the P4 plane: there p4_rule_lines dates rules from the proxy's rule clock.
     """
     inside, unknown = [], []
-    blind = plane == "p4"
     # 🔴 `until` closes the window on the right. It is None for every app that is still
     # running -- their window really does run to now -- and a timestamp for a window read back
     # from a stop's own record, where a rule installed after the app stopped is NOT that app's
@@ -13267,10 +13437,6 @@ def suspect_rules(entries, started, now, plane="unknown", until=None):
                     unknown.append(head + "  age=UNKNOWN (no usable duration_sec -- it can be"
                                           " placed neither inside nor outside the window)")
                     continue
-                if blind:
-                    unknown.append(head + "  age=UNKNOWN (P4 plane: synthesised flow stats"
-                                          " carry no install time)")
-                    continue
                 if _no_time_axis(f):
                     unknown.append(head + "  age=UNKNOWN (duration_sec=0 AND duration_nsec=0:"
                                           " a synthesised counter, not a rule installed now)")
@@ -13286,12 +13452,346 @@ def suspect_rules(entries, started, now, plane="unknown", until=None):
     # make this function fail either.
     inside.sort(key=lambda r: (str(r[0]), -(r[1] if isinstance(r[1], (int, float)) else 0)))
     return [r[2] for r in inside] + unknown
+
+
+# [Co-developed with claude code -- Adam]
+# --- P4: rules dated from the proxy's rule clock (GET /p4/rule_clock) ----------------------------
+# On NDTwin's own P4 pipeline duration_sec counts from the proxy's FIRST write of an entry, and a
+# later write leaves it alone, so an app's route for a host -- which rewrites the bring-up entry
+# for that host in place -- reads as old as the fabric. The rule clock gives, per entry, when it
+# was first written (first_at), when a later write landed or may have landed (content_at) and who
+# wrote what it holds now (writer), as CLOCK_MONOTONIC readings of the proxy's host.
+#
+# The rule every function below keeps: a rule that cannot be dated correctly is listed as
+# age=UNKNOWN, never left out, and no rule is dated from a stamp that does not mean "when this
+# rule became what it is now". Rule numbers in the comments are the order the checks apply in.
+import hashlib
+
+
+class P4ClockUnreadable(ValueError):
+    """The rule clock's body is not in the shape this reader walks."""
+
+
+def _p4_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _p4_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _p4_dpid(v):
+    """A dpid as an int from either side (the kernel's number, the rule clock's string key)."""
+    if _p4_int(v):
+        return v
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v.strip())
+    return None
+
+
+def _p4_key(*parts):
+    """One rule's identity for counting, the same under every window of one report."""
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def p4_walk_clock(body):
+    """{dpid: switch} out of a rule clock body; P4ClockUnreadable for anything else."""
+    if not _p4_num(body.get("mono_now")):
+        raise P4ClockUnreadable("mono_now is not a number")
+    switches = body.get("switches")
+    if not isinstance(switches, dict):
+        raise P4ClockUnreadable("switches is not an object")
+    out = {}
+    for k, s in switches.items():
+        d = _p4_dpid(k)
+        if d is None or d in out or not isinstance(s, dict):
+            raise P4ClockUnreadable("switch %s cannot be read" % json.dumps(k))
+        if not isinstance(s.get("read_ok"), bool) or not isinstance(s.get("complete"), bool) \
+                or s.get("pipeline_ndtwin") not in (True, False, None) \
+                or not _p4_int(s.get("unrendered_entries")) \
+                or not (s.get("replay_restored") is None or _p4_int(s.get("replay_restored"))) \
+                or not isinstance(s.get("entries"), list):
+            raise P4ClockUnreadable("switch %s has a field of the wrong type" % k)
+        for en in s["entries"]:
+            if not isinstance(en, dict) or not isinstance(en.get("table"), str) \
+                    or not isinstance(en.get("match"), dict) \
+                    or not (en.get("priority") is None or _p4_int(en.get("priority"))) \
+                    or not (en.get("shown") is None or (isinstance(en.get("shown"), dict)
+                                                        and isinstance(en["shown"].get("match"), dict))) \
+                    or not (en.get("first_at") is None or _p4_num(en.get("first_at"))) \
+                    or not (en.get("content_at") is None or _p4_num(en.get("content_at"))) \
+                    or not (en.get("writer") is None or isinstance(en.get("writer"), str)):
+                raise P4ClockUnreadable("an entry of switch %s cannot be read" % k)
+        out[d] = s
+    return out
+
+
+def p4_clock(code, text, m0, m1, boot):
+    """(body, switches, '') when P4 rules can be dated from this answer, else (None, None, why).
+
+    Rule 2: no answer, an HTTP status other than 200 (503 and 500 alike), a body that is not a
+    JSON object, a version other than 1, or a body this reader cannot walk.
+    Rule 3: ndt's own boot id unreadable, the proxy's host boot id null or different, ndt's own
+    clock unreadable, or the proxy's mono_now outside [m0 - 1, m1 + 1] -- m0 and m1 are ndt's
+    CLOCK_MONOTONIC readings just before and just after the request.
+    """
+    if code in ("", "-", "000"):
+        return None, None, "the proxy's rule clock (GET /p4/rule_clock on :8081) gave no answer"
+    if code != "200":
+        return None, None, "the proxy's rule clock answered HTTP %s" % code
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None, None, "the proxy's rule clock did not answer JSON"
+    if not isinstance(body, dict):
+        return None, None, "the proxy's rule clock answered JSON that is not an object"
+    if not (_p4_int(body.get("v")) and body.get("v") == 1):
+        return None, None, "the proxy's rule clock is version %s, not 1" % json.dumps(body.get("v"))
+    try:
+        switches = p4_walk_clock(body)
+    except P4ClockUnreadable as e:
+        return None, None, "the proxy's rule clock could not be read: %s" % e
+    if not boot or boot == "-":
+        return None, None, "ndt could not read this host's boot id"
+    host = body.get("host_boot_id")
+    if not isinstance(host, str) or not host:
+        return None, None, "the proxy could not read its host's boot id"
+    if host != boot:
+        return None, None, ("the proxy's host is not this host in this boot (its boot id differs),"
+                            " so its times cannot be compared with ndt's")
+    if m0 is None or m1 is None:
+        return None, None, "ndt could not read its own monotonic clock"
+    mono = body["mono_now"]
+    if not (m0 - 1 <= mono <= m1 + 1):
+        return None, None, ("the proxy's clock does not agree with ndt's: its mono_now %.3f is"
+                            " outside %.3f..%.3f" % (mono, m0 - 1, m1 + 1))
+    return body, switches, ""
+
+
+def p4_unanswered(kernel, switches):
+    """Rule 4: {dpid: why} for every switch of the kernel's table or the rule clock whose rules
+    cannot be dated. A switch only the rule clock knows is evaluated like any other."""
+    dpids = set(switches)
+    for sw in kernel or []:
+        d = _p4_dpid(sw.get("dpid"))
+        dpids.add(d if d is not None else str(sw.get("dpid")))
+    out = {}
+    for d in dpids:
+        s = switches.get(d)
+        if s is None:
+            out[d] = "is absent from the proxy's rule clock"
+        elif s["read_ok"] is not True:
+            out[d] = "could not be read by the proxy (%s)" % (s.get("read_error") or "no reason given")
+        elif s["pipeline_ndtwin"] is not True:
+            out[d] = ("does not run NDTwin's own pipeline" if s["pipeline_ndtwin"] is False
+                      else "has no pipeline record at the proxy")
+        elif s["complete"] is not True:
+            out[d] = "has an incomplete record at the proxy (%s)" % (
+                s.get("complete_why") or "no reason given")
+        elif s["unrendered_entries"] > 0:
+            out[d] = "holds %d entry(s) the proxy cannot show" % s["unrendered_entries"]
+        elif (s["replay_restored"] or 0) > 0:
+            out[d] = "holds %d entry(s) a replay put back" % s["replay_restored"]
+    return out
+
+
+def _p4_kernel_rows(kernel):
+    """{dpid: [(n, row)]} from the kernel's table, walked as flow_table_rows walks it: a row
+    that is not an object makes the whole table unreadable here too."""
+    out = {}
+    for sw in kernel or []:
+        d = _p4_dpid(sw.get("dpid"))
+        d = d if d is not None else str(sw.get("dpid"))
+        rows_of_d = out.setdefault(d, [])
+        for _key, rows in sorted((sw.get("flows") or {}).items()):
+            for f in rows or []:
+                if not isinstance(f, dict):
+                    raise ValueError("a flow row is not an object")
+                rows_of_d.append((len(rows_of_d), f))
+    return out
+
+
+def _p4_kernel_line(d, n, f, why):
+    head = "dpid=%s table=%s pri=%s match=%s actions=%s" % (
+        d, f.get("table_id"), f.get("priority"), json.dumps(f.get("match", {}), sort_keys=True),
+        json.dumps(f.get("actions", [])))
+    return "@%s %s  age=UNKNOWN (P4: %s)" % (_p4_key("kernel", d, n), head, why)
+
+
+def _p4_entry_head(d, en):
+    shown = en.get("shown")
+    if shown:
+        pri, match, acts = shown.get("priority", en.get("priority")), shown["match"], shown.get("actions", [])
+    else:
+        pri, match, acts = en.get("priority"), en["match"], []
+    return "dpid=%s table=%s pri=%s match=%s actions=%s" % (
+        d, en["table"], pri, json.dumps(match, sort_keys=True), json.dumps(acts))
+
+
+def _p4_entry_key(d, en):
+    return _p4_key("entry", d, en["table"], en.get("priority"), en["match"])
+
+
+P4_TAIL_WHY = ("written after this window closed, and ndt does not yet wait for writes to"
+               " drain when it stops an app")
+
+
+def p4_entry_verdict(en, win, boot):
+    """Rules 6 and 7 for one entry of an answered switch under one window.
+
+    None: not listed under this window. ("dated", t): written inside it at t. ("unknown", why).
+    win: {"s", "e"} on CLOCK_MONOTONIC, "closed" (the tail of a recorded stop was seen to
+    drain), "boot" (the boot the window was recorded in).
+    """
+    writer, first, content = en.get("writer"), en.get("first_at"), en.get("content_at")
+    if writer == "control_plane":                                  # 7a: the twin's own route
+        return None
+    if first is None:                                              # 7b
+        return ("unknown", "the proxy holds no write time for this entry")
+    if writer is None:
+        return ("unknown", "the outcome of the last write to this entry is unknown")
+    if writer == "package":
+        return ("unknown", "written by an app package, whose writes ndt does not date")
+    if writer != "api":
+        return ("unknown", "written by %s, a writer ndt does not know" % json.dumps(writer))
+    if win["boot"] != boot:                                        # 6: never compared
+        return None
+    s, e, closed = win["s"], win["e"], win["closed"]
+    if content is not None:                                        # 7c: never at first_at
+        if s <= content <= e:
+            return ("unknown", "rewritten in place inside this window; its first write does not"
+                               " date what it holds now")
+        if content > e and not closed:                             # 7e
+            return ("unknown", P4_TAIL_WHY)
+        return None
+    if s <= first <= e:                                            # 7d
+        return ("dated", first)
+    if first > e and not closed:                                   # 7e
+        return ("unknown", P4_TAIL_WHY)
+    return None
+
+
+def p4_window_lines(kernel, switches, unanswered, win, mono_now, boot):
+    """Every rule that cannot be excluded from one window, as `@<key> <line>`: dated first,
+    then age=UNKNOWN. The key is the rule's identity (rule 8), the same under every window."""
+    dated, unknown = [], []
+    krows = _p4_kernel_rows(kernel)
+    for d in sorted(unanswered, key=str):                          # rule 4
+        why = "switch %s %s" % (d, unanswered[d])
+        ents = (switches.get(d) or {}).get("entries") or []
+        if ents:
+            for en in ents:
+                unknown.append("@%s %s  age=UNKNOWN (P4: %s)" % (
+                    _p4_entry_key(d, en), _p4_entry_head(d, en), why))
+        else:
+            for n, f in krows.get(d, []):
+                unknown.append(_p4_kernel_line(d, n, f, why))
+    for d in sorted(switches):
+        if d in unanswered:
+            continue
+        for en in switches[d]["entries"]:
+            v = p4_entry_verdict(en, win, boot)
+            if v is None:
+                continue
+            head = "@%s %s" % (_p4_entry_key(d, en), _p4_entry_head(d, en))
+            if v[0] == "dated":
+                age = max(0.0, mono_now - v[1])
+                dated.append(((d, en["table"], -(en.get("priority") or 0)),
+                              "%s  installed %s ago" % (head, _age(age))))
+            else:
+                unknown.append("%s  age=UNKNOWN (P4: %s)" % (head, v[1]))
+    dated.sort(key=lambda r: r[0])
+    return [r[1] for r in dated] + unknown
+
+
+P4_NOTES_MAX = 20
+
+
+def p4_cross_check(kernel, switches, unanswered):
+    """Rule 9: what the kernel's table says that the proxy's read does not, PRINTED and never
+    counted -- a kernel row on an answered switch that matches no entry the proxy showed, and
+    the kernel's own staleness markers."""
+    notes = []
+    for sw in kernel or []:
+        d = _p4_dpid(sw.get("dpid"))
+        if sw.get("never_read") is True:
+            notes.append("switch %s: the kernel has never read this switch's table" % sw.get("dpid"))
+        elif sw.get("stale_since") is not None:
+            notes.append("switch %s: the kernel's copy of this switch's table is stale since %s"
+                         " (%s failed poll(s), last error %s)" % (
+                             sw.get("dpid"), sw.get("stale_since"), sw.get("stale_polls", "?"),
+                             sw.get("last_error", "?")))
+        if d is None or d in unanswered or d not in switches:
+            continue
+        shown = set((en["shown"].get("priority"), json.dumps(en["shown"]["match"], sort_keys=True))
+                    for en in switches[d]["entries"] if en.get("shown"))
+        for _key, rows in sorted((sw.get("flows") or {}).items()):
+            for f in rows or []:
+                if (f.get("priority"), json.dumps(f.get("match", {}), sort_keys=True)) not in shown:
+                    notes.append("switch %s: the kernel lists pri=%s match=%s, which was not on the"
+                                 " switch at the proxy's read (not counted)" % (
+                                     d, f.get("priority"),
+                                     json.dumps(f.get("match", {}), sort_keys=True)))
+    if len(notes) > P4_NOTES_MAX:
+        notes = notes[:P4_NOTES_MAX] + ["and %d more line(s) of this kind" % (len(notes) - P4_NOTES_MAX)]
+    return notes
+
+
+def _p4_float(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def p4_rule_lines(kernel, win_spec, ctx, text):
+    """(blind, lines) for one window on the P4 plane, or the report's premise lines.
+
+    ctx = "<http code> <m0> <m1> <ndt's boot id>"; text = the rule clock's body.
+    win_spec = "live <s>" (an app ndt dated from `ps etimes`; it runs to now),
+               "rec <s> <e> <tail> <boot>" (a stop's record), or "PREMISE": the questions of
+               rules 2-4 (`QUESTION ...`) and the notes of rule 9 (`NOTE ...`), then `END`.
+    blind is non-empty for rules 2 and 3, and then every row of the kernel's table is listed
+    as age=UNKNOWN.
+    """
+    krows = _p4_kernel_rows(kernel)
+    parts = (ctx or "").split()
+    parts += ["-"] * (4 - len(parts))
+    code, m0, m1, boot = parts[0], _p4_float(parts[1]), _p4_float(parts[2]), parts[3]
+    body, switches, why = p4_clock(code, text, m0, m1, boot)
+    if win_spec == "PREMISE":
+        if body is None:
+            return "", ["QUESTION " + why + " -- so no P4 rule can be dated", "END"]
+        un = p4_unanswered(kernel, switches)
+        out = ["QUESTION switch %s %s -- so its rules cannot be dated" % (d, un[d])
+               for d in sorted(un, key=str)]
+        return "", out + ["NOTE " + n for n in p4_cross_check(kernel, switches, un)] + ["END"]
+    if body is None:
+        return why, [_p4_kernel_line(d, n, f, "not dated: see CANNOT WINDOW above")
+                     for d in sorted(krows, key=str) for n, f in krows[d]]
+    w = win_spec.split()
+    if len(w) == 2 and w[0] == "live" and _p4_float(w[1]) is not None:
+        win = {"s": float(w[1]), "e": max(m1, body["mono_now"]), "closed": False, "boot": boot}
+    elif len(w) == 5 and w[0] == "rec" and _p4_float(w[1]) is not None \
+            and _p4_float(w[2]) is not None:
+        win = {"s": float(w[1]), "e": float(w[2]), "closed": w[3] == "closed", "boot": w[4]}
+    else:
+        return ("ndt could not read this window's own clock record",
+                [_p4_kernel_line(d, n, f, "not dated: see CANNOT WINDOW above")
+                 for d in sorted(krows, key=str) for n, f in krows[d]])
+    un = p4_unanswered(kernel, switches)
+    return "", p4_window_lines(kernel, switches, un, win, body["mono_now"], boot)
 # --- END residue_rules ---
 
 started, now = int(sys.argv[1]), int(sys.argv[2])
 plane = sys.argv[3]
 # Empty means the window is open: this app is running, so it runs to `now`.
 until = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+# [Co-developed with claude code -- Adam]
+# On the P4 plane: which window (argv 5) and the report's readings (argv 6); the rule clock's
+# body comes in on fd 4. See p4_rule_lines.
+p4win = sys.argv[5] if len(sys.argv) > 5 else ""
+p4ctx = sys.argv[6] if len(sys.argv) > 6 else ""
 # [Co-developed with claude code -- Adam]
 # 🔴 The walk is inside the try, and nothing is printed until it has finished. Valid JSON of
 # another shape (`[1]`, `{"a": 1}`) used to get past json.load and fail in the walk: a Python
@@ -13300,10 +13800,14 @@ until = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
 # half-way through cannot leave a partial list behind it.
 try:
     entries = json.load(os.fdopen(3))
-    blind = window_blindspot(entries, plane)
-    rule_lines = []
-    for line in suspect_rules(entries, started, now, plane, until):
-        rule_lines.append(line)
+    if plane == "p4":
+        blind, rule_lines = p4_rule_lines(entries, p4win, p4ctx,
+                                          os.fdopen(4).read() if p4ctx else "")
+    else:
+        blind = window_blindspot(entries, plane)
+        rule_lines = []
+        for line in suspect_rules(entries, started, now, plane, until):
+            rule_lines.append(line)
 except Exception:
     print("UNREADABLE"); sys.exit(0)
 if blind:
@@ -13376,20 +13880,27 @@ RESIDUE_LOCKS_UNREAD=0
 # the process that installed them is gone. Reading the window before the loop is the only order
 # in which both are true.
 declare -A RESIDUE_WINDOW=()
+# [Co-developed with claude code -- Adam]
+# RESIDUE_WINDOW_MONO[<app>] -- the same start on CLOCK_MONOTONIC, for the P4 plane, set only when
+# the app was dated by its live process. RESIDUE_P4_CLOCK -- the body of the proxy's rule clock
+# residue_report read, which residue_rule_lines hands to its python on fd 4.
+declare -A RESIDUE_WINDOW_MONO=()
+RESIDUE_P4_CLOCK=""
 
 # residue_verdict -- the exit code for what residue_report last found.
 #
 #   0  looked at everything, and there is nothing on the network
 #   4  RESIDUE: a rule inside a window, or a held lock. Something is there.
-#   5  NOT CHECKED: the kernel was down, a reading failed, or the plane cannot be windowed.
+#   5  NOT CHECKED: the kernel was down, a reading failed, or a rule could not be dated.
 #
 # 🔴 4 and 5 are deliberately NOT 1. `ndt apps orphans` has answered 1 for "untracked app
 # PROCESSES are running" since 09-02 and callers read it that way; reusing 1 would mean a
 # script could not tell a live process from a leftover rule, and the two have different
 # remedies (`ndt apps stop <name>` versus a hand-written delete_flow_entry).
 # 🔴 An UNDATABLE rule is 5, not 4. "I found a rule I cannot place" is a failure to check, not
-# a finding -- and on the P4 plane it is EVERY rule, so calling it residue would make
-# the verb red on every healthy P4 fabric and teach everyone to ignore it.
+# a finding -- and on P4 every app's route for a host is one (rewritten in place: rule 7c of
+# p4_rule_lines), so calling it residue would make the verb red over every app that set a route
+# and teach everyone to ignore it. [Co-developed with claude code -- Adam]
 # 🔴 RESIDUE_UNKNOWABLE is NOT here, and that is deliberate rather than an oversight: a
 # question with no channel to ask it on cannot be answered by anyone at any time, so folding it
 # in would make every verb red on every machine forever. What it must not do is disappear --
@@ -13420,11 +13931,13 @@ residue_verdict() {
 # rename stops being reviewable. Whoever renames them next should do it on its own.
 # 🔴 RED ON 4, NOT ON 5, and the row says which it was on every run. The rule is "residue found
 # => rc non-zero" -- residue found, not residue unmeasurable. The difference matters because
-# on the P4 plane NO rule can be dated at all, ever, so
-# folding 5 into the verdict would make `ndt status --check` permanently red on every healthy
-# P4 fabric -- and doc/2026-11-05_user-guide.md (4.5) gives rc 0 with `check: ok` as the healthy-P4 answer.
+# on P4 a rule rewritten in place inside a window cannot be dated (every app's route for a
+# host is one), and a P4 switch the proxy could not answer for leaves all of its rules undated,
+# so folding 5 into the verdict would make `ndt status --check` red whenever that happens -- and
+# doc/2026-11-05_user-guide.md (4.5) gives rc 0 with `check: ok` as the healthy-P4 answer.
 # A gate that can never pass is ignored within a day, which is how G-12's own green checks
 # stopped being read. So 5 is printed, in words, saying it is NOT 'the network is clean'.
+# [Co-developed with claude code -- Adam] Making 5 a problem is a later change, on every plane.
 STATUS_RESIDUE_PROBLEMS=()
 status_residue_row() {
     STATUS_RESIDUE_PROBLEMS=()
@@ -13443,12 +13956,13 @@ status_residue_row() {
         5) printf '  %-14s %s\n' "rules-in-window" "${Y}NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $RESIDUE_BLIND question(s) unanswerable${N}"
            # [Co-developed with claude code -- Adam]
            # The reason is stated only where it is true: the P4 lines are printed only on P4 and
-           # only when a rule could not be dated (on P4 ndt dates no rule: it reads every P4
-           # entry as age unknown, the limit KNOWN-ISSUES documents), and the locks are said to
-           # be checked only when every probe answered.
+           # only when a rule could not be dated (on P4 ndt dates rules from the proxy's rule
+           # clock, and lists the ones it cannot date with the reason for each, the cases
+           # KNOWN-ISSUES documents), and the locks are said to be checked only when every
+           # probe answered.
            if [[ "$RESIDUE_PLANE" == p4 ]] && (( RESIDUE_UNDATABLE > 0 )); then
-               printf '  %-14s %s\n' "" "this is not 'the network is clean': on P4, ndt cannot tell when a rule was installed."
-               printf '  %-14s %s\n' "" "that is so on every P4 fabric. to find leftover rules there, read the switch tables."
+               printf '  %-14s %s\n' "" "this is not 'the network is clean': on P4, some rules could not be dated from the proxy's rule clock."
+               printf '  %-14s %s\n' "" "which rules, and why each one:  ndt apps orphans"
            else
                printf '  %-14s %s\n' "" "this is not 'the network is clean'. what was not checked, and why:  ndt apps orphans"
            fi
@@ -13501,14 +14015,21 @@ residue_report() {
     local table_unread=""
     local -a live=()
     # [Co-developed with claude code -- Adam]
-    # A rule is listed under every window it can fall in -- an undatable one under all of them
-    # (on P4 that is the whole table, once per app), a dated one under each window that covers
-    # its install time -- so both counts are taken over distinct rules, not added up per window.
-    # A rule is its listed line (dpid, table, priority, match, actions, and its age or why it
-    # has none; nothing in it depends on the window), numbered among identical lines of the same
-    # window so that one window's count is its line count.
+    # A rule is listed under every window it can fall in -- an undatable one under all of them,
+    # a dated one under each window that covers its install time -- so both counts are taken
+    # over distinct rules, not added up per window. Off P4 a rule is its listed line (dpid,
+    # table, priority, match, actions, and its age or why it has none; nothing in it depends on
+    # the window), numbered among identical lines of the same window so that one window's count
+    # is its line count.
     local -a w_undated=() w_dated=()
     local -A undated_seen=() dated_seen=() w_occ=()
+    # [Co-developed with claude code -- Adam]
+    # The P4 plane counts by the rule clock's identity of a rule, not by its line (rule 8 in
+    # p4_rule_lines): one rule's age=UNKNOWN reason differs from window to window, so its lines
+    # do. A rule dated under any window counts as dated; one UNKNOWN everywhere as undatable.
+    local wsrc wclk key p4m0="" p4m1="" p4boot="" p4ctx="" p4pre="" p4w="" p4nc="" p4_said=""
+    local -A p4_dated=() p4_unk=() dmono=()
+    RESIDUE_P4_CLOCK=""
     RESIDUE_RULES=0; RESIDUE_LOCKS=0; RESIDUE_UNDATABLE=0; RESIDUE_BLIND=0
     RESIDUE_UNKNOWABLE=0; RESIDUE_UNKNOWABLE_APPS=""
     RESIDUE_EMPTY_TABLE=0; RESIDUE_TABLE_ROWS=""
@@ -13522,11 +14043,31 @@ residue_report() {
         RESIDUE_LOCKS_UNREAD=3   # [Co-developed with claude code -- Adam] no lock was probed
         return 0
     fi
-    # Which plane's flow table this is. On P4 the answer decides everything below -- its
-    # stats are synthesised and have no time axis -- so it is read once, here, and passed down.
+    # Which plane's flow table this is. On P4 the answer decides everything below -- its rules
+    # are dated from the proxy's rule clock, not from duration_sec -- so it is read once, here,
+    # and passed down.
     plane="$(live_dataplane_kind)"
     entries="$(http_get_flow_entries)"
     RESIDUE_PLANE="$plane"
+    # [Co-developed with claude code -- Adam]
+    # 🔴 ON P4, IN THIS ORDER: the kernel's table (above), then CLOCK_MONOTONIC (m0), then the
+    # proxy's rule clock, then ONE python call for CLOCK_MONOTONIC again (m1) and this host's boot
+    # id, then `now` below, and only then the apps' etimes. The proxy's own reading (mono_now) must
+    # fall inside [m0 - 1, m1 + 1] or its times are not this clock's; and every etimes is read
+    # after m1, so m1 - etimes - 1 is never later than an app's start (mono_start_of). Not read
+    # when the kernel gave no table: that report is blind already.
+    if [[ "$plane" == p4 && -n "$entries" ]]; then
+        p4m0="$(mono_boot_read)"; p4m0="${p4m0%% *}"
+        RESIDUE_P4_CLOCK="$(proxy_rule_clock)"
+        read -r p4m1 p4boot <<<"$(mono_boot_read)"
+        if [[ "$RESIDUE_P4_CLOCK" == *$'\n'* ]]; then
+            p4ctx="${RESIDUE_P4_CLOCK##*$'\n'}"; RESIDUE_P4_CLOCK="${RESIDUE_P4_CLOCK%$'\n'*}"
+        else
+            p4ctx="000"; RESIDUE_P4_CLOCK=""
+        fi
+        [[ "$p4ctx" =~ ^[0-9]{3}$ ]] || p4ctx="000"
+        p4ctx="$p4ctx ${p4m0:--} ${p4m1:--} ${p4boot:--}"
+    fi
     # [Co-developed with claude code -- Adam]
     # 🔴 THE REPORT'S ONE CLOCK READ, taken after the table. Every age below is measured against
     # it: a rule's (`now - duration_sec`) and a live app's (`now - etimes`: app_started_at is
@@ -13550,6 +14091,10 @@ residue_report() {
     for a in "$@"; do
         [[ -n "${RESIDUE_WINDOW[$a]:-}" ]] && continue
         dated[$a]="$(app_started_at "$a" "$now")" || dated[$a]=""
+        # [Co-developed with claude code -- Adam] On P4, the same start on CLOCK_MONOTONIC, from
+        # m1 (read above, before this etimes).
+        [[ "$plane" == p4 ]] || continue
+        dmono[$a]="$(app_started_etimes "$a")" && dmono[$a]="$(mono_start_of "$p4m1" "${dmono[$a]}")" || dmono[$a]=""
     done
     if [[ -z "$entries" ]]; then
         warn "the kernel gave no flow table on :8000 -- rules NOT checked (not 'none found')."
@@ -13602,6 +14147,15 @@ residue_report() {
             warn "        your own, before reading a residue claim off this report."
         fi
     fi
+    # [Co-developed with claude code -- Adam]
+    # On P4 the questions that belong to the whole report rather than to one window -- no usable
+    # rule clock (rules 2, 3), a switch whose rules cannot be dated (rule 4) -- and the kernel's
+    # own view where it differs from the proxy's read (rule 9, printed and never counted). Asked
+    # here, said and counted at the first app window below: with no window nothing is asked,
+    # as on every other plane.
+    if [[ "$plane" == p4 && -n "$entries" && -z "$table_unread" ]]; then
+        p4pre="$(printf '%s' "$entries" | residue_rule_lines 0 "$now" p4 "" PREMISE "$p4ctx")"
+    fi
 
     for t in routing_lock graph_lock power_lock; do
         lock="$(lock_probe "$t")"
@@ -13634,6 +14188,7 @@ residue_report() {
         # report. Empty for every other caller, which is why `apps orphans` and `--check` still
         # answer from the machine's own state.
         started="${RESIDUE_WINDOW[$a]:-}"
+        wsrc=stop; [[ -n "$started" ]] || wsrc=live   # [Co-developed with claude code -- Adam] which source, for P4
         [[ -n "$started" ]] || started="${dated[$a]:-}"
         # [Co-developed with claude code -- Adam]
         # The fourth source, and the only one that survives the process that read it: the
@@ -13657,6 +14212,7 @@ residue_report() {
         fi
         if [[ -z "$started" ]] && wrec="$(app_window_read "$a")"; then
             started="${wrec%% *}"; wend="${wrec##* }"
+            wsrc=rec
         fi
         if [[ -z "$started" ]]; then
             # 🔴 This branch used to open with "no pidfile and
@@ -13709,6 +14265,25 @@ residue_report() {
             continue
         fi
         any=1
+        # [Co-developed with claude code -- Adam]
+        # The P4 report's own questions and notes, once, above the first window line (the line
+        # after a window line is that window's answer). Counted here and only here, so a report
+        # with no window asks nothing, as on every other plane. A premise that did not come back
+        # whole is itself a question nobody answered.
+        if [[ "$plane" == p4 && -n "$entries" && -z "$table_unread" && -z "$p4_said" ]]; then
+            p4_said=1
+            [[ "$p4pre" == *END ]] || {
+                warn "  P4: ndt could not evaluate the proxy's rule clock -- no P4 rule is dated. NOT CHECKED"
+                RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            }
+            while IFS= read -r line; do
+                case "$line" in
+                    QUESTION\ *) warn "  P4: ${line#QUESTION }. NOT CHECKED"
+                                 RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 )) ;;
+                    NOTE\ *)     info "  P4: ${line#NOTE }" ;;
+                esac
+            done <<<"$p4pre"
+        fi
         if [[ -n "$wwhy" ]]; then
             # 🔴 It is printed ABOVE the window line rather than below it. A window of
             # zero seconds excludes every rule there is, and the sentence "no flow entry arrived
@@ -13770,6 +14345,30 @@ residue_report() {
             warn "      the flow table could not be read (see above) -- no rule is checked against this window"
             continue
         fi
+        # [Co-developed with claude code -- Adam]
+        # On P4 a window is compared with the proxy's dates only when ndt read its edges on
+        # CLOCK_MONOTONIC: an app it dated by its live process now, or one it stopped itself,
+        # with that stop's clock record beside the `.window`. Any other window is NOT CHECKED --
+        # one question, and nothing is attributed to it.
+        p4w=""; p4nc=""
+        if [[ $plane == p4 ]]; then
+            if [[ -n "$wwhy" ]]; then
+                p4nc="it ended by itself, so its end is a file time"
+            elif [[ "$wsrc" == rec ]]; then
+                wclk="$(app_window_clock_read "$a" "$started" "$wend")"
+                if [[ "$wclk" == rec\ * ]]; then p4w="$wclk"; else p4nc="${wclk#nc }"; fi
+            else
+                if [[ "$wsrc" == stop ]]; then p4w="${RESIDUE_WINDOW_MONO[$a]:-}"; else p4w="${dmono[$a]:-}"; fi
+                if [[ -n "$p4w" ]]; then p4w="live $p4w"
+                else p4nc="its start was read from a file time, not from the running process"; fi
+            fi
+            if [[ -n "$p4nc" ]]; then
+                warn "      NOT CHECKED on P4: $p4nc. ndt did not record this window on the clock the"
+                warn "      proxy dates rules by, so no rule is attributed to it. (one question)"
+                RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+                continue
+            fi
+        fi
         n_rules=0; n_unk=0; w_undated=(); w_occ=()
         w_dated=()
         while IFS= read -r line; do
@@ -13785,13 +14384,32 @@ residue_report() {
             # Said once per run, before the first rule, because it changes what every
             # line under it means: with no time axis the list below is the WHOLE table.
             if [[ "$line" == CANNOTWINDOW\ * ]]; then
-                if [[ -z "$blind_said" ]]; then
+                if [[ -z "$blind_said" && "$plane" == p4 ]]; then
+                    # [Co-developed with claude code -- Adam] on P4 only when the rule clock
+                    # cannot be used at all (the reason is the line's own)
+                    warn "      CANNOT WINDOW -- ${line#CANNOTWINDOW }."
+                    warn "      every rule below is age=UNKNOWN and NONE is attributed to an app;"
+                    warn "      this is the kernel's whole flow table, not a rules-in-window list."
+                    blind_said=1
+                elif [[ -z "$blind_said" ]]; then
                     warn "      CANNOT WINDOW -- ${line#CANNOTWINDOW }."
                     warn "      every rule below is age=UNKNOWN and NONE is attributed to an app;"
                     warn "      this is the whole flow table, not a rules-in-window list. (measured"
                     warn "      2026-09-07: a rule installed on P4 still read duration 0/0 32s later)"
                     blind_said=1
                 fi
+                continue
+            fi
+            # [Co-developed with claude code -- Adam]
+            # A P4 line carries the rule's identity (`@<key> `), which is what is counted.
+            if [[ "$line" == @* ]]; then
+                key="${line%% *}"; key="${key#@}"; line="${line#* }"
+                err "      rule  $line"
+                case "$line" in
+                    *age=UNKNOWN*) n_unk=$(( n_unk + 1 )); p4_unk[$key]=1 ;;
+                    *)             p4_dated[$key]=1 ;;
+                esac
+                n_rules=$(( n_rules + 1 ))
                 continue
             fi
             err "      rule  $line"
@@ -13803,7 +14421,7 @@ residue_report() {
                 w_dated+=("${w_occ[$line]} $line") ;;
             esac
             n_rules=$(( n_rules + 1 ))
-        done < <(printf '%s' "$entries" | residue_rule_lines "$started" "$now" "$plane" "$wend")
+        done < <(printf '%s' "$entries" | residue_rule_lines "$started" "$now" "$plane" "$wend" "$p4w" "$p4ctx")
         if (( n_rules == 0 )); then
             ok "      no flow entry arrived during that window"
         elif (( n_rules > 0 )); then
@@ -13818,6 +14436,16 @@ residue_report() {
             RESIDUE_UNDATABLE=${#undated_seen[@]}
         fi
     done
+    # [Co-developed with claude code -- Adam]
+    # P4: rule 8. Dated under any window counts once as dated; UNKNOWN under every window that
+    # listed it counts once as undatable.
+    if [[ $plane == p4 ]]; then
+        RESIDUE_RULES=${#p4_dated[@]}
+        RESIDUE_UNDATABLE=0
+        for key in "${!p4_unk[@]}"; do
+            [[ -n "${p4_dated[$key]:-}" ]] || RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + 1 ))
+        done
+    fi
 
     echo
     info "  NOT deleted, and nothing here deletes them."
@@ -14362,8 +14990,15 @@ cmd_apps() {
             # exactly the apps this command had just stopped -- and that is the moment the
             # rules it left are on the wire with nothing running to own them.
             RESIDUE_WINDOW=()
+            # [Co-developed with claude code -- Adam]
+            # The same start on CLOCK_MONOTONIC, for the P4 plane: that clock read BEFORE the
+            # etimes it is combined with (mono_start_of says why).
+            RESIDUE_WINDOW_MONO=()
+            local awm awe
             for a in $targets; do
+                awm="$(mono_boot_read)"; awm="${awm%% *}"
                 awin="$(app_started_at "$a")" && [[ -n "$awin" ]] && RESIDUE_WINDOW["$a"]="$awin"
+                awe="$(app_started_etimes "$a")" && awe="$(mono_start_of "$awm" "$awe")" && RESIDUE_WINDOW_MONO["$a"]="$awe"
             done
             for a in $targets; do
                 app_stop "$a"; arc=$?
@@ -14402,7 +15037,8 @@ cmd_apps() {
         #     2  a liveness channel was blind                 (unchanged)
         #     4  processes are clean, but the NETWORK carries residue (a rule, or a held lock)
         #     5  processes are clean, and the residue COULD NOT BE CHECKED (kernel down, a
-        #        reading failed, or the plane cannot be windowed at all -- every P4 fabric)
+        #        reading failed, or a rule could not be dated -- on P4 the causes `ndt help`
+        #        lists) [Co-developed with claude code -- Adam]
         # The process answer wins when it is non-zero: a live process is still changing the
         # network, and `ndt apps stop <name>` is a different remedy from deleting a flow entry.
         # Callers in this repo: tests/shell/test_ndt_app_orphans.sh (drives apps_orphans, the
@@ -15992,8 +16628,8 @@ usage: ndt <command>
                     liveness channel could not look; 4 the processes are clean
                     but a rule or a lock is still there; 5 the processes are
                     clean and the rules-in-window could NOT BE CHECKED (kernel down, a
-                    reading failed, or the plane has no time axis -- every P4
-                    fabric). 4 and 5 are new on 09-07 and are deliberately not 1:
+                    reading failed, or a rule could not be dated; on P4, see below).
+                    4 and 5 are new on 09-07 and are deliberately not 1:
                     a live process needs 'ndt apps stop' (a program started by
                     hand from examples/ needs 'kill <pid>'), a leftover rule
                     needs a delete_flow_entry by hand. Every gate that reads
@@ -16010,9 +16646,29 @@ usage: ndt <command>
                   stop and orphans also LIST what an app left on the NETWORK --
                     flow rules and held locks -- and delete none of it. suspected
                     by time only: a rule has no owner and its cookie is 0. G-12.
-                    on P4 nothing can be dated at all: its flow stats are
-                    synthesised and report duration 0/0, so every rule is listed
-                    with age=UNKNOWN and none is attributed.
+                    on P4 a rule is dated from the proxy's rule clock
+                    (GET /p4/rule_clock on :8081), on NDTwin's own pipeline. A
+                    rule the twin's own control plane wrote is not listed. A rule
+                    is listed with age=UNKNOWN (exit 5) when: the rule clock is
+                    missing, unreadable or from an older proxy; ndt and the proxy
+                    are on another boot or clock, or a boot id cannot be read; its
+                    switch could not be read by the proxy (a busy switch too), is
+                    missing from its answer, runs a package's program, has a record
+                    that is incomplete (until a pipeline push or a delete of that
+                    entry), has entries the proxy cannot show, or has entries a
+                    replay put back; the proxy holds no write time for it, the
+                    outcome of its last write is unknown, or an app package wrote
+                    it; it was rewritten in place inside the window (every route an
+                    app sets for a host is); it is an API write after an app's
+                    recorded stop: ndt does not yet wait for writes to drain, so
+                    after a stop (also the one 'ndt down' does) any later API write
+                    reads NOT CHECKED against that app until its next start. A
+                    window ndt did not record on its own clock is NOT CHECKED, one
+                    question and no rule attributed: written by an older ndt, an app
+                    that ended by itself or was stopped by the lab helper's own
+                    command after ndt started it, a start read from a file time.
+                    With no app window nothing is asked. Not yet verified on a
+                    live fabric.
                   ndt apps trim [names|all]  -- bound a running app's log
                     (viz wrote 875 MB in 1h54m; the app keeps running)
   ntg [cli|custom_command]  which prompt the topology hands control to

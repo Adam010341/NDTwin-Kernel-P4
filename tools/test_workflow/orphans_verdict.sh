@@ -47,9 +47,10 @@
 #
 # 🔴 `not_answerable > 0` and `could not be dated > 0` are a **NOTE, not a FAIL**. That is the
 # whole point of this file. They mean "nobody could ask" -- a kernel that was down, a window that
-# was lost, a plane (every P4 fabric) with no time axis on its flow stats. They are not evidence
-# of residue, and a gate that fails on them is a gate that can never pass on a P4 fabric or on any
-# machine where an app once ran and its pidfile is gone. They are printed loudly instead, with the
+# was lost, a rule the report could not date (on P4: every route an app rewrote in place, and the
+# other cases `ndt help` lists). They are not evidence of residue, and a gate that fails on them
+# is a gate that cannot pass on a P4 fabric where an app set a route, or on any machine where an
+# app once ran and its pidfile is gone. They are printed loudly instead, with the
 # tool's own sentence quoted, so a report that says CLEAN cannot be read as "everything was asked".
 #
 # =================================================================================================
@@ -372,7 +373,8 @@ grep -F -- 'who owns these could NOT be established' <<<"$REPORT" \
     | sed 's/^[[:space:]]*!![[:space:]]*/NOTE: /'
 if (( N_UNDATED > 0 )); then
     echo "NOTE: $N_UNDATED rule(s) could not be dated -- a rule this tool could not place, not a"
-    echo "      finding. On a P4 fabric this is EVERY rule. A NOTE and not a FAIL."
+    echo "      finding. On a P4 fabric this includes every route an app rewrote in place; the"
+    echo "      report lists each with its reason. A NOTE and not a FAIL."
 fi
 # Printed by residue_report on its own line, deliberately outside the tally: apps that have no
 # channel at all to be asked on (energy has no disk log, ever). Carried through for the same

@@ -394,6 +394,22 @@ check "lab stop of a lab-owned app -> rc 0"       0 "$rc"
 check "  says it stopped it"                      yes "$(has "sim stopped (was" "$out")"
 
 # --- 5. the aggregate a teardown script reads ----------------------------------------
+# [Co-developed with claude code -- Adam]
+# `ndt apps stop` ends in a residue report, and that report asks the kernel (:8000), the plane
+# (ps, sudo ovs-vsctl), the flow table, the locks, and on P4 the proxy's rule clock (:8081) and
+# this host's monotonic clock. None of that is this section's subject, and none of it may reach a
+# port of whatever lab runs on this machine: the kernel's and the proxy's ports read closed here
+# (other ports keep the real probe), the plane is none, and `curl` is a guard -- every call is
+# logged to curl_guard.log, answers nothing, and a check at the end fails on any line there.
+eval "residue_seam_port_open() $(declare -f port_open | tail -n +2)"
+port_open() { case "$1" in 8000|8080|8081) return 1 ;; *) residue_seam_port_open "$@" ;; esac; }
+live_dataplane_kind() { echo none; }
+http_get_flow_entries() { :; }
+lock_probe() { echo "unknown not asked in this suite"; }
+mono_boot_read() { echo "5000.400000 boot-a"; }
+proxy_rule_clock() { printf '\n000'; }
+proxy_switch_state() { :; }
+curl() { echo "curl $*" >> "$TMPROOT/curl_guard.log"; return 7; }
 echo "apps stop all (what D1 recorded as APPS_STOP_ALL_RC=0)"
 
 rm -f "$PIDDIR"/app_*.pid
@@ -790,6 +806,7 @@ SPAWN_RC=()
 echo "the reaper that kills what this shell forked and did not write down"
 reap_own_children_selftest
 echo "the suite reaps its own fixtures"
+check "no case reached a port (curl guard log is empty)" "" "$(cat "$TMPROOT/curl_guard.log" 2>/dev/null)"
 check "no fixture survives this run"              0 "$(reap_fixtures)"
 check "no spawned app survives this run"          0 "$(reap_spawned)"
 

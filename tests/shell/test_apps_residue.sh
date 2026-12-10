@@ -153,6 +153,34 @@ bmv2_count() { echo "${FX_BMV2:-0}"; }
 mn_count() { echo "${FX_MN:-0}"; }
 port_open() { case "$1" in 8081) [[ "${FX_PROXY_UP:-0}" == 1 ]] ;; *) [[ "${FX_KERNEL_UP:-1}" == 1 ]] ;; esac; }
 '
+# [Co-developed with claude code -- Adam]
+# On the P4 plane the report reads the proxy's rule clock (GET /p4/rule_clock on :8081) and this
+# host's CLOCK_MONOTONIC and boot id. All three come from fixture files and FX_ variables: the
+# rule clock from $REPO/rule_clock.json (no file = no answer), the clock from FX_MONO (or, with
+# $REPO/mono.k present, a clock that advances 0.8 s per read), the boot id from FX_BOOT. Every
+# read of the rule clock is counted in rule_clock.reads, so a case can show it was read. And
+# `curl` is a guard: nothing in this suite may reach a port, so every call is logged to
+# curl_guard.log and answers nothing, and the last check of the suite fails on any line there.
+P4_STUBS='
+mono_boot_read() {
+    local k
+    if [[ -f "$REPO/mono.k" ]]; then
+        k="$(cat "$REPO/mono.k")"; echo $(( k + 1 )) > "$REPO/mono.k"
+        awk -v k="$k" -v b="${FX_BOOT:-boot-a}" '"'"'BEGIN { printf "%.6f %s\n", 1000 + 0.8 * k, b }'"'"'
+        echo "$k" >> "$REPO/mono.reads"
+    else
+        echo "${FX_MONO:-5000.400000} ${FX_BOOT:-boot-a}"
+    fi
+}
+proxy_rule_clock() {
+    echo x >> "$REPO/rule_clock.reads"
+    [[ -f "$REPO/rule_clock.json" ]] || { printf "\n000"; return 0; }
+    cat "$REPO/rule_clock.json"; printf "\n%s" "${FX_CLOCK_CODE:-200}"
+}
+proxy_switch_state() { cat "$REPO/switch_state.json" 2>/dev/null; }
+curl() { echo "curl $*" >> "$REPO/curl_guard.log"; return 7; }
+'
+STUBS="$STUBS$P4_STUBS"
 LOCKS_FREE='lock_probe() { echo free; }'
 LOCK_HELD='lock_probe() { case "$1" in graph_lock) echo "held 4 30" ;; *) echo free ;; esac; }'
 LOCK_BLIND='lock_probe() { echo "unknown :8000 gave no answer"; }'
@@ -285,23 +313,214 @@ check "🔴 untracked PROCESSES still win the code: rc 1"  "1" "$(rc_of "$OUT2")
 has   "  and the residue is still named beside it"       "the network is not clean either" "$OUT2"
 mk_entries 300
 
-section "5J. W16-3: the P4 plane has no time axis, so nothing on it can be dated"
-# Measured 2026-09-07: a rule installed on P4 read duration_sec 0 / duration_nsec 0 twelve and
-# thirty-two seconds later, alongside every pre-existing entry. Believing that 0 dates the
-# whole table to "just installed" -- inside every window, however short.
-OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" te)"
-has   "🔴 it says the plane cannot be windowed"          "CANNOT WINDOW" "$OUT"
-has   "  naming why"                                     "carry NO install time" "$OUT"
-has   "  and what the list below it is"                  "this is the whole flow table, not a rules-in-window list" "$OUT"
-has   "🔴 the app's own rule is listed"                  "pri=96" "$OUT"
-has   "🔴 but with age UNKNOWN, not an age"              "age=UNKNOWN (P4 plane" "$OUT"
-hasnt "🔴 and nothing is dated 0 seconds ago"            "installed 0s ago" "$OUT"
-has   "  the baseline rules are listed too, since none can be excluded" "pri=65535" "$OUT"
-has   "  counted apart from dated ones"                  "0 dated inside the window," "$OUT"
+section "5J. P4: rules are dated from the proxy's rule clock, never from duration_sec"
+# [Co-developed with claude code -- Adam]
+# Until the proxy reported when it wrote each rule, every P4 rule was age=UNKNOWN (measured
+# 2026-09-07: duration 0/0 on every row). duration_sec on P4 now counts from a rule's FIRST write,
+# and an app's route for a host rewrites the bring-up entry in place, so it would date the app's
+# route as old as the fabric. The report reads GET /p4/rule_clock instead. The kernel's rows here
+# are 9000 s old: any rule dated below was dated by the rule clock.
+#
+# The window is a stop's record with its clock record (mono 4400..4990, boot-a, tail pending);
+# this host's clock reads 5000.4 and the proxy's 5000.2, in boot-a. No pidfile and no process,
+# so nothing but the record dates te.
+P4_NO_SCAN='app_ps_snapshot() { :; }'
+P4_FREE="$LOCKS_FREE
+$P4_NO_SCAN"
+rec_window() {   # <app> <mono-start> <mono-end> [tail] [boot] [start_src] -- a stop's two records
+    local now; now="$(date +%s)"
+    rm -f "$FIX/.test_run/pids/app_$1.pid" "$FIX/.test_run/logs/app_$1.log"
+    mkdir -p "$FIX/.test_run/apps"
+    printf 'start=%s\nend=%s\nby=fixture\n' "$(( now - 600 ))" "$(( now - 10 ))" > "$FIX/.test_run/apps/$1.window"
+    printf 'wall_start=%s\nwall_end=%s\nstart_src=%s\nmono_start=%s\nmono_seen=%s\nmono_end=%s\ntail=%s\nboot_id=%s\n' \
+        "$(( now - 600 ))" "$(( now - 10 ))" "${6:-etimes}" "$2" "$3" "$3" "${4:-pending}" "${5:-boot-a}" \
+        > "$FIX/.test_run/apps/$1.window.clock"
+}
+no_window() { rm -f "$FIX/.test_run/apps/$1.window" "$FIX/.test_run/apps/$1.window.clock" \
+                    "$FIX/.test_run/pids/app_$1.pid" "$FIX/.test_run/logs/app_$1.log"; }
+# mk_p4 <state> -- the kernel's table and the proxy's rule clock for one P4 state. Switch 1 and 2
+# run NDTwin's pipeline; every bring-up route is the control plane's.
+mk_p4() {
+    rm -f "$FIX/rule_clock.json"
+    python3 - "$FIX" "$1" <<'PY'
+import json, sys
+fix, state = sys.argv[1], sys.argv[2]
+def entry(dst, first, writer, content=None, table="MyIngress.ipv4_lpm", pri=0, out=2):
+    return {"table": table, "priority": pri,
+            "match": {"hdr.ipv4.dstAddr": {"type": "lpm", "value": dst, "prefix_len": 32}},
+            "shown": {"priority": pri, "match": {"dl_type": 2048, "nw_dst": dst},
+                      "actions": ["OUTPUT:%d" % out]},
+            "first_at": first, "content_at": content, "writer": writer}
+def sw(*ents, **kw):
+    s = {"pipeline_ndtwin": True, "read_ok": True, "read_error": None, "read_mono": 5000.1,
+         "complete": True, "complete_why": None, "replay_restored": None,
+         "unrendered_entries": 0, "undated_rows": 0, "entries": list(ents)}
+    s.update(kw)
+    return s
+s1 = [entry("10.0.0.1", 1000.0, "control_plane", out=1), entry("10.0.0.2", 1000.0, "control_plane")]
+s2 = [entry("10.0.0.1", 1000.0, "control_plane", out=3)]
+extra_rows = []
+code_ok = True
+if state == "api_inside":       # an app's new key, written inside the window: dated
+    s1.append(entry("10.0.0.9", 4700.0, "api", out=4))
+elif state == "api_before":     # the same, written before the window: excluded
+    s1.append(entry("10.0.0.9", 3000.0, "api", out=4))
+elif state == "rewrite":        # an app's route for a host: the bring-up entry, rewritten
+    s1[1] = entry("10.0.0.2", 1000.0, "api", content=4700.0, out=3)
+elif state == "two_tables":     # two entries that print alike, in two tables, both inside
+    s1.append(entry("10.0.0.9", 4700.0, "api", content=4800.0, out=4))
+    s1.append(entry("10.0.0.9", 4700.0, "api", content=4800.0, out=4, table="MyIngress.ipv4_host"))
+elif state == "after_a":        # inside window A (4400..4990), after window B (4000..4300)
+    s1.append(entry("10.0.0.9", 4700.0, "api", out=4))
+elif state == "gone_row":       # the kernel lists a row the proxy no longer reads
+    extra_rows.append((1, 0, "10.0.0.7", 2))
+elif state == "incomplete":     # rule 4 on switch 2: a delete left in doubt
+    s2[0] = entry("10.0.0.1", 3000.0, "api", out=3)
+switches = {"1": sw(*s1), "2": sw(*s2)}
+if state == "incomplete":
+    switches["2"]["complete"] = False
+    switches["2"]["complete_why"] = "a delete left the entry in doubt"
+def row(d, pri, dst, out):
+    return {"actions": ["OUTPUT:%d" % out], "byte_count": 0, "cookie": 0, "duration_sec": 9000,
+            "duration_nsec": 91000000, "flags": 0, "hard_timeout": 0, "idle_timeout": 0,
+            "length": 96, "match": {"dl_type": 2048, "nw_dst": dst}, "packet_count": 0,
+            "priority": pri, "table_id": 0}
+kernel = []
+for d, s in sorted(switches.items()):
+    rows = [row(int(d), e["shown"]["priority"], e["shown"]["match"]["nw_dst"],
+                int(e["shown"]["actions"][0].split(":")[1])) for e in s["entries"]]
+    rows += [row(*r) for r in extra_rows if str(r[0]) == d]
+    kernel.append({"dpid": int(d), "flows": {d: rows}})
+json.dump(kernel, open(fix + "/entries.json", "w"))
+if state != "no_clock":
+    json.dump({"v": 1, "host_boot_id": "boot-a", "proxy_boot_id": "proxy-1", "boot_mono": 900.0,
+               "mono_now": 5000.2, "api_writes_in_flight": 0, "switches": switches},
+              open(fix + "/rule_clock.json", "w"))
+PY
+}
+clock_reads() { if [[ -f "$FIX/rule_clock.reads" ]]; then wc -l < "$FIX/rule_clock.reads" | tr -d ' '; else echo 0; fi; }
 
-OUT2="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE")"
+no_pidfile te; no_window nsr; rec_window te 4400 4990
+mk_p4 healthy; rm -f "$FIX/rule_clock.reads"
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+check "  premise: the fixture rule clock was read, once" "1" "$(clock_reads)"
+has   "  premise: te's window is its stop's record"       "te     window" "$OUT"
+hasnt "🔴 healthy P4: no CANNOT WINDOW"                   "CANNOT WINDOW" "$OUT"
+has   "🔴 healthy P4: the twin's own routes are not listed" "no flow entry arrived during that window" "$OUT"
+hasnt "  healthy P4: no rule line"                        "rule  dpid=" "$OUT"
+OUT2="$(FX_PLANE=p4 orphans_with "$P4_FREE")"
+check "🔴 healthy P4: 'apps orphans' rc 0"                "0" "$(rc_of "$OUT2")"
+check "  healthy P4: the tally is all zero" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$OUT2" | tail -1)"
+
+mk_p4 api_inside
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 an app's new rule inside its window is DATED by the rule clock" \
+      'rule  dpid=1 table=MyIngress.ipv4_lpm pri=0 match={"dl_type": 2048, "nw_dst": "10.0.0.9"} actions=["OUTPUT:4"]  installed 5m00s ago' "$OUT"
+hasnt "  and not by the kernel's 9000 s duration"         "installed 2h30m ago" "$OUT"
+has   "  counted as dated"                                "1 rule(s) listed: 1 dated inside the window," "$OUT"
+check "🔴 an api rule inside the window: 'apps orphans' rc 4" "4" "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE")")"
+mk_p4 api_before
+check "  the same rule written before the window: rc 0"   "0" "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE")")"
+
+mk_p4 rewrite
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 a route rewritten in place inside the window is listed" \
+      'rule  dpid=1 table=MyIngress.ipv4_lpm pri=0 match={"dl_type": 2048, "nw_dst": "10.0.0.2"}' "$OUT"
+has   "🔴 but with age UNKNOWN, not an age"               "age=UNKNOWN (P4: rewritten in place inside this window" "$OUT"
+hasnt "  and it is not dated at its first write"          "installed" "$(grep 'rule  dpid' <<<"$OUT")"
+OUT2="$(FX_PLANE=p4 orphans_with "$P4_FREE")"
 check "🔴 undatable is rc 5 (NOT CHECKED), never rc 4 (residue)" "5" "$(rc_of "$OUT2")"
 has   "  and it says so in words"                        "NOT CHECKED: the rules-in-window question could not be answered" "$OUT2"
+
+# Rules 2 and 3: no usable rule clock -- every kernel row UNKNOWN, one question, said once.
+mk_p4 no_clock
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 no rule clock: it says the table cannot be windowed" "CANNOT WINDOW -- the proxy's rule clock (GET /p4/rule_clock on :8081) gave no answer." "$OUT"
+has   "  and what the list below it is"                  "this is the kernel's whole flow table, not a rules-in-window list" "$OUT"
+has   "  and the question, once"                         "P4: the proxy's rule clock (GET /p4/rule_clock on :8081) gave no answer -- so no P4 rule can be dated. NOT CHECKED" "$OUT"
+has   "🔴 the baseline rows are listed too, since none can be excluded" "age=UNKNOWN (P4: not dated: see CANNOT WINDOW above)" "$OUT"
+has   "  every kernel row, counted"                      "3 rule(s) listed: 0 dated inside the window," "$OUT"
+check "  no rule clock: the tally" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 3 rule(s) that could not be dated, 1 question(s) not answerable" \
+      "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$OUT" | tail -1)"
+mk_p4 healthy
+OUT="$(FX_CLOCK_CODE=500 FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 an HTTP 500 is no rule clock either"            "CANNOT WINDOW -- the proxy's rule clock answered HTTP 500." "$OUT"
+OUT="$(FX_BOOT=boot-b FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 another boot: CANNOT WINDOW"                    "its boot id differs" "$OUT"
+check "  another boot: 'apps orphans' rc 5"              "5" "$(rc_of "$(FX_BOOT=boot-b FX_PLANE=p4 orphans_with "$P4_FREE")")"
+OUT="$(FX_MONO=5010.0 FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 a clock that does not agree: CANNOT WINDOW"     "the proxy's clock does not agree with ndt's" "$OUT"
+
+# Rule 4: one switch the proxy cannot answer for. Its rows are UNKNOWN; switch 1 is answered.
+mk_p4 incomplete
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 an incomplete record is one question"           "P4: switch 2 has an incomplete record at the proxy (a delete left the entry in doubt) -- so its rules cannot be dated. NOT CHECKED" "$OUT"
+has   "  its entry is UNKNOWN"                           "rule  dpid=2 table=MyIngress.ipv4_lpm" "$OUT"
+hasnt "  and switch 1 is still answered"                 "rule  dpid=1" "$OUT"
+check "  rule 4: the tally" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 1 rule(s) that could not be dated, 1 question(s) not answerable" \
+      "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$OUT" | tail -1)"
+
+# Rule 9: a kernel row the proxy did not read is printed and not counted.
+mk_p4 gone_row
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+has   "🔴 rule 9: the kernel's row is printed"            "not on the switch at the proxy's read (not counted)" "$OUT"
+check "  rule 9: and not counted" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$OUT" | tail -1)"
+
+# With no app window nothing is asked, as on every other plane -- not even about a
+# rule clock that did not answer.
+no_window te; mk_p4 no_clock
+OUT="$(FX_PLANE=p4 orphans_with "$P4_FREE")"
+check "🔴 no window and no rule clock: rc 0, nothing asked" "0" "$(rc_of "$OUT")"
+hasnt "  and no P4 question is printed"                   "P4: the proxy's rule clock" "$OUT"
+
+# Rule 5: windows ndt did not record on its own clock are NOT CHECKED, one question each, and
+# nothing is attributed to them -- here over a rule that is inside every one of them.
+mk_p4 api_inside
+nc_case() {   # <name> <expected reason>
+    local o; o="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+    has   "🔴 $1: NOT CHECKED on P4"                     "NOT CHECKED on P4: $2" "$o"
+    hasnt "  $1: nothing is attributed to it"             "rule  dpid=" "$o"
+    check "  $1: one question" \
+          "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 1 question(s) not answerable" \
+          "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$o" | tail -1)"
+}
+rec_window te 4400 4990; rm -f "$FIX/.test_run/apps/te.window.clock"
+nc_case "a record with no clock record (an older ndt)" "it has no clock record"
+rec_window te 4400 4990 pending boot-a other
+nc_case "a start read from a file time" "its start was read from a file time"
+rec_window te 4400 4990 pending -
+nc_case "a record whose boot could not be read" "the boot it was recorded in could not be read"
+rec_window te 4400 4990; sed -i 's/^wall_end=.*/wall_end=1/' "$FIX/.test_run/apps/te.window.clock"
+nc_case "a clock record of another stop" "its clock record belongs to another stop"
+no_window te; started_ago te 600
+nc_case "an app that ended by itself (a sealed edge)" "it ended by itself, so its end is a file time"
+check "  an app that ended by itself: 'apps orphans' says rc 5"                "5" "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE")")"
+
+# Rule 6: a record from another boot is never compared -- 4700 is inside 4400..4990 by number.
+rec_window te 4400 4990 pending boot-z
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" te)"
+hasnt "🔴 rule 6: an api write is not dated against another boot's window" "rule  dpid=" "$OUT"
+check "  rule 6: rc 0"                                    "0" "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE")")"
+
+# Rule 1: OVS never reads the rule clock or the monotonic clock, and its report does not depend
+# on what they would answer.
+no_window te; started_ago te 600; mk_entries 300; rm -f "$FIX/rule_clock.reads"
+OVS_A="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" te)"
+mk_p4 healthy; mk_entries 300
+OVS_B="$(FX_PLANE=ovs FX_CLOCK_CODE=500 FX_BOOT=- run_residue "$LOCKS_FREE
+mono_boot_read() { echo \"MONO READ\" >&2; echo \"- -\"; }" te)"
+check "🔴 rule 1: OVS does not read the rule clock"        "0" "$(clock_reads)"
+hasnt "  rule 1: nor the monotonic clock"                  "MONO READ" "$OVS_B"
+check "  rule 1: and the OVS report is the same whatever they would answer" \
+      "$(tr -d '0-9' <<<"$OVS_A")" "$(tr -d '0-9' <<<"$OVS_B")"
+rm -f "$FIX/rule_clock.json"; no_window te; no_window nsr
+started_ago te 600; mk_entries 300
 
 section "5K. W16-3: duration 0/0 is the synthetic signature, whatever the plane says it is"
 # The same table read through a path that did not name the plane. `0` here is not "now": a
@@ -827,10 +1046,12 @@ started_ago te 600
 section "5P. a rule that could not be dated is counted once, however many windows list it"
 # ==========================================================================================
 # [Co-developed with claude code -- Adam]
-# On P4 no rule carries an install time, so every app window lists the whole flow table as
-# age=UNKNOWN. With two apps that had run, the same rows were listed under both windows -- and
-# the tally added them up per window, printing twice as many undatable rules as the table held.
-# Each window still lists what it lists; only the count of distinct rules changes.
+# A table whose rows all read duration 0/0 (a proxy's synthesised rows, read through a plane that
+# was not named P4) lists the whole flow table as age=UNKNOWN under every app window. With two
+# apps that had run, the same rows were listed under both windows -- and the tally added them up
+# per window, printing twice as many undatable rules as the table held. Each window still lists
+# what it lists; only the count of distinct rules changes. These cases count by the listed line,
+# as every plane but P4 does; P4 counts by the rule clock's identity (the cases after them).
 # A gate that runs a copy of this suite outside the repository points this at the real reader.
 V="${ORPHANS_VERDICT_UNDER_TEST:-$HERE/../../tools/test_workflow/orphans_verdict.sh}"
 check "  premise: the verdict reader is readable"         "yes" "$([[ -r "$V" ]] && echo yes || echo "no: $V")"
@@ -852,12 +1073,12 @@ tally_of() { sed -n 's/.*tally: \(.*\)/\1/p' <<<"$1" | tail -1; }
 mk_entries_p4_rows
 no_pidfile nsr
 started_ago te 600
-ONE="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" te)"
+ONE="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" te)"
 check "one window over a 5-row table: 5 rule(s) that could not be dated" \
       "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$ONE")"
 started_ago nsr 600
-TWO="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" nsr te)"
+TWO="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" nsr te)"
 check "  premise: both windows list the whole table" \
       "2" "$(grep -c '5 rule(s) listed: 0 dated inside the window,' <<<"$TWO")"
 check "  premise: ten rule lines are printed, five under each window" \
@@ -908,13 +1129,13 @@ echo \" \${APP_SCAN_HERE[*]} \"" 2>/dev/null)"
 window_lines() { grep -cE '^  [a-z]+ +window ' <<<"$1"; }
 decoy_start nsr "$DECOY_NSR_ARGV"; NSR_DECOY=$DECOY_PID
 check "  premise: the real scan claims the decoy nsr" "yes" "$(scan_claims nsr "$NSR_DECOY")"
-ORPH_ONE="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE" "$NO_SCAN")"
+ORPH_ONE="$(FX_PLANE=ovs orphans_with "$LOCKS_FREE" "$NO_SCAN")"
 check "  premise: one window only, te's, with a decoy nsr running" "1" "$(window_lines "$ORPH_ONE")"
 check "  premise: one window and no LOST one, so the rc comes from the 5 undatable rules alone" \
       "0 dated rule(s) in a window, 0 lock(s) held, 5 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$ORPH_ONE")"
 started_ago nsr 600
-ORPH_TWO="$(FX_PLANE=p4 orphans_with "$LOCKS_FREE" "$NO_SCAN")"
+ORPH_TWO="$(FX_PLANE=ovs orphans_with "$LOCKS_FREE" "$NO_SCAN")"
 check "  premise: the decoy nsr was alive to the end of the one-window state" "yes" \
       "$(decoy_alive "$NSR_DECOY" "$DECOY_NSR_ARGV")"
 decoy_stop "$NSR_DECOY" "$DECOY_NSR_ARGV"
@@ -959,11 +1180,11 @@ r = {"actions": ["OUTPUT:2"], "byte_count": 0, "cookie": 0, "duration_sec": 0,
 json.dump([{"dpid": 1, "flows": {"1": [r, dict(r)], "2": [dict(r, priority=8)]}}],
           open(sys.argv[1], "w"))
 PY
-OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" te)"
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" te)"
 check "  one window over two identical rows and one other: 3" \
       "0 dated rule(s) in a window, 0 lock(s) held, 3 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$OUT")"
-OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE" nsr te)"
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE" nsr te)"
 check "  and two windows over the same three rows: still 3" \
       "0 dated rule(s) in a window, 0 lock(s) held, 3 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(tally_of "$OUT")"
@@ -983,7 +1204,7 @@ UNION_STUB='residue_rule_lines() {
     cat >/dev/null
     if (( $2 - $1 > 750 )); then printf "%s\n" "$a" "$b"; else printf "%s\n" "$b" "$c"; fi
 }'
-OUT="$(FX_PLANE=p4 run_residue "$LOCKS_FREE
+OUT="$(FX_PLANE=ovs run_residue "$LOCKS_FREE
 $UNION_STUB" nsr te)"
 check "  premise (union): each window lists two rows" \
       "2" "$(grep -c '2 rule(s) listed: 0 dated inside the window,' <<<"$OUT")"
@@ -992,6 +1213,41 @@ check "🔴 windows listing {A,B} and {B,C} count 3, not 4" \
       "$(tally_of "$OUT")"
 no_pidfile nsr
 rm -f "$FIX/.test_run/logs/app_nsr.log"
+
+# [Co-developed with claude code -- Adam]
+# P4 counts a rule by the rule clock's identity -- switch, table, priority and match -- not by its
+# printed line: one rule's age=UNKNOWN reason can differ from window to window, so its lines do.
+# Dated under any window counts it once as dated; UNKNOWN wherever it is listed, once as undatable.
+no_pidfile te; rec_window te 4400 4990; rec_window nsr 4400 4990
+mk_p4 rewrite
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" nsr te)"
+check "  premise (P4): both windows list the rewritten route" \
+      "2" "$(grep -c '1 rule(s) listed: 0 dated inside the window,' <<<"$OUT")"
+check "🔴 P4, two windows over one rewritten route: the tally says 1, not 2" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 1 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+# Dated in te's window (4400..4990), UNKNOWN in nsr's (4000..4300, tail pending: a write after it
+# may still have been nsr's).
+rec_window nsr 4000 4300
+mk_p4 after_a
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" nsr te)"
+check "  premise (P4): nsr's window lists it as UNKNOWN" \
+      "1" "$(grep -c 'does not yet wait for writes to drain' <<<"$OUT")"
+check "  premise (P4): te's window lists it as dated" "1" "$(grep -c 'installed 5m00s ago' <<<"$OUT")"
+check "🔴 P4, dated in one window and UNKNOWN in another: 1 dated, 0 undatable" \
+      "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+check "  and 'apps orphans' says rc 4"                    "4" "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE")")"
+# Two entries that print alike, in two tables: two rules.
+rec_window nsr 4400 4990
+mk_p4 two_tables
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" nsr te)"
+check "  premise (P4): each window lists both entries" \
+      "2" "$(grep -c '2 rule(s) listed: 0 dated inside the window,' <<<"$OUT")"
+check "🔴 P4, two entries alike in two tables, under two windows: 2, not 1 and not 4" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 2 rule(s) that could not be dated, 0 question(s) not answerable" \
+      "$(tally_of "$OUT")"
+no_window te; no_window nsr; rm -f "$FIX/rule_clock.json"
 mk_entries 300
 started_ago te 600
 
@@ -1178,6 +1434,17 @@ check "  and the unreadable line is printed once"        "1" "$(grep -cF "$UNREA
 # table to find the plane blind.
 rl_of() {   # <body> <plane> -> residue_rule_lines over a 0..100 window
     printf '%s' "$1" > "$FIX/rl_body"
+    # [Co-developed with claude code -- Adam]
+    # p4c: the P4 reader with a usable rule clock and a live window (the argv residue_report
+    # passes on P4), so it is the rule-clock path that has to agree, not only its fallback.
+    if [[ "$2" == p4c ]]; then
+        cp "$FIX/entries.json" "$FIX/rl_entries.keep"; mk_p4 healthy; mv "$FIX/rl_entries.keep" "$FIX/entries.json"
+        bash -c "source '$NDT' >/dev/null 2>&1
+RESIDUE_P4_CLOCK=\"\$(cat '$FIX/rule_clock.json')\"
+residue_rule_lines 0 100 p4 '' 'live 4400.0' '200 5000.0 5000.4 boot-a' < '$FIX/rl_body'" 2>&1
+        rm -f "$FIX/rule_clock.json"
+        return
+    fi
     bash -c "source '$NDT' >/dev/null 2>&1; residue_rule_lines 0 100 '$2' < '$FIX/rl_body'" 2>&1
 }
 rows_said() { local r; r="$(printf '%s' "$1" > "$FIX/rl_body"; bash -c "source '$NDT' >/dev/null 2>&1; flow_table_rows < '$FIX/rl_body'" 2>&1)"
@@ -1194,7 +1461,7 @@ check "🔴 flow_table_rows: a row that is not an object is UNREADABLE" "UNREADA
 for body in 'not json' '[1]' '{"a": 1}' '"x"' '[null]' 'true' '5' '[{"dpid":1,"flows":[1]}]' \
             '[{"dpid":1,"flows":{"0":[1]}}]' '[{"dpid":1,"flows":{"0":"ab"}}]' \
             '[{"dpid":1,"flows":{"0":{"k":1}}}]'; do
-    for plane in ovs p4; do
+    for plane in ovs p4 p4c; do
         check "  unreadable $body ($plane): both readers say UNREADABLE" "UNREADABLE UNREADABLE" \
               "$(lines_said "$body" "$plane") $(rows_said "$body")"
     done
@@ -1202,7 +1469,17 @@ done
 for body in '[]' 'null' '[{"dpid":1,"flows":{}}]' '[{"dpid":1,"flows":{"0":null}}]' \
             '[{"dpid":1,"flows":{"0":[{"priority":"x","duration_sec":10,"duration_nsec":5}]}}]'; do
     check "  readable $body: both readers read it" "read read" "$(lines_said "$body" ovs) $(rows_said "$body")"
+    check "  readable $body (P4, rule clock): both readers read it" "read read" \
+          "$(lines_said "$body" p4c) $(rows_said "$body")"
 done
+# [Co-developed with claude code -- Adam]
+# The P4 reader's argv as residue_report passes it, read back: a healthy rule clock, a live
+# window, every entry the control plane's -- nothing listed, no CANNOT WINDOW. The same table with
+# the readings missing is the fallback: CANNOT WINDOW, every row UNKNOWN.
+check "🔴 residue_rule_lines on P4 with the report's argv: the rule clock is used" "" \
+      "$(rl_of '[{"dpid":1,"flows":{}}]' p4c)"
+has   "  and without them it is the fallback"            "CANNOTWINDOW the proxy's rule clock" \
+      "$(rl_of '[{"dpid":1,"flows":{}}]' p4)"
 has   "🔴 a priority that is not a number is listed, not a traceback" "pri=x match=" \
       "$(rl_of '[{"dpid":1,"flows":{"0":[{"priority":"x","duration_sec":10,"duration_nsec":5}]}}]' ovs)"
 rm -f "$FIX/rl_body"
@@ -1348,6 +1625,126 @@ check "  premise: the decoy te was alive to the end of the section" "yes" \
       "$(decoy_alive "$TE_DECOY" "$DECOY_TE_ARGV")"
 decoy_stop "$TE_DECOY" "$DECOY_TE_ARGV"
 started_ago te 600
+
+# ==========================================================================================
+section "5U. P4: an app's start on CLOCK_MONOTONIC is read clock first, then etimes, minus 1 s"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# `ps etimes` is whole seconds, truncated, and it is read after the clock: a process etimes old
+# when ps asked started after (that moment - etimes - 1). The clock read first is at or before
+# that moment, so (clock - etimes - 1) never lands after the start. Read after ps, or without
+# the 1 s, it can -- and a rule the app wrote in its first second falls in front of its window.
+#
+# The clock here advances 0.8 s per read (1000.0, 1000.8, ...) and ps answers etimes from that
+# same clock for a live decoy whose true start is in $REPO/true_start. Each site is checked with
+# a rule 0.5 s BEFORE (clock read first - etimes): inside the window as built, outside it with
+# the clock read after ps or without the 1 s. Three sites: the report dating a live app, `ndt
+# apps stop` dating what it is about to stop, and app_stop's clock record.
+WIDEN_STUBS='
+ps() {
+    case " $* " in
+        *" etimes= "*)
+            if [[ -f "$REPO/true_start" ]]; then
+                local k; k="$(cat "$REPO/mono.k")"
+                echo "$k" >> "$REPO/ps.asks"
+                awk -v k="$k" -v s="$(cat "$REPO/true_start")" '"'"'BEGIN { printf "%d\n", int(1000 + 0.8 * k - s) }'"'"'
+                return 0
+            fi ;;
+    esac
+    command ps "$@"
+}'
+widen_clock() {   # <mono_now> <rule first_at> -- the rule clock: one api write at that time
+    python3 - "$FIX" "$1" "$2" <<'PY'
+import json, sys
+fix, mono, first = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+e = {"table": "MyIngress.ipv4_lpm", "priority": 0,
+     "match": {"hdr.ipv4.dstAddr": {"type": "lpm", "value": "10.0.0.9", "prefix_len": 32}},
+     "shown": {"priority": 0, "match": {"dl_type": 2048, "nw_dst": "10.0.0.9"}, "actions": ["OUTPUT:4"]},
+     "first_at": first, "content_at": None, "writer": "api"}
+sw = {"pipeline_ndtwin": True, "read_ok": True, "read_error": None, "read_mono": mono,
+      "complete": True, "complete_why": None, "replay_restored": None, "unrendered_entries": 0,
+      "undated_rows": 0, "entries": [e]}
+json.dump({"v": 1, "host_boot_id": "boot-a", "proxy_boot_id": "p", "boot_mono": 900.0,
+           "mono_now": mono, "api_writes_in_flight": 0, "switches": {"1": sw}},
+          open(fix + "/rule_clock.json", "w"))
+json.dump([{"dpid": 1, "flows": {"1": []}}], open(fix + "/entries.json", "w"))
+PY
+}
+widen_decoy() {   # <app> <argv0> -> WIDEN_PID, written to the app's pidfile
+    local _i
+    ( exec -a "$2" sleep 120 ) >/dev/null 2>&1 </dev/null &
+    WIDEN_PID=$!
+    DECOYS="$DECOYS $WIDEN_PID@$2"
+    for _i in {1..300}; do decoy_is "$WIDEN_PID" "$2" && break; sleep 0.1; done
+    echo "$WIDEN_PID" > "$FIX/.test_run/pids/app_$1.pid"
+}
+widen_reset() { rm -f "$FIX/mono.reads" "$FIX/ps.asks"; echo 0 > "$FIX/mono.k"; }
+no_window te; no_window nsr; no_window sim
+
+# Site 1: the report. m0 = 1000.0, m1 = 1000.8, then etimes at 1001.6: 11 for a start at 990.1.
+# m1 - 11 - 1 = 988.8 <= 989.3 = m1 - 11 - 0.5.
+widen_reset; echo 990.1 > "$FIX/true_start"; widen_clock 1000.5 989.3
+widen_decoy te "$LIVE_TE_ARGV"
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE
+$WIDEN_STUBS" te)"
+decoy_stop "$WIDEN_PID" "$LIVE_TE_ARGV"; rm -f "$FIX/.test_run/pids/app_te.pid"
+check "  premise (report): the clock was read at 1000.0 and 1000.8, then etimes at 1001.6" "0 1|2 2" \
+      "$(tr '\n' ' ' < "$FIX/mono.reads" | sed 's/ $//')|$(tr '\n' ' ' < "$FIX/ps.asks" | sed 's/ $//')"
+has   "🔴 report: a rule 0.5 s before (clock - etimes) is inside the live window" \
+      'match={"dl_type": 2048, "nw_dst": "10.0.0.9"} actions=["OUTPUT:4"]  installed' "$OUT"
+
+# Site 2: `ndt apps stop`. The clock at 1000.0, etimes at 1000.8: 11 for a start at 989.3.
+# 1000.0 - 11 - 1 = 988.0 <= 988.5. The report after the stop reads 1000.8 and 1001.6.
+widen_reset; echo 989.3 > "$FIX/true_start"; widen_clock 1001.0 988.5
+widen_decoy te "$LIVE_TE_ARGV"
+OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
+$STUBS
+$P4_FREE
+$WIDEN_STUBS
+app_stop() { rm -f \"\$(app_pidfile \"\$1\")\"; info \"stopped \$1\"; return 0; }
+FX_PLANE=p4
+cmd_apps stop te
+echo \"RC=\$?\"" 2>&1)"
+decoy_stop "$WIDEN_PID" "$LIVE_TE_ARGV"; rm -f "$FIX/.test_run/pids/app_te.pid"
+check "  premise (stop): the clock was read at 1000.0, then etimes at 1000.8" "0|1 1" \
+      "$(head -1 "$FIX/mono.reads")|$(tr '\n' ' ' < "$FIX/ps.asks" | sed 's/ $//')"
+has   "🔴 stop: a rule 0.5 s before (clock - etimes) is inside the window it dated" \
+      'match={"dl_type": 2048, "nw_dst": "10.0.0.9"} actions=["OUTPUT:4"]  installed' "$OUT"
+
+# Site 3: app_stop's clock record (the helper's sim, stopped through its tmux session). The clock
+# at 1000.0, etimes at 1000.8: 11 for a start at 989.3; the stop is verified, then the clock reads
+# 1000.8 for mono_seen.
+widen_reset; echo 989.3 > "$FIX/true_start"
+widen_decoy sim "/nonexistent/NDT-TEST-FIXTURE/simulation_platform_manager"
+OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
+$STUBS
+$WIDEN_STUBS
+pid_is_app() { return 0; }
+app_probe() { APP_STATE=running; APP_LIVE_PIDS=($WIDEN_PID); APP_SESSION_WITHOUT_PROCESS=0; }
+sudo() { return 0; }
+app_wait_stopped() { echo waited >> \"\$REPO/mono.reads\"; return 0; }
+app_stop sim
+echo \"RC=\$?\"" 2>&1)"
+decoy_stop "$WIDEN_PID" "/nonexistent/NDT-TEST-FIXTURE/simulation_platform_manager"
+CLK="$FIX/.test_run/apps/sim.window.clock"
+clk() { sed -n "s/^$1=//p" "$CLK" 2>/dev/null; }
+check "  premise (app_stop): the stop is verified, rc 0"  "0" "$(rc_of "$OUT")"
+check "  premise (app_stop): clock at 1000.0, etimes at 1000.8, the wait, then the clock at 1000.8" \
+      "0 waited 1|1 1" "$(tr '\n' ' ' < "$FIX/mono.reads" | sed 's/ $//')|$(tr '\n' ' ' < "$FIX/ps.asks" | sed 's/ $//')"
+check "🔴 app_stop: a rule 0.5 s before (clock - etimes) is inside its recorded window" "yes" \
+      "$(awk -v s="$(clk mono_start)" 'BEGIN { print (s != "" && s + 0 <= 988.5) ? "yes" : "no: mono_start=" s }')"
+check "🔴 app_stop: the window's end is read once the stop is verified" "1000.800000 1000.800000" \
+      "$(clk mono_seen) $(clk mono_end)"
+check "  app_stop: the record is etimes-sourced, pending, in this boot" "etimes pending boot-a" \
+      "$(clk start_src) $(clk tail) $(clk boot_id)"
+rm -f "$FIX/true_start" "$FIX/mono.k" "$FIX/mono.reads" "$FIX/ps.asks" "$FIX/rule_clock.json"
+no_window sim; no_window te
+mk_entries 300; started_ago te 600
+
+# [Co-developed with claude code -- Adam]
+# The guard: no case above reached a port. Every curl the suite's stubs did not replace is here.
+check "🔴 no case in this suite reached a port (curl guard log is empty)" "" \
+      "$(cat "$FIX/curl_guard.log" 2>/dev/null)"
 
 # --- done ---------------------------------------------------------------------------------
 printf '\nRan %d checks, %d failed\n' "$((PASS+FAIL))" "$FAIL"

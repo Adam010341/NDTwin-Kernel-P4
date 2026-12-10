@@ -237,6 +237,19 @@ repository.
   reports zero` is printed only when at least 5 samples were expected at the sampling rate in force;
   with fewer the line says there were too few packets for sampling to show, and where the rate is
   not known it says so and does not judge. The ratio and the exit code are unchanged. (#155)
+- On a P4 fabric whose switches run NDTwin's own pipeline, `ndt apps orphans`, `ndt apps stop` and
+  `ndt status --check` date each rule from the proxy's `GET /p4/rule_clock` instead of listing every
+  P4 rule as `age=UNKNOWN`. A rule written through the API inside an app's window is listed with its
+  age (`ndt apps orphans` exits 4); a rule the twin's own control plane wrote is not listed, so a
+  fabric with nothing else on it reads `none` (exit 0). A rule the rule clock cannot date stays
+  `age=UNKNOWN` (exit 5) with its reason: among them every route an app rewrote in place, every rule
+  of a switch the proxy could not answer for, and any rule written through the API after an app's
+  recorded stop, because `ndt` does not yet wait for an app's writes to drain (after `ndt apps stop`,
+  or the stop `ndt down` makes, until that app's next start). A window recorded by an older `ndt`, or
+  of an app that ended by itself, is NOT CHECKED. `ndt apps stop` also records each stop's window on
+  the monotonic clock, in `.test_run/apps/<app>.window.clock`. Nothing changes on OVS. Not yet
+  verified on a live fabric. See the user guide, section 4.5, and KNOWN-ISSUES, "On P4, `ndt` cannot
+  date some rules". (#N)
 
 #### Examples
 
