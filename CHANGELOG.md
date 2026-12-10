@@ -334,6 +334,12 @@ repository.
 - The user guide's troubleshooting row for a control-plane wait that runs out, and the entry
   for it below, now state what was run on a live fabric on 2026-12-06, in place of the note
   that it had not been. (#191)
+- The user guide, `doc/KNOWN-ISSUES.md` F-18 and F-19, the API reference, the SDK README and the
+  entries below for #166, #173 and #198 now state what was run on 2026-12-10 on bmv2 (#198's
+  check with no fabric up), in place of the notes that it had not been, or had only been read from
+  the code or estimated. F-19 no longer lists the htb shaper of a package's shaped link as a case:
+  on a converted exercise the edge cannot read above the shaped rate, and a live run did not show
+  the case. (#206)
 
 ### Fixed
 
@@ -570,15 +576,20 @@ repository.
   (`did not converge within <N>s ...` and `starting the kernel anyway: ...`, or
   `control plane never answered ...`); it showed none of it and went on to start the kernel. A
   bring-up that converges prints what it printed before. Run on a live fabric on 2026-12-06 on
-  bmv2 for the `did not converge` case; the `control plane never answered` case and OVS were not.
-  (#166)
+  bmv2 for the `did not converge` case, and on 2026-12-10 on bmv2 for the
+  `control plane never answered` case; OVS was not. (#166)
 - Ctrl-C during `ndt up` with its output piped to a reader that outlived the signal and then
   went away (a pager quit during the rollback) no longer records a rollback that finished as
   incomplete. What the run had started was taken down and the knobs were put back, but `ndt`
   could leave `.test_run/up.unfinished`, so that `ndt status` said an `ndt up` was not verified
   and `ndt status --check` failed, and it could also keep `.test_run/up.target` and write a
   claim note saying `the rollback is INCOMPLETE -- read 'ndt status'`. A line that cannot be
-  written no longer counts as a failed step. Not run on a live fabric. (#173)
+  written no longer counts as a failed step. Run on a live fabric on 2026-12-10 (bmv2,
+  `ndt up p4 4` piped to a reader that quit on the first line of the rollback, Ctrl-C at `[2/3]`,
+  three times): each time `ndt` exited 130 and put the telemetry knob back after the reader had
+  gone, left neither file, wrote no INCOMPLETE claim note, and `ndt status --check` then answered
+  rc 3, `check: COULD NOT CHECK` (no `ndt up` target is recorded), with no problem listed. The OVS
+  plane was not run. (#173)
 - `ndt apps <names>` no longer exits 0 when an app it was asked to start did not start. It
   answered with the last app's status only, so `ndt apps nsr te` exited 0 when `nsr` failed and
   `te` started, and `ndt apps viz` exited 0 when viz did not start, after printing the maven hint.
@@ -690,7 +701,10 @@ repository.
   `ndt status` says so. `ndt apps orphans` says when the processes it lists are ones that `ndt apps stop`
   will not signal. A program that writes a file whose name only begins with the log's, such as `gzip`
   writing `app_viz.log.gz`, is no longer taken for the app by any command. This was found by reading the
-  code and was not seen on a live fabric; the fix was not run on one either. (#198)
+  code and was not seen on a live fabric. On 2026-12-10, with no fabric up, `ndt down --deep` with a
+  listener of the user's own on `:9000` did what it is documented to do: it said the listener was not
+  started by this stack, killed it and exited 0. No reused process ID was produced there, and none of this
+  entry was run on a live fabric. (#198)
 - `ndt down` no longer passes over what an app left running after it ended, and it exits 1 whenever it
   found an app's processes and did not stop them. It looked for an app by its pidfile and its command
   line only. When the visualiser's launcher had ended and its Java programs had not, it neither stopped
