@@ -756,32 +756,38 @@ found rules it could not date (kernel down, flow table unreadable, or on P4 the 
 On a P4 fabric whose switches run NDTwin's own pipeline, `ndt status --check`, `ndt apps orphans` and
 `ndt apps stop` date each rule from the proxy's `GET /p4/rule_clock` (API reference, "When each rule
 was last written"), not from `duration_sec`, which on P4 counts from a rule's first write. A rule the
-twin's own control plane wrote (the bring-up routes, and a route a delete hands back) is not listed. A
+twin's own control plane wrote (the bring-up routes, and the route the proxy puts back for a host after
+an app deletes its own route for it) is not listed. A
 rule an app or an operator wrote through the API inside an app's window is listed with its age, as on
 OVS. A rule is listed as `age=UNKNOWN`, and the row reads `NOT CHECKED`, when:
 
-- the proxy's rule clock does not answer, answers anything but 200, is unreadable, or comes from an
-  older proxy;
-- `ndt` and the proxy are not on the same host in the same boot, their clocks do not agree, or a boot
-  id cannot be read;
+- the proxy's rule clock does not answer, answers anything but 200, is unreadable, or is of a version
+  `ndt` does not read;
+- `ndt` and the proxy are not on the same host in the same boot, their clocks do not agree, a boot id
+  cannot be read, or `ndt` cannot read its own clock;
 - its switch could not be read by the proxy (a busy switch too), is missing from the proxy's answer,
-  runs a package's program, has an incomplete record at the proxy (until a pipeline push to it, or a
-  delete of that entry, ends the doubt), has entries the proxy cannot show, or has entries a replay put
-  back;
-- the proxy holds no write time for it, the outcome of its last write is unknown, or an app package
-  wrote it;
+  runs a program that is not NDTwin's own or has no pipeline record at the proxy, has an incomplete
+  record at the proxy (until a pipeline push to it, or a delete of that entry, ends the doubt), has
+  entries the proxy cannot show, or has entries the proxy wrote back when it re-adopted the switch;
+- the proxy holds no write time for it, the outcome of its last write is unknown, or an app package or
+  a writer `ndt` does not know wrote it;
 - it was rewritten in place inside the window. Every route an app sets for a host is such a rule: it
   replaces the host's bring-up entry;
 - it was written through the API after an app's recorded stop. `ndt` does not yet wait for an app's
-  writes to drain when it stops the app, so after `ndt apps stop`, and after the stop that `ndt down`
-  makes, a rule anyone writes through the API reads `NOT CHECKED` under that app's window until the
-  app's next start.
+  last writes to reach the switches when it stops the app, so after `ndt apps stop`, and after the stop
+  that `ndt down` makes, a rule anyone writes through the API reads `NOT CHECKED` under that app's window
+  until the app's next start.
 
 An app's window is itself `NOT CHECKED` (one unanswered question, and no rule is attributed to it) when
 `ndt` did not record it on the clock the proxy uses: a record written by an older `ndt`, an app that
-ended by itself or was stopped by the lab helper's own command after `ndt` started it, or a start read
-from a file's time. An app the lab helper started and stopped by itself after an `ndt apps stop` is
-answered from that stop's record (KNOWN-ISSUES, "Its window is the old one").
+ended by itself or was stopped by the lab helper's own command after `ndt` started it, a start read
+from a file's time, or a clock record that does not match the window, cannot be read, or has no boot id.
+An app the lab helper started and stopped by itself after an `ndt apps stop` is answered from that
+stop's record (KNOWN-ISSUES, "Its window is the old one"). A window recorded before a reboot is never
+compared with the proxy's times: no rule written through the API is listed under it, and a rule the
+proxy cannot date (no write time, an unknown outcome, an app package's) still reads `age=UNKNOWN` there. The report may also print `P4:` notes where the kernel's table
+differs from the proxy's read or is stale; they are not counted. On P4 these reports read every
+switch's tables through the proxy, so one can take up to 15 seconds when the proxy is slow to answer.
 With no app window, nothing is asked and the row is `none`, as on OVS. This has not yet been verified
 on a live fabric.
 

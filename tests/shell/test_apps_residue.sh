@@ -499,7 +499,7 @@ nc_case "a record whose boot could not be read" "the boot it was recorded in cou
 rec_window te 4400 4990; sed -i 's/^wall_end=.*/wall_end=1/' "$FIX/.test_run/apps/te.window.clock"
 nc_case "a clock record of another stop" "its clock record belongs to another stop"
 no_window te; started_ago te 600
-nc_case "an app that ended by itself (a sealed edge)" "it ended by itself, so its end is a file time"
+nc_case "an app that ended by itself (a sealed edge)" "it ended by itself or was stopped outside ndt, so its end is a file time"
 check "  an app that ended by itself: 'apps orphans' says rc 5"                "5" "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE")")"
 
 # Rule 6: a record from another boot is never compared -- 4700 is inside 4400..4990 by number.
@@ -1232,7 +1232,7 @@ rec_window nsr 4000 4300
 mk_p4 after_a
 OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" nsr te)"
 check "  premise (P4): nsr's window lists it as UNKNOWN" \
-      "1" "$(grep -c 'does not yet wait for writes to drain' <<<"$OUT")"
+      "1" "$(grep -c 'does not yet wait for an app'\''s last writes' <<<"$OUT")"
 check "  premise (P4): te's window lists it as dated" "1" "$(grep -c 'installed 5m00s ago' <<<"$OUT")"
 check "🔴 P4, dated in one window and UNKNOWN in another: 1 dated, 0 undatable" \
       "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \

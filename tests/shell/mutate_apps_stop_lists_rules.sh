@@ -982,7 +982,7 @@ report 'S3: rules 2-4: a question is printed and not counted' "$m" \
 
 # rule 5: a sealed window is compared
 m=$(mutant s4 "$NDT" \
-    '                p4nc="it ended by itself, so its end is a file time"' \
+    '                p4nc="it ended by itself or was stopped outside ndt, so its end is a file time"' \
     '                :')
 report 'S4: rule 5: a sealed window is compared' "$m" \
        '🔴 an app that ended by itself (a sealed edge): NOT CHECKED on P4'

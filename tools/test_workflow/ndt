@@ -13464,7 +13464,7 @@ def suspect_rules(entries, started, now, plane="unknown", until=None):
 #
 # The rule every function below keeps: a rule that cannot be dated correctly is listed as
 # age=UNKNOWN, never left out, and no rule is dated from a stamp that does not mean "when this
-# rule became what it is now". Rule numbers in the comments are the order the checks apply in.
+# rule became what it is now". Rule numbers in the comments name the checks, not their order.
 import hashlib
 
 
@@ -13563,8 +13563,8 @@ def p4_clock(code, text, m0, m1, boot):
         return None, None, "ndt could not read its own monotonic clock"
     mono = body["mono_now"]
     if not (m0 - 1 <= mono <= m1 + 1):
-        return None, None, ("the proxy's clock does not agree with ndt's: its mono_now %.3f is"
-                            " outside %.3f..%.3f" % (mono, m0 - 1, m1 + 1))
+        return None, None, ("the proxy's clock does not agree with ndt's: the proxy's clock reading %.3f"
+                            " is outside %.3f..%.3f" % (mono, m0 - 1, m1 + 1))
     return body, switches, ""
 
 
@@ -13632,8 +13632,8 @@ def _p4_entry_key(d, en):
     return _p4_key("entry", d, en["table"], en.get("priority"), en["match"])
 
 
-P4_TAIL_WHY = ("written after this window closed, and ndt does not yet wait for writes to"
-               " drain when it stops an app")
+P4_TAIL_WHY = ("written after this window closed, and ndt does not yet wait for an app's last"
+               " writes to reach the switches when it stops the app")
 
 
 def p4_entry_verdict(en, win, boot):
@@ -13899,7 +13899,7 @@ RESIDUE_P4_CLOCK=""
 # remedies (`ndt apps stop <name>` versus a hand-written delete_flow_entry).
 # 🔴 An UNDATABLE rule is 5, not 4. "I found a rule I cannot place" is a failure to check, not
 # a finding -- and on P4 every app's route for a host is one (rewritten in place: rule 7c of
-# p4_rule_lines), so calling it residue would make the verb red over every app that set a route
+# p4_entry_verdict), so calling it residue would make the verb red over every app that set a route
 # and teach everyone to ignore it. [Co-developed with claude code -- Adam]
 # 🔴 RESIDUE_UNKNOWABLE is NOT here, and that is deliberate rather than an oversight: a
 # question with no channel to ask it on cannot be answered by anyone at any time, so folding it
@@ -14025,7 +14025,7 @@ residue_report() {
     local -A undated_seen=() dated_seen=() w_occ=()
     # [Co-developed with claude code -- Adam]
     # The P4 plane counts by the rule clock's identity of a rule, not by its line (rule 8 in
-    # p4_rule_lines): one rule's age=UNKNOWN reason differs from window to window, so its lines
+    # p4_window_lines and below the loop): one rule's age=UNKNOWN reason differs from window to window, so its lines
     # do. A rule dated under any window counts as dated; one UNKNOWN everywhere as undatable.
     local wsrc wclk key p4m0="" p4m1="" p4boot="" p4ctx="" p4pre="" p4w="" p4nc="" p4_said=""
     local -A p4_dated=() p4_unk=() dmono=()
@@ -14353,7 +14353,7 @@ residue_report() {
         p4w=""; p4nc=""
         if [[ $plane == p4 ]]; then
             if [[ -n "$wwhy" ]]; then
-                p4nc="it ended by itself, so its end is a file time"
+                p4nc="it ended by itself or was stopped outside ndt, so its end is a file time"
             elif [[ "$wsrc" == rec ]]; then
                 wclk="$(app_window_clock_read "$a" "$started" "$wend")"
                 if [[ "$wclk" == rec\ * ]]; then p4w="$wclk"; else p4nc="${wclk#nc }"; fi
@@ -16650,25 +16650,29 @@ usage: ndt <command>
                     (GET /p4/rule_clock on :8081), on NDTwin's own pipeline. A
                     rule the twin's own control plane wrote is not listed. A rule
                     is listed with age=UNKNOWN (exit 5) when: the rule clock is
-                    missing, unreadable or from an older proxy; ndt and the proxy
-                    are on another boot or clock, or a boot id cannot be read; its
-                    switch could not be read by the proxy (a busy switch too), is
-                    missing from its answer, runs a package's program, has a record
-                    that is incomplete (until a pipeline push or a delete of that
-                    entry), has entries the proxy cannot show, or has entries a
-                    replay put back; the proxy holds no write time for it, the
-                    outcome of its last write is unknown, or an app package wrote
-                    it; it was rewritten in place inside the window (every route an
-                    app sets for a host is); it is an API write after an app's
-                    recorded stop: ndt does not yet wait for writes to drain, so
+                    missing, unreadable or of a version ndt does not read; ndt and
+                    the proxy are on another boot or clock, a boot id cannot be
+                    read, or ndt cannot read its own clock; its switch could not
+                    be read by the proxy (a busy switch too), is missing from its
+                    answer, runs a program that is not NDTwin's own or has no
+                    pipeline record at the proxy, has a record that is incomplete
+                    (until a pipeline push or a delete of that entry), has entries
+                    the proxy cannot show, or has entries the proxy wrote back when
+                    it re-adopted the switch; the proxy holds no write time for it,
+                    the outcome of its last write is unknown, or an app package or
+                    a writer ndt does not know wrote it; it was rewritten in place
+                    inside the window (every route an app sets for a host is); it
+                    is an API write after an app's recorded stop: ndt does not yet
+                    wait for an app's last writes to reach the switches, so
                     after a stop (also the one 'ndt down' does) any later API write
                     reads NOT CHECKED against that app until its next start. A
                     window ndt did not record on its own clock is NOT CHECKED, one
                     question and no rule attributed: written by an older ndt, an app
                     that ended by itself or was stopped by the lab helper's own
-                    command after ndt started it, a start read from a file time.
-                    With no app window nothing is asked. Not yet verified on a
-                    live fabric.
+                    command after ndt started it, a start read from a file time, or
+                    a clock record that does not match the window, cannot be read,
+                    or has no boot id. With no app window nothing is asked. Not yet
+                    verified on a live fabric.
                   ndt apps trim [names|all]  -- bound a running app's log
                     (viz wrote 875 MB in 1h54m; the app keeps running)
   ntg [cli|custom_command]  which prompt the topology hands control to

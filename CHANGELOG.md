@@ -244,10 +244,10 @@ repository.
   fabric with nothing else on it reads `none` (exit 0). A rule the rule clock cannot date stays
   `age=UNKNOWN` (exit 5) with its reason: among them every route an app rewrote in place, every rule
   of a switch the proxy could not answer for, and any rule written through the API after an app's
-  recorded stop, because `ndt` does not yet wait for an app's writes to drain (after `ndt apps stop`,
+  recorded stop, because `ndt` does not yet wait for an app's last writes to reach the switches (after `ndt apps stop`,
   or the stop `ndt down` makes, until that app's next start). A window recorded by an older `ndt`, or
   of an app that ended by itself, is NOT CHECKED. `ndt apps stop` also records each stop's window on
-  the monotonic clock, in `.test_run/apps/<app>.window.clock`. Nothing changes on OVS. Not yet
+  the monotonic clock, in `.test_run/apps/<app>.window.clock`. Reports on OVS are unchanged. Not yet
   verified on a live fabric. See the user guide, section 4.5, and KNOWN-ISSUES, "On P4, `ndt` cannot
   date some rules". (#N)
 
