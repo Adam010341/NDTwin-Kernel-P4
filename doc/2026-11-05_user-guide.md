@@ -998,12 +998,15 @@ rule clock; when the dispatcher's count of finished writes stayed the same and t
 progress, it prints `the stopped apps' last writes have finished` (`the stopped app's` for one app), or,
 when only some apps' writes were seen to finish, `the last writes of <apps> have finished`. Otherwise it
 tries again while a whole attempt still fits in the 35 seconds, and then prints `could not see the last
-writes of <apps> finish (<why>)`, as it does when the kernel or the proxy does not answer; when the first
-read of the kernel cannot be used, it does so at once. For an app one of whose channels could not look for
+writes of <apps> finish (<why>)`. It prints the same at once, without trying again, when an answer of the
+kernel or the proxy cannot be used (no answer, an error, a body it cannot read, another kernel, host or
+boot, a clock that disagrees with `ndt`'s), or when the pause between two reads was cut short. For an app one of whose channels could not look for
 its processes it prints `could not tell that <apps> had stopped writing`. It records which in the app's
 clock record (`.test_run/apps/<app>.window.clock`, `tail=closed` or `tail=open`), and the reports above
-read it (4.5); interrupting the wait leaves the records as they were. When the kernel answers, such a stop
-takes at least 10 seconds longer on P4, also on an idle fabric. The exit code does not change, and
+read it (4.5); interrupting the wait leaves the records as they were. The recorded window ends when the
+wait ended, so a rule written through the API during the wait is listed under the stopped app, whether the
+window was closed or left open. When the kernel's flow dispatcher status can be read, such a stop takes at
+least 10 seconds longer on P4, also on an idle fabric. The exit code does not change, and
 `ndt down` does not wait. Not yet verified on a live fabric. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
 app and is neither counted nor stopped (one that is itself a Python or shell program is not told apart). If
 `TE_PY` or `NTG_PY` names an interpreter whose file is not called `python...` or `pypy...`, `ndt` recognises

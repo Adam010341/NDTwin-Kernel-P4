@@ -1323,11 +1323,9 @@ report 'T16: wait: a record replaced during the wait is rewritten' "$m" \
 
 # wait: the rule clock is read before the second status read
 m=$(mutant t17 "$NDT" \
-    '        stop_wait_pause "$STOP_WAIT_GAP"
-        c1="$(stop_tail_status)"' \
+    '        pa="$(mono_boot_read)"; pa="${pa%% *}"' \
     '        r="$(proxy_rule_clock 1)"
-        stop_wait_pause "$STOP_WAIT_GAP"
-        c1="$(stop_tail_status)"')
+        pa="$(mono_boot_read)"; pa="${pa%% *}"')
 report 'T17: wait: the rule clock is read before the second status read' "$m" \
        '🔴 idle: the second status read comes before the rule clock'
 
@@ -1337,6 +1335,54 @@ m=$(mutant t18 "$NDT" \
     'if False:')
 report 'T18: wait: a stopped dispatcher is not named as the reason' "$m" \
        '  dispatcher stopped: it says so'
+
+# [Co-developed with claude code -- Adam] The measured gap, the record checked after it is written, a limit
+# below 1 s, the kernel's start time, and a closed window's end.
+# wait: the time the pause took is not measured
+m=$(mutant t19 "$NDT" \
+    '        awk -v a="$pa" -v b="$pb" -v g="$STOP_WAIT_GAP" '\''BEGIN { exit !(b - a >= g) }'\'' \
+            || { STOP_TAIL_WHY="the pause between two reads was cut short"; break; }' \
+    '        :')
+report 'T19: wait: the time the pause took is not measured' "$m" \
+       '🔴 a pause cut short (FX_PAUSE_ADV=4): open, and no rule clock read in the wait'
+
+# wait: a pause that failed is not noticed
+m=$(mutant t20 "$NDT" \
+    '        stop_wait_pause "$STOP_WAIT_GAP" || { STOP_TAIL_WHY="the pause between two reads was cut short"; break; }' \
+    '        stop_wait_pause "$STOP_WAIT_GAP"')
+report 'T20: wait: a pause that failed is not noticed' "$m" \
+       '🔴 a pause cut short (FX_PAUSE_RC=1): open, and no rule clock read in the wait'
+
+# wait: what awk wrote is not checked against the record chosen
+m=$(mutant t21 "$NDT" \
+    '        && [[ "$(stop_tail_key "$tmp")" == "$4 ${2#* }" ]] \
+' \
+    '')
+report 'T21: wait: what awk wrote is not checked against the record chosen' "$m" \
+       '🔴 a record replaced between the key check and the rewrite is left byte for byte'
+
+# proxy_rule_clock hands curl a limit below 1 s (no limit at all)
+m=$(mutant t22 "$NDT" \
+    '    [[ "$lim" =~ ^[0-9]+$ ]] && (( 10#$lim >= 1 )) || { printf '\''\n000'\''; return 0; }' \
+    '    :')
+report 'T22: proxy_rule_clock hands curl a limit below 1 s (no limit at all)' "$m" \
+       '🔴 a rule-clock limit below 1 s or not whole is no answer'
+
+# wait: the kernel is compared by its pid only
+m=$(mutant t23 "$NDT" \
+    '        pid="$(kernel_pid_now)" && [[ "$pid" == "$pid0" ]] \' \
+    '        pid="$(kernel_pid_now)" && [[ "${pid%% *}" == "${pid0%% *}" ]] \')
+report 'T23: wait: the kernel is compared by its pid only' "$m" \
+       '🔴 the same kernel pid with another start time: open'
+
+# wait: a window is closed without its end
+m=$(mutant t24 "$NDT" \
+    '            [[ "$m1" =~ ^[0-9]+(\.[0-9]+)?$ && "$STOP_TAIL_END" == "$m1" ]] \
+                || { STOP_TAIL_WHY="ndt could not read its own clock"; break; }
+' \
+    '')
+report 'T24: wait: a window is closed without its end' "$m" \
+       '🔴 an end that is not ndt'\''s clock reading: open'
 
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.

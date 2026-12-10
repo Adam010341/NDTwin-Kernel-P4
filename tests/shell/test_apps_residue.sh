@@ -1803,13 +1803,17 @@ PY
 WAIT_STUBS='
 wadd() { awk -v c="$(cat "$REPO/w.clock")" -v d="$1" '"'"'BEGIN { printf "%.6f\n", c + d }'"'"' > "$REPO/w.clock.n"; mv "$REPO/w.clock.n" "$REPO/w.clock"; }
 wpop() { local f="$REPO/$1" l; [[ -s "$f" ]] || return 1; l="$(head -1 "$f")"; (( $(wc -l < "$f") > 1 )) && sed -i 1d "$f"; echo "$l"; }
-mono_boot_read() { echo "$(cat "$REPO/w.clock") $(cat "$REPO/w.boot" 2>/dev/null || echo boot-a)"; }
+mono_boot_read() { echo "$(cat "$REPO/w.clocktext" 2>/dev/null || cat "$REPO/w.clock") $(cat "$REPO/w.boot" 2>/dev/null || echo boot-a)"; }
+eval "wait_seam_pst() $(declare -f proc_start_ticks | tail -n +2)"
+proc_start_ticks() { if [[ -f "$REPO/w.ticks" ]]; then cat "$REPO/w.ticks"; else wait_seam_pst "$@"; fi; }
+eval "wait_seam_stk() $(declare -f stop_tail_key | tail -n +2)"
+stop_tail_key() { wait_seam_stk "$@"; [[ -n "${FX_ON_KEY:-}" ]] && eval "$FX_ON_KEY"; return 0; }
 sleep() { echo "sleep $*" >> "$REPO/w.sleep"; }
 stop_wait_pause() {
-    echo "pause $1" >> "$REPO/w.log"; wadd "$1"
+    echo "pause $1" >> "$REPO/w.log"; wadd "${FX_PAUSE_ADV:-$1}"
     [[ -n "${FX_ON_PAUSE:-}" ]] && eval "$FX_ON_PAUSE"
     [[ "${FX_PAUSE_TERM:-0}" == 1 ]] && kill -TERM $$
-    return 0
+    return "${FX_PAUSE_RC:-0}"
 }
 dispatch_status_read() {
     local l; l="$(wpop w.status)" || l="000 -"
@@ -1847,7 +1851,8 @@ app_stop() {
     esac
 }'
 wait_reset() {   # fresh clock at 5000, no records, a live kernel pid
-    rm -f "$FIX/w.log" "$FIX/w.sleep" "$FIX/w.status" "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause"
+    rm -f "$FIX/w.log" "$FIX/w.sleep" "$FIX/w.status" "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" \
+          "$FIX/w.clocktext" "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped"
     echo 5000.000000 > "$FIX/w.clock"
     no_window te; no_window nsr; no_window sim
     echo "$$" > "$FIX/.test_run/pids/kernel.pid"
@@ -1993,7 +1998,8 @@ wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_KERNEL_UP=0 wait_stop te)"
 check "🔴 :8000 closed: open, no pause and no read"        "open|" "$(wclk te tail)|$(wcalls)"
 has   "  :8000 closed: it says why"                       "$WCOULD (the kernel is not up (:8000 closed))" "$OUT"
-# Kernel identity: equal counts across a changed pid, and a pid file that names no live process.
+# Kernel identity: equal counts across a changed pid, or the same pid with another start time; and a pid
+# file that is missing, names a process that has ended, or holds no pid.
 wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_ON_STATUS='(( $(grep -c ^status "$REPO/w.log") == 2 )) && echo $$ > "$REPO/.test_run/pids/kernel.pid"' wait_stop te)"
 check "🔴 equal counts across a changed kernel pid: open" "open" "$(wclk te tail)"
@@ -2001,6 +2007,48 @@ has   "  changed kernel pid: it says so"                  "the kernel's process 
 wait_reset; wstatus 7 7; wproxy "200 0"; rm -f "$FIX/.test_run/pids/kernel.pid"
 OUT="$(FX_PLANE=p4 wait_stop te)"
 check "🔴 no kernel pid file: open, no pause"              "open|" "$(wclk te tail)|$(wpauses)"
+true & DEADPID=$!; wait "$DEADPID"
+for content in "$DEADPID" "not-a-pid"; do
+    wait_reset; wstatus 7 7; wproxy "200 0"; echo "$content" > "$FIX/.test_run/pids/kernel.pid"
+    OUT="$(FX_PLANE=p4 wait_stop te)"
+    check "🔴 a kernel pid file naming ${content/$DEADPID/a process that has ended}: open, no pause" "open|" \
+          "$(wclk te tail)|$(wpauses)"
+done
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_STATUS='(( $(grep -c ^status "$REPO/w.log") == 2 )) && echo 12345 > "$REPO/w.ticks"' wait_stop te)"
+check "🔴 the same kernel pid with another start time: open" "open" "$(wclk te tail)"
+has   "  another start time: it says so"                 "the kernel's process changed or ended during the wait" "$OUT"
+# The gap is measured: a pause that returns early, or fails, ends the wait open, before the rule clock.
+for how in "FX_PAUSE_ADV=4" "FX_PAUSE_RC=1"; do
+    wait_reset; wstatus 7 7; wproxy "200 0"
+    OUT="$(export "$how"; FX_PLANE=p4 wait_stop te)"
+    check "🔴 a pause cut short ($how): open, and no rule clock read in the wait" "open|" \
+          "$(wclk te tail)|$(awk '$1 == "rc" && $2 != "default"' "$FIX/w.log")"
+    has   "  a pause cut short ($how): it says so"         "the pause between two reads was cut short" "$OUT"
+done
+# Closed needs its end: a clock reading python accepts and ndt's own check does not.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_RC='echo 1e4 > "$REPO/w.clocktext"' wait_stop te)"
+check "🔴 an end that is not ndt's clock reading: open"   "open" "$(wclk te tail)"
+has   "  an unreadable end: it says so"                   "ndt could not read its own clock" "$OUT"
+# The record rewritten is the record checked: replaced between the key check and the rewrite.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_KEY='if [[ "$1" == */te.window.clock ]]; then n=$(( $(cat "$REPO/key.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$REPO/key.n"; (( n == 2 )) && sed -i "s/^mono_seen=.*/mono_seen=5000.500000/" "$1" && cp "$1" "$REPO/te.swapped"; fi' wait_stop te)"
+check "  premise (swap): the record was replaced at the rewrite's key check" "2" "$(cat "$FIX/key.n" 2>/dev/null)"
+check "🔴 a record replaced between the key check and the rewrite is left byte for byte" "same" \
+      "$(cmp -s "$FIX/te.swapped" "$FIX/.test_run/apps/te.window.clock" && echo same || echo changed)"
+has   "  replaced at the rewrite: it says so"             "the clock record of te could not be rewritten, or changed during the wait" "$OUT"
+check "  replaced at the rewrite: no file is left beside it" "" \
+      "$(ls "$FIX/.test_run/apps/" | grep -v '\.window$\|\.window\.clock$')"
+# A rule-clock limit below 1 s never reaches curl (curl reads --max-time 0 as no limit).
+B6OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
+curl() { echo \"curl \$*\" >> '$FIX/b6.curl'; return 7; }
+for l in 0 00 -1 1.5 x; do r=\"\$(proxy_rule_clock \$l)\"; printf '%s=%s ' \"\$l\" \"\${r//\$'\\n'/}\"; done
+proxy_rule_clock 2 >/dev/null" 2>&1)"
+check "🔴 a rule-clock limit below 1 s or not whole is no answer" "0=000 00=000 -1=000 1.5=000 x=000" "$(sed 's/ $//' <<<"$B6OUT")"
+check "🔴 and never reaches curl; a limit of 2 does"      "1 --max-time 2" \
+      "$(wc -l < "$FIX/b6.curl" | tr -d ' ') $(grep -o -- '--max-time [0-9]*' "$FIX/b6.curl")"
+rm -f "$FIX/b6.curl"
 # The rule clock unusable (rule 3 of the report): open at once.
 for spec in "503 0|answered HTTP 503" "200 0 v=2|of a version ndt does not read" \
             "200 0 host=boot-b|the proxy is not on this host in this boot" \
@@ -2049,7 +2097,7 @@ wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_ON_PAUSE='sed -i "s/^mono_seen=.*/mono_seen=5000.500000/" "$REPO/.test_run/apps/te.window.clock"' wait_stop te)"
 check "🔴 a record replaced during the wait is left as it is" "pending 5000.000000 5000.500000" \
       "$(wtail te) $(wclk te mono_seen)"
-has   "  a record replaced during the wait: it says so"   "the clock record of te changed during the wait, so it was left as it is" "$OUT"
+has   "  a record replaced during the wait: it says so"   "the clock record of te could not be rewritten, or changed during the wait, so it was left as it is" "$OUT"
 wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_ON_PAUSE='rm -f "$REPO/.test_run/apps/te.window.clock"' wait_stop te)"
 check "🔴 a record removed during the wait is not recreated" "absent" \
@@ -2084,7 +2132,8 @@ has   "  and the gap"                                      "takes at least 10 s 
 check "  the real pause was never reached in this section" "" "$(cat "$FIX/w.sleep" 2>/dev/null)"
 no_window te; no_window nsr; no_window sim
 rm -f "$FIX/.test_run/pids/kernel.pid" "$FIX/rule_clock.json" "$FIX/w.clock" "$FIX/w.log" "$FIX/w.status" \
-      "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" "$FIX/te.before" "$FIX/sim.before"
+      "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" "$FIX/te.before" "$FIX/sim.before" "$FIX/w.clocktext" \
+      "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped"
 mk_entries 300; started_ago te 600
 
 # [Co-developed with claude code -- Adam]

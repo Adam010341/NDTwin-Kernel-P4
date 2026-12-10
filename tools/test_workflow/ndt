@@ -13187,7 +13187,11 @@ http_get_flow_entries() {
 # A request that runs out of time is no answer, and the report then dates no P4 rule.
 PROXY_RULE_CLOCK_MAX_TIME=15
 proxy_rule_clock() {
-    curl -s --max-time "${1:-$PROXY_RULE_CLOCK_MAX_TIME}" -w '\n%{http_code}' \
+    local lim="${1:-$PROXY_RULE_CLOCK_MAX_TIME}"
+    # [Co-developed with claude code -- Adam] curl reads --max-time 0 as no limit at all: a limit
+    # that is not a whole number of at least 1 s is no answer, and curl is not called.
+    [[ "$lim" =~ ^[0-9]+$ ]] && (( 10#$lim >= 1 )) || { printf '\n000'; return 0; }
+    curl -s --max-time "$lim" -w '\n%{http_code}' \
         http://localhost:8081/p4/rule_clock 2>/dev/null
 }
 
@@ -13267,13 +13271,21 @@ dispatch_status_read() {
 # stop_wait_pause <seconds> -- the pause between two reads of the dispatcher's status.
 stop_wait_pause() { sleep "$1"; }
 
-# kernel_pid_now -- the pid in .test_run/pids/kernel.pid while that process is alive, or rc 1.
+# kernel_pid_now -- "<pid> <start time>" of the process .test_run/pids/kernel.pid names, while it is
+# alive, or rc 1.
+#
+# [Co-developed with claude code -- Adam]
+# The file holds the pid of stack.sh's supervisor of the kernel, which does not restart its child:
+# while that process lives, so does the kernel it started. Its start time (field 22 of
+# /proc/<pid>/stat, proc_start_ticks) goes with the pid, so a number used again by another process
+# is not the same kernel.
 kernel_pid_now() {
-    local f="$REPO/.test_run/pids/kernel.pid" p
+    local f="$REPO/.test_run/pids/kernel.pid" p t
     [[ -f "$f" && ! -L "$f" ]] || return 1
     p="$(head -1 "$f" 2>/dev/null)"
     pid_alive "$p" || return 1
-    echo "$p"
+    t="$(proc_start_ticks "$p")" || return 1
+    echo "$p $t"
 }
 
 # stop_tail_status -- one read of the dispatcher's status: "ok <counters.dispatched>", or
@@ -13351,7 +13363,7 @@ stop_tail_left() {
 # stop_tail_wait <boot of the records> -- the wait described above. Sets STOP_TAIL (closed|open),
 # STOP_TAIL_END (the mono_end to record; empty: keep the record's own) and STOP_TAIL_WHY (open).
 stop_tail_wait() {
-    local rboot="$1" t0 left lim pid0 pid c0 c1 r code m0 m1 mb p attempt=0 busy=""
+    local rboot="$1" t0 left lim pid0 pid c0 c1 r code m0 m1 mb p pa pb attempt=0 busy=""
     STOP_TAIL=open; STOP_TAIL_END=""; STOP_TAIL_WHY=""
     t0="$(mono_boot_read)"; t0="${t0%% *}"
     if ! [[ "$t0" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then STOP_TAIL_WHY="ndt could not read its own clock"; return 0; fi
@@ -13368,7 +13380,16 @@ stop_tail_wait() {
             STOP_TAIL_WHY="${busy:-ndt had not yet seen the kernel and the proxy both idle within ${STOP_WAIT_BUDGET} s}"; break
         fi
         attempt=$(( attempt + 1 ))
-        stop_wait_pause "$STOP_WAIT_GAP"
+        # [Co-developed with claude code -- Adam] The gap is measured on ndt's own clock, not assumed:
+        # a pause that fails or returns early leaves a pair of reads whose equal counts prove nothing.
+        pa="$(mono_boot_read)"; pa="${pa%% *}"
+        stop_wait_pause "$STOP_WAIT_GAP" || { STOP_TAIL_WHY="the pause between two reads was cut short"; break; }
+        pb="$(mono_boot_read)"; pb="${pb%% *}"
+        if ! [[ "$pa" =~ ^[0-9]+(\.[0-9]+)?$ && "$pb" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            STOP_TAIL_WHY="ndt could not read its own clock"; break
+        fi
+        awk -v a="$pa" -v b="$pb" -v g="$STOP_WAIT_GAP" 'BEGIN { exit !(b - a >= g) }' \
+            || { STOP_TAIL_WHY="the pause between two reads was cut short"; break; }
         c1="$(stop_tail_status)"
         [[ "$c1" == ok\ * ]] || { STOP_TAIL_WHY="${c1#no }"; break; }
         pid="$(kernel_pid_now)" && [[ "$pid" == "$pid0" ]] \
@@ -13388,6 +13409,9 @@ stop_tail_wait() {
         p="$(printf '%s' "$r" | stop_tail_proxy "$code" "$m0" "$m1" "$mb" "$rboot")"
         [[ "$p" == ok\ * ]] || { STOP_TAIL_WHY="${p#no }"; break; }
         if [[ "$p" == "ok 0" ]]; then
+            # [Co-developed with claude code -- Adam] Closed needs its end: this attempt's m1.
+            [[ "$m1" =~ ^[0-9]+(\.[0-9]+)?$ && "$STOP_TAIL_END" == "$m1" ]] \
+                || { STOP_TAIL_WHY="ndt could not read its own clock"; break; }
             STOP_TAIL=closed; STOP_TAIL_WHY=""; return 0
         fi
         busy="the proxy still had ${p#ok } write(s) in progress when the ${STOP_WAIT_BUDGET} s ran out"; c0="$c1"
@@ -13420,10 +13444,16 @@ stop_tail_rewrite() {
     f="$(app_windowclockfile "$1")"
     [[ -f "$f" && ! -L "$f" ]] && [[ "$(stop_tail_key "$f")" == "$2" ]] || return 1
     tmp="$(mktemp "$f.XXXXXX" 2>/dev/null)" || return 1
+    # [Co-developed with claude code -- Adam] awk reads the file again, so what it wrote is checked
+    # too: the key chosen with only the tail changed, and the end handed in. A record replaced
+    # between the two reads is left as it is.
     if awk -v end="$3" -v tail="$4" '
         /^mono_end=/ && end != "" { print "mono_end=" end; next }
         /^tail=/                  { print "tail=" tail; next }
-                                  { print }' "$f" >"$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null; then
+                                  { print }' "$f" >"$tmp" 2>/dev/null \
+        && [[ "$(stop_tail_key "$tmp")" == "$4 ${2#* }" ]] \
+        && { [[ -z "$3" ]] || [[ "$(sed -n 's/^mono_end=//p' "$tmp" | tail -1)" == "$3" ]]; } \
+        && mv -f "$tmp" "$f" 2>/dev/null; then
         return 0
     fi
     rm -f "$tmp"; return 1
@@ -13481,7 +13511,7 @@ stop_tail_close() {
             warn "could not see the last writes of ${open[*]} finish ($STOP_TAIL_WHY): rules written through the API after this stop read NOT CHECKED until $its next start"
         fi
     fi
-    (( ${#kept[@]} == 0 )) || warn "the clock record of ${kept[*]} changed during the wait, so it was left as it is; a rule written after this stop reads NOT CHECKED, as before"
+    (( ${#kept[@]} == 0 )) || warn "the clock record of ${kept[*]} could not be rewritten, or changed during the wait, so it was left as it is; a rule written after this stop reads NOT CHECKED, as before"
     return 0
 }
 
@@ -16892,9 +16922,9 @@ usage: ndt <command>
                     On P4, once it has stopped an app, it waits at most ${STOP_WAIT_BUDGET} s
                     for the kernel and the proxy to finish the stopped apps' writes,
                     and when it waits it says whether it saw them finish. When the
-                    kernel answers, such a stop takes at least ${STOP_WAIT_GAP} s longer,
-                    also on an idle fabric. The exit code does not change. Not yet
-                    verified on a live fabric.
+                    kernel's flow dispatcher status can be read, such a stop takes at
+                    least ${STOP_WAIT_GAP} s longer, also on an idle fabric. The exit
+                    code does not change. Not yet verified on a live fabric.
                     A program that only has the file of nsr, viz or te open (an
                     editor, a pager) is not the app, for any command. One that is
                     itself a Python or shell program cannot be told apart.

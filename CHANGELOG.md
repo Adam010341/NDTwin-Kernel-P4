@@ -259,9 +259,10 @@ repository.
   or boot, a clock that disagrees with `ndt`'s); the kernel's flow dispatcher said it was not running; the
   kernel's process ended or changed during the wait, or no live kernel was recorded; `ndt` could not read
   its own clock or boot id; a channel could not look for the app's processes; the app's clock record
-  changed during the wait (it is left pending); or the wait was interrupted. When the kernel answers,
-  such a stop takes at least 10 s longer on P4, also on an idle fabric; its exit code does not change,
-  OVS output does not change, and `ndt down` does not wait. Not yet verified on a live fabric. See the user guide, section 4.8, and KNOWN-ISSUES,
+  changed during the wait (it is left pending); or the wait was interrupted. When the kernel's flow
+  dispatcher status can be read, such a stop takes at least 10 s longer on P4, also on an idle fabric;
+  its exit code does not change, OVS output does not change, and `ndt down` does not wait. Not yet
+  verified on a live fabric. See the user guide, section 4.8, and KNOWN-ISSUES,
   "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
   (#N)
 

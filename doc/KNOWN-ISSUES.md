@@ -904,11 +904,15 @@ Not yet verified on a live fabric.
 **Why.** `ndt` reads the kernel's count of finished flow writes twice, 10 seconds apart, and the
 proxy's count of writes in progress, and takes the same count and 0 as "nothing more is coming". A
 request that the kernel or the proxy has received and not yet started is in neither count, and the
-intent translator writes to the proxy without going through the flow dispatcher. Neither the kernel
-nor the proxy reports such requests, so nothing bounds how late they can land.
+intent translator and the kernel's relay of `POST /ndt/p4/table_entry` write to the proxy without going
+through the flow dispatcher. Neither the kernel nor the proxy reports such requests, so nothing bounds
+how late they can land. After a closed window, a rule the app wrote that someone rewrites later is no
+longer listed under the app either: what is on the switch is then the later write.
 
 **What `ndt` does see.** A write whose outcome the proxy does not know (it may have landed) still
-reads `age=UNKNOWN` under every window, as before. A stop that could not see the writes finish says
+reads `age=UNKNOWN` under every window, as before. The recorded window ends when the wait ended, so a rule written
+through the API during the wait is listed under the stopped app, whether the window was closed or left
+open. A stop that could not see the writes finish says
 so, and then later writes read `NOT CHECKED` under the app's window ("On P4, `ndt` cannot date some
 rules", under Limitations).
 
