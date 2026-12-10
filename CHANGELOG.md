@@ -264,7 +264,7 @@ repository.
   its exit code does not change, OVS output does not change, and `ndt down` does not wait. Not yet
   verified on a live fabric. See the user guide, section 4.8, and KNOWN-ISSUES,
   "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
-  (#N)
+  (#210)
 
 #### Examples
 
