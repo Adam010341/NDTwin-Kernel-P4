@@ -258,6 +258,10 @@ proxy_rule_clock() {
 }
 proxy_switch_state() { cat "$REPO/switch_state.json" 2>/dev/null; }
 curl() { echo "curl $*" >> "$REPO/curl_guard.log"; return 7; }
+# [Co-developed with claude code -- Adam] On P4, ndt apps stop reads the status of the kernel
+# dispatcher and pauses between two reads; neither may happen in this suite: both log to the guard.
+dispatch_status_read() { echo "dispatch_status_read" >> "$REPO/curl_guard.log"; printf "\n000"; }
+stop_wait_pause() { echo "stop_wait_pause $*" >> "$REPO/curl_guard.log"; }
 '
 inner() {   # inner <shell code> -- run it with ndt sourced and the seam in place
     bash -c "source '$NDT' >/dev/null 2>&1

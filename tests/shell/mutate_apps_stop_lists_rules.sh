@@ -2,7 +2,8 @@
 #
 # Mutation gate for tests/shell/test_apps_residue.sh and tests/python/test_app_residue_rules.py
 # (FIXED-ISSUES G-12), with tests/shell/test_ndt_status_residue_row.sh and, for the P4 clock
-# record a stop writes, tests/shell/test_ndt_helper_apps_window.sh.
+# record a stop writes, tests/shell/test_ndt_helper_apps_window.sh. The T mutations are the wait
+# `ndt apps stop` makes on P4 before it closes a stopped app's clock record.
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -1199,6 +1200,143 @@ m=$(mutant s13 "$NDT" \
 report 'S13: a premise that printed nothing is not counted' "$m" \
        '🔴 a premise that printed nothing: one question'
 
+
+# [Co-developed with claude code -- Adam]
+# On P4, `ndt apps stop` waits for the stopped apps' last writes and records what it saw
+# (stop_tail_close): each mutation below breaks one rule of that wait, in test_apps_residue.sh 5V.
+# wait: mono_end is the clock read before the rule clock answered
+m=$(mutant t1 "$NDT" \
+    '        [[ "$m1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && STOP_TAIL_END="$m1"' \
+    '        [[ "$m1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && STOP_TAIL_END="$m0"')
+report 'T1: wait: mono_end is the clock read before the rule clock answered' "$m" \
+       '🔴 all idle: mono_end is ndt'\''s clock read after the rule clock answered'
+
+# wait: the proxy's writes in progress are not checked
+m=$(mutant t2 "$NDT" \
+    '        if [[ "$p" == "ok 0" ]]; then' \
+    '        if [[ "$p" == ok\ * ]]; then')
+report 'T2: wait: the proxy'\''s writes in progress are not checked' "$m" \
+       '🔴 in flight 1 every time: open'
+
+# wait: out of attempts reads as closed
+m=$(mutant t3 "$NDT" \
+    '            STOP_TAIL_WHY="$busy when the ${STOP_WAIT_BUDGET} s ran out"; break
+        fi' \
+    '            STOP_TAIL=closed; break
+        fi')
+report 'T3: wait: out of attempts reads as closed' "$m" \
+       '🔴 dispatched moving on every pair: open'
+
+# wait: no gap between the two status reads (D = 0)
+m=$(mutant t4 "$NDT" \
+    '        stop_wait_pause "$STOP_WAIT_GAP"' \
+    '        stop_wait_pause 0')
+report 'T4: wait: no gap between the two status reads (D = 0)' "$m" \
+       '🔴 dispatched moving: three pauses of 10 s'
+
+# wait: an attempt starts that cannot finish inside the budget
+m=$(mutant t5 "$NDT" \
+    '        if (( attempt >= STOP_WAIT_BUDGET / STOP_WAIT_GAP || left < STOP_WAIT_GAP + DISPATCH_STATUS_MAX_TIME + 1 )); then' \
+    '        if (( attempt >= STOP_WAIT_BUDGET / STOP_WAIT_GAP )); then')
+report 'T5: wait: an attempt starts that cannot finish inside the budget' "$m" \
+       '🔴 an attempt that cannot finish inside the budget is not started'
+
+# wait: the rule clock read gets its full 15 s whatever is left
+m=$(mutant t6 "$NDT" \
+    '        r="$(proxy_rule_clock "$lim")"' \
+    '        r="$(proxy_rule_clock)"')
+report 'T6: wait: the rule clock read gets its full 15 s whatever is left' "$m" \
+       '🔴 the rule clock gets what is left of the budget, at most 15 s'
+
+# wait: a rule clock with no in-flight count reads as 0
+m=$(mutant t7 "$NDT" \
+    'n = b.get("api_writes_in_flight")' \
+    'n = b.get("api_writes_in_flight", 0)')
+report 'T7: wait: a rule clock with no in-flight count reads as 0' "$m" \
+       '🔴 in flight absent: open'
+
+# wait: the rule clock's boot is not checked
+m=$(mutant t8 "$NDT" \
+    'if b.get("host_boot_id") != boot:' \
+    'if False:')
+report 'T8: wait: the rule clock'\''s boot is not checked' "$m" \
+       '🔴 rule clock from another boot: open'
+
+# wait: the kernel's pid is not checked after the first read
+m=$(mutant t9 "$NDT" \
+    '        pid="$(kernel_pid_now)" && [[ "$pid" == "$pid0" ]] \
+            || { STOP_TAIL_WHY="the kernel'\''s process changed or ended during the wait"; break; }' \
+    '        :')
+report 'T9: wait: the kernel'\''s pid is not checked after the first read' "$m" \
+       '🔴 equal counts across a changed kernel pid: open'
+
+# wait: an app this stop did not stop has its record rewritten
+m=$(mutant t10 "$NDT" \
+    '                    2) n_noop=$(( n_noop + 1 )) ;;' \
+    '                    2) n_noop=$(( n_noop + 1 )); wtail+=( "$a" 0 0 ) ;;')
+report 'T10: wait: an app this stop did not stop has its record rewritten' "$m" \
+       '🔴 an app that was not running keeps its old pending record'
+
+# wait: a record older than this stop is rewritten
+m=$(mutant t11 "$NDT" \
+    '        awk -v s="$seen" -v p="$pre" '\''BEGIN { exit !(s >= p) }'\'' || continue' \
+    '        :')
+report 'T11: wait: a record older than this stop is rewritten' "$m" \
+       '🔴 an older pending record of an app whose stop wrote none is left as it is'
+
+# wait: the records are rewritten before the evidence is in
+m=$(mutant t12 "$NDT" \
+    '    stop_tail_wait "$boot"' \
+    '    for name in "${cand[@]}"; do stop_tail_rewrite "$name" "${ckey[$name]}" "" closed; done
+    stop_tail_wait "$boot"')
+report 'T12: wait: the records are rewritten before the evidence is in' "$m" \
+       '🔴 TERM during the pause: every record stays pending'
+
+# wait: it runs on every plane
+m=$(mutant t13 "$NDT" \
+    '    [[ "$(live_dataplane_kind)" == p4 ]] || return 0' \
+    '    :')
+report 'T13: wait: it runs on every plane' "$m" \
+       '🔴 ovs: no wait (no read, no pause, no line)'
+
+# wait: it does not run before the stop's own report
+m=$(mutant t14 "$NDT" \
+    '            (( n_stopped > 0 )) && stop_tail_close "${wtail[@]}"
+            # G-12. Printed for EVERY outcome of the loop above, including the "nothing' \
+    '            # G-12. Printed for EVERY outcome of the loop above, including the "nothing')
+report 'T14: wait: it does not run before the stop'\''s own report' "$m" \
+       '🔴 a write stamped during the wait is listed in the stop'\''s own report'
+
+# wait: a stop whose channel was blind is closed
+m=$(mutant t15 "$NDT" \
+    '        t="$STOP_TAIL"; [[ "${cblind[$name]}" == 1 ]] && t=open' \
+    '        t="$STOP_TAIL"')
+report 'T15: wait: a stop whose channel was blind is closed' "$m" \
+       '🔴 a blind stop: its tail is open'
+
+# wait: a record replaced during the wait is rewritten
+m=$(mutant t16 "$NDT" \
+    '    [[ -f "$f" && ! -L "$f" ]] && [[ "$(stop_tail_key "$f")" == "$2" ]] || return 1' \
+    '    [[ -f "$f" && ! -L "$f" ]] || return 1')
+report 'T16: wait: a record replaced during the wait is rewritten' "$m" \
+       '🔴 a record replaced during the wait is left as it is'
+
+# wait: the rule clock is read before the second status read
+m=$(mutant t17 "$NDT" \
+    '        stop_wait_pause "$STOP_WAIT_GAP"
+        c1="$(stop_tail_status)"' \
+    '        r="$(proxy_rule_clock 1)"
+        stop_wait_pause "$STOP_WAIT_GAP"
+        c1="$(stop_tail_status)"')
+report 'T17: wait: the rule clock is read before the second status read' "$m" \
+       '🔴 idle: the second status read comes before the rule clock'
+
+# wait: a stopped dispatcher is not named as the reason
+m=$(mutant t18 "$NDT" \
+    'if b.get("dispatcher_running") is False:' \
+    'if False:')
+report 'T18: wait: a stopped dispatcher is not named as the reason' "$m" \
+       '  dispatcher stopped: it says so'
 
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.

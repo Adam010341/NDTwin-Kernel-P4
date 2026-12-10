@@ -192,6 +192,10 @@ proxy_rule_clock() {
 proxy_switch_state() { cat "$REPO/switch_state.json" 2>/dev/null; }
 app_ps_snapshot() { :; }
 curl() { echo "curl $*" >> "$REPO/curl_guard.log"; return 7; }
+# [Co-developed with claude code -- Adam] On P4, ndt apps stop reads the status of the kernel
+# dispatcher and pauses between two reads; neither may happen in this suite: both log to the guard.
+dispatch_status_read() { echo "dispatch_status_read" >> "$REPO/curl_guard.log"; printf "\n000"; }
+stop_wait_pause() { echo "stop_wait_pause $*" >> "$REPO/curl_guard.log"; }
 '
 # A stop's two records for <app>: its wall-clock window and, beside it, the same window on
 # CLOCK_MONOTONIC (mono 4400..4990, boot-a, tail pending), with no pidfile.
