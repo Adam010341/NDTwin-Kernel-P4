@@ -17,9 +17,10 @@
 # 🔴 FOUR DIRECTIONS, because "make --check see residue" has three wrong answers that look
 # like fixes:
 #   * always red -- group 2's clean fabric must stay rc 0, or the gate is ignored inside a day;
-#   * red on "could not check" -- group 4: on P4 NO rule can ever be dated (W16-3), so folding
-#     that into the verdict makes --check permanently red on every healthy P4 fabric, and
-#     doc/2026-11-05_user-guide.md section 4.5 makes rc 0 the healthy-P4 answer;
+#   * red on "could not check" -- group 4: on P4 a route an app rewrote in place cannot be dated
+#     from the proxy's rule clock, so folding that into the verdict makes --check red after every
+#     app that set a route, and doc/2026-11-05_user-guide.md section 4.5 makes rc 0 the
+#     healthy-P4 answer;
 #   * silent on "could not check" -- group 4 again, from the other side: it must SAY it did not
 #     check, in words, and must never be printed as clean;
 #   * scanning on plain `ndt status` too -- group 5: the scan is a flow-table GET plus three
@@ -175,6 +176,77 @@ ndt_sudo_rows() { echo one-row; }
 app_probe() { APP_STATE=not-running; }
 lab_version_verdict() { echo "same fixture-sha fixture-sha"; }
 '
+# [Co-developed with claude code -- Adam]
+# On the P4 plane the report reads the proxy's rule clock (GET /p4/rule_clock on :8081) and this
+# host's CLOCK_MONOTONIC and boot id: from $REPO/rule_clock.json (no file = no answer), FX_MONO
+# and FX_BOOT. The scan finds no process, so a window is a stop's record (rec_window below). And
+# `curl` is a guard: every call is logged to curl_guard.log, answers nothing, and the last check
+# of the suite fails on any line there.
+STUBS="$STUBS"'
+mono_boot_read() { echo "${FX_MONO:-5000.400000} ${FX_BOOT:-boot-a}"; }
+proxy_rule_clock() {
+    echo x >> "$REPO/rule_clock.reads"
+    [[ -f "$REPO/rule_clock.json" ]] || { printf "\n000"; return 0; }
+    cat "$REPO/rule_clock.json"; printf "\n%s" "${FX_CLOCK_CODE:-200}"
+}
+proxy_switch_state() { cat "$REPO/switch_state.json" 2>/dev/null; }
+app_ps_snapshot() { :; }
+curl() { echo "curl $*" >> "$REPO/curl_guard.log"; return 7; }
+'
+# A stop's two records for <app>: its wall-clock window and, beside it, the same window on
+# CLOCK_MONOTONIC (mono 4400..4990, boot-a, tail pending), with no pidfile.
+rec_window() {
+    local now; now="$(date +%s)"
+    rm -f "$FIX/.test_run/pids/app_$1.pid" "$FIX/.test_run/logs/app_$1.log"
+    mkdir -p "$FIX/.test_run/apps"
+    printf 'start=%s\nend=%s\nby=fixture\n' "$(( now - 600 ))" "$(( now - 10 ))" > "$FIX/.test_run/apps/$1.window"
+    printf 'wall_start=%s\nwall_end=%s\nstart_src=etimes\nmono_start=4400\nmono_seen=4990\nmono_end=4990\ntail=pending\nboot_id=boot-a\n' \
+        "$(( now - 600 ))" "$(( now - 10 ))" > "$FIX/.test_run/apps/$1.window.clock"
+}
+no_window() { rm -f "$FIX/.test_run/apps/$1.window" "$FIX/.test_run/apps/$1.window.clock"; }
+# mk_p4 <healthy|rewrite> -- the kernel's table (rows 9000 s old) and the proxy's rule clock for a
+# 2-switch P4 fabric on NDTwin's pipeline. healthy: every route the control plane's. rewrite: the
+# routes to 10.0.0.2 on both switches rewritten in place by an app inside the window.
+mk_p4() {
+    python3 - "$FIX" "$1" <<'PY'
+import json, sys
+fix, state = sys.argv[1], sys.argv[2]
+def entry(dst, writer, content=None, out=2):
+    return {"table": "MyIngress.ipv4_lpm", "priority": 0,
+            "match": {"hdr.ipv4.dstAddr": {"type": "lpm", "value": dst, "prefix_len": 32}},
+            "shown": {"priority": 0, "match": {"dl_type": 2048, "nw_dst": dst}, "actions": ["OUTPUT:%d" % out]},
+            "first_at": 1000.0, "content_at": content, "writer": writer}
+def sw(*ents):
+    return {"pipeline_ndtwin": True, "read_ok": True, "read_error": None, "read_mono": 5000.1,
+            "complete": True, "complete_why": None, "replay_restored": None,
+            "unrendered_entries": 0, "undated_rows": 0, "entries": list(ents)}
+rw = state == "rewrite"
+switches = {"1": sw(entry("10.0.0.1", "control_plane", out=1),
+                    entry("10.0.0.2", "api" if rw else "control_plane", 4700.0 if rw else None)),
+            "2": sw(entry("10.0.0.2", "api" if rw else "control_plane", 4700.0 if rw else None, out=1))}
+def row(dst, out):
+    return {"actions": ["OUTPUT:%d" % out], "byte_count": 0, "cookie": 0, "duration_sec": 9000,
+            "duration_nsec": 91000000, "flags": 0, "hard_timeout": 0, "idle_timeout": 0,
+            "length": 96, "match": {"dl_type": 2048, "nw_dst": dst}, "packet_count": 0,
+            "priority": 0, "table_id": 0}
+json.dump([{"dpid": int(d), "flows": {d: [row(e["shown"]["match"]["nw_dst"],
+                                              int(e["shown"]["actions"][0].split(":")[1]))
+                                          for e in s["entries"]]}}
+           for d, s in sorted(switches.items())], open(fix + "/entries.json", "w"))
+json.dump({"v": 1, "host_boot_id": "boot-a", "proxy_boot_id": "proxy-1", "boot_mono": 900.0,
+           "mono_now": 5000.2, "api_writes_in_flight": 0, "switches": switches},
+          open(fix + "/rule_clock.json", "w"))
+PY
+}
+# The P4 state every P4 case starts from: te's window from its stop's record, routes rewritten.
+p4_state() {   # <healthy|rewrite> [windows: 1|2]
+    rm -f "$FIX/.test_run/pids/app_te.pid" "$FIX/.test_run/pids/app_nsr.pid" \
+          "$FIX/.test_run/logs/app_te.log" "$FIX/.test_run/logs/app_nsr.log"
+    no_window te; no_window nsr
+    rec_window te; [[ "${2:-1}" == 2 ]] && rec_window nsr
+    mk_p4 "$1"
+}
+p4_clear() { no_window te; no_window nsr; rm -f "$FIX/rule_clock.json"; }
 run_status() {   # [--check] -> the whole report plus a trailing RC=<n>
     bash -c "source '$NDT' >/dev/null 2>&1
 $STUBS
@@ -211,14 +283,17 @@ has   "the lock is counted"                              "1 lock(s) HELD" "$OUT"
 check "🔴 and --check is red on it"                      "1" "$(rc_of "$OUT")"
 
 section "4. 🔴 'could not check' is said in words -- and is NOT the verdict"
-# W16-3, measured 2026-09-07: on the P4 plane every flow entry reported duration 0/0, and ndt
-# still reads every P4 entry as age unknown, so no rule can be dated there. That is a limit of
-# ndt (KNOWN-ISSUES), not a state of the lab.
+# [Co-developed with claude code -- Adam]
+# On P4 ndt dates rules from the proxy's rule clock. A route an app rewrote in place inside its
+# window (every route an app sets for a host) cannot be dated: its first write is the bring-up's.
+# That is a limit of ndt (KNOWN-ISSUES), not a state of the lab, and it is not the verdict.
 record p4
+p4_state rewrite; rm -f "$FIX/rule_clock.reads"
 OUT="$(FX_PLANE=p4 run_status --check)"
+check "  premise: the fixture rule clock was read"         "yes" "$([[ -s "$FIX/rule_clock.reads" ]] && echo yes || echo no)"
 has   "it says NOT CHECKED"                              "rules-in-window NOT CHECKED" "$OUT"
 has   "🔴 and says what that does not mean"              "this is not 'the network is clean'" "$OUT"
-has   "  naming what ndt cannot do on P4"                "ndt cannot tell when a rule was installed" "$OUT"
+has   "  naming what ndt could not do on P4"             "on P4, some rules could not be dated from the proxy's rule clock." "$OUT"
 has   "🔴 and says the locks WERE checked"               "the locks WERE checked" "$OUT"
 check "🔴 but a healthy P4 fabric still passes: rc 0"    "0" "$(rc_of "$OUT")"
 hasnt "  and it is not listed as a problem"              "- rules-in-window:" "$OUT"
@@ -226,6 +301,15 @@ hasnt "  and it is not listed as a problem"              "- rules-in-window:" "$
 # ...and a held lock on P4 IS still residue: locks are kernel state, not flow stats.
 OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"
 check "🔴 a held lock on P4 is still rc 1"               "1" "$(rc_of "$OUT")"
+
+# [Co-developed with claude code -- Adam]
+# 🔴 A P4 fabric whose rules the twin's own control plane wrote: the row is `none`, as on OVS.
+p4_state healthy
+OUT="$(FX_PLANE=p4 run_status --check)"
+has   "🔴 healthy P4: the row is 'none ... (asked, not assumed)'" \
+      "rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held (asked, not assumed)" "$OUT"
+check "  healthy P4: rc 0"                               "0" "$(rc_of "$OUT")"
+p4_clear
 record ovs
 
 OUT="$(FX_KERNEL_UP=0 run_status --check)"
@@ -258,21 +342,42 @@ check "  while --check does fetch it (the marker works)" "yes" "$(fetch_marker -
 
 section "6. 🔴 a rule listed under two app windows is one rule in the row"
 # [Co-developed with claude code -- Adam]
-# On P4 every window lists the whole table as undatable. Two apps that had run used to make the
-# row count each of the table's rows twice; it counts distinct rules, and the rc does not move.
+# A rule that could not be dated is listed under every window it may fall in. Two apps that had run
+# used to make the row count each such rule twice; it counts distinct rules, and the rc does not
+# move. On P4 a rule is the rule clock's (switch, table, priority, match); here two routes rewritten
+# in place, under one window and then two.
 record p4
-mk_entries 9000
+p4_state rewrite 1
 OUT="$(FX_PLANE=p4 run_status --check)"
-has   "one window over a 2-row table: 2 rule(s)"         "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
+has   "one window over 2 rewritten routes: 2 rule(s)"    "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
 ONE_RC="$(rc_of "$OUT")"
-started_ago nsr 600
+p4_state rewrite 2
 OUT="$(FX_PLANE=p4 run_status --check)"
 has   "🔴 two windows over the same 2 rows: still 2"     "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
 hasnt "  and not 4"                                      "NOT CHECKED: 4 rule(s)" "$OUT"
 check "  and the rc is the one-window rc"                "$ONE_RC" "$(rc_of "$OUT")"
 check "  which is still 0 on a healthy P4 fabric"        "0" "$(rc_of "$OUT")"
-rm -f "$FIX/.test_run/pids/app_nsr.pid" "$FIX/.test_run/logs/app_nsr.log"
+p4_clear; mk_entries 9000; started_ago te 600
+# [Co-developed with claude code -- Adam]
+# The same count off P4, by the listed line: two windows over the same two rows with no duration.
+python3 - "$FIX/entries.json" <<'PY2'
+import json, sys
+def row(pri):
+    return {"actions": ["OUTPUT:2"], "byte_count": 0, "cookie": 0, "duration_nsec": 91000000,
+            "flags": 0, "hard_timeout": 0, "idle_timeout": 0, "length": 96,
+            "match": {"in_port": 1}, "packet_count": 0, "priority": pri, "table_id": 0}
+json.dump([{"dpid": 1, "flows": {"1": [row(10)]}}, {"dpid": 2, "flows": {"2": [row(96)]}}],
+          open(sys.argv[1], "w"))
+PY2
 record ovs
+OUT="$(run_status --check)"
+has   "OVS, one window over 2 rows with no duration: 2"  "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
+started_ago nsr 600
+OUT="$(run_status --check)"
+has   "🔴 two windows over the same 2 rows: still 2 (OVS)" "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
+hasnt "  and not 4 (OVS)"                                "NOT CHECKED: 4 rule(s)" "$OUT"
+rm -f "$FIX/.test_run/pids/app_nsr.pid" "$FIX/.test_run/logs/app_nsr.log"
+mk_entries 9000
 
 section "7. 🔴 a dated rule listed under two app windows is one rule in the row"
 # [Co-developed with claude code -- Adam]
@@ -374,8 +479,9 @@ row_of() {   # <output> -- the rules-in-window row alone: its first line and its
 show_row() {   # <output> -- the rules-in-window row as printed, for the log
     row_of "$1" | sed 's/^/    row| /'
 }
-L_PLANE1="this is not 'the network is clean': on P4, ndt cannot tell when a rule was installed."
-L_PLANE2="that is so on every P4 fabric. to find leftover rules there, read the switch tables."
+# [Co-developed with claude code -- Adam] the P4 lines name the rule clock and where the reasons are
+L_PLANE1="this is not 'the network is clean': on P4, some rules could not be dated from the proxy's rule clock."
+L_PLANE2="which rules, and why each one:  ndt apps orphans"
 L_OTHER="this is not 'the network is clean'. what was not checked, and why:  ndt apps orphans"
 L_LOCKS_OK="the locks WERE checked: 0 held.  details:  ndt apps orphans"
 L_LOCKS_NO="3 of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
@@ -389,7 +495,7 @@ printf 'not json at all' > "$FIX/entries.json"
 OUT="$(run_status --check)"; show_row "$OUT"
 has_line "9.1 OVS, unreadable table: first line unchanged"  "$ROW_FIRST" "$Q1" "$OUT"
 has_line "🔴 9.1 OVS, unreadable table: the single line"      "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.1 OVS, unreadable table: the P4 lines are not printed" "ndt cannot tell when a rule was installed" "$OUT"
+hasnt "🔴 9.1 OVS, unreadable table: the P4 lines are not printed" "some rules could not be dated from the proxy's rule clock" "$OUT"
 hasnt "🔴 9.1 OVS, unreadable table: nothing about P4"        "on P4" "$(row_of "$OUT")"
 has_line "9.1 OVS, unreadable table: every lock answered"   "" "$L_LOCKS_OK" "$OUT"
 check "  9.1 OVS, unreadable table: rc 0, as before"        "0" "$(rc_of "$OUT")"
@@ -401,18 +507,19 @@ mk_entries 9000
 OUT="$(run_status --check)"; show_row "$OUT"
 has_line "9.2 OVS, a LOST window: first line (1 question)"  "$ROW_FIRST" "$Q1" "$OUT"
 has_line "🔴 9.2 OVS, a LOST window: the single line"         "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.2 OVS, a LOST window: the P4 lines are not printed"    "ndt cannot tell when a rule was installed" "$OUT"
+hasnt "🔴 9.2 OVS, a LOST window: the P4 lines are not printed"    "some rules could not be dated from the proxy's rule clock" "$OUT"
 hasnt "🔴 9.2 OVS, a LOST window: nothing about P4"           "on P4" "$(row_of "$OUT")"
 has_line "9.2 OVS, a LOST window: every lock answered"      "" "$L_LOCKS_OK" "$OUT"
 check "  9.2 OVS, a LOST window: rc 0, as before"           "0" "$(rc_of "$OUT")"
 
 # 9.3 P4 with an app window over a readable table: the P4 lines, and not the single line
-record p4; set_windows 1; mk_entries 9000
+record p4; p4_state rewrite
 OUT="$(FX_PLANE=p4 run_status --check)"; show_row "$OUT"
 has_line "9.3 P4: first line"                               "$ROW_FIRST" "NOT CHECKED: 2 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
 has_line "🔴 9.3 P4: the first P4 line"                          "" "$L_PLANE1" "$OUT"
 has_line "🔴 9.3 P4: the second P4 line"                     "" "$L_PLANE2" "$OUT"
 hasnt "🔴 9.3 P4: not the single line"                        "what was not checked, and why" "$OUT"
+hasnt "  9.3 P4: not the old sentence"                        "ndt cannot tell when a rule was installed" "$OUT"
 has_line "9.3 P4: every lock answered"                      "" "$L_LOCKS_OK" "$OUT"
 check "  9.3 P4: rc 0"                                      "0" "$(rc_of "$OUT")"
 
@@ -427,7 +534,7 @@ hasnt "  9.4 OVS, locks unanswered: nothing about P4"       "on P4" "$(row_of "$
 check "  9.4 OVS, locks unanswered: rc 0"                   "0" "$(rc_of "$OUT")"
 
 # 9.5 P4 and lock probes that get no answer: both explanations together
-record p4
+record p4; p4_state rewrite
 OUT="$(FX_PLANE=p4 FX_LOCKS=blind run_status --check)"; show_row "$OUT"
 has_line "9.5 P4, locks unanswered: first line"             "$ROW_FIRST" "NOT CHECKED: 2 rule(s) could not be dated, 3 question(s) unanswerable" "$OUT"
 has_line "🔴 9.5 P4, locks unanswered: the first P4 line"        "" "$L_PLANE1" "$OUT"
@@ -435,20 +542,21 @@ has_line "🔴 9.5 P4, locks unanswered: the second P4 line"   "" "$L_PLANE2" "$
 has_line "🔴 9.5 P4, locks unanswered: 3 of 3 NOT checked"    "" "$L_LOCKS_NO" "$OUT"
 hasnt "🔴 9.5 P4, locks unanswered: never 'WERE checked'"     "the locks WERE checked" "$OUT"
 check "  9.5 P4, locks unanswered: rc 0"                    "0" "$(rc_of "$OUT")"
+p4_clear; set_windows 1
 record ovs
 
 # 9.6 controls: a row that is not NOT CHECKED prints none of the explanation lines
 mk_entries 300; set_windows 1
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the rc-4 row is the red one"          "1 rule(s) inside an app window" "$OUT"
-for what in "ndt cannot tell when a rule was installed" "on every P4 fabric" "what was not checked, and why" \
+for what in "some rules could not be dated from the proxy's rule clock" "which rules, and why each one" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the rc-4 row does not print '$what'" "$what" "$(row_of "$OUT")"
 done
 mk_entries 9000; set_windows 0
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the 'none' row is the clean one"      "rules-in-window none" "$OUT"
-for what in "ndt cannot tell when a rule was installed" "on every P4 fabric" "what was not checked, and why" \
+for what in "some rules could not be dated from the proxy's rule clock" "which rules, and why each one" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.6 control: the 'none' row does not print '$what'" "$what" "$(row_of "$OUT")"
 done
@@ -485,16 +593,16 @@ mk_entries 9000
 
 section "9.8 🔴 the P4 lines are printed only for a rule that could not be dated"
 # [Co-developed with claude code -- Adam]
-# On P4 ndt dates no rule (it reads every P4 entry as age unknown, the limit KNOWN-ISSUES
-# documents), so there an undatable rule is ndt's limit. A P4 report that found no rule it could
-# not date was blind for another reason, and the row must not give that limit as the reason.
+# On P4 an undatable rule is one the proxy's rule clock could not date (the cases KNOWN-ISSUES
+# documents). A P4 report that found no rule it could not date was blind for another reason, and
+# the row must not give the rule clock as the reason.
 record p4; set_windows 1
 printf 'not json at all' > "$FIX/entries.json"
 OUT="$(FX_PLANE=p4 run_status --check)"; show_row "$OUT"
 has_line "9.8 P4, unreadable table: first line (1 question)"  "$ROW_FIRST" "$Q1" "$OUT"
 has_line "🔴 9.8 P4, unreadable table: the single line"        "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.8 P4, unreadable table: the P4 lines are not printed"   "ndt cannot tell when a rule was installed" "$OUT"
-hasnt "🔴 9.8 P4, unreadable table: nothing about P4"          "on every P4 fabric" "$(row_of "$OUT")"
+hasnt "🔴 9.8 P4, unreadable table: the P4 lines are not printed"   "some rules could not be dated from the proxy's rule clock" "$OUT"
+hasnt "🔴 9.8 P4, unreadable table: nothing about P4"          "which rules, and why each one" "$(row_of "$OUT")"
 check "  9.8 P4, unreadable table: rc 0"                      "0" "$(rc_of "$OUT")"
 
 # 9.9 P4, no app window, lock probes that get no answer
@@ -502,8 +610,8 @@ set_windows 0; mk_entries 9000
 OUT="$(FX_PLANE=p4 FX_LOCKS=blind run_status --check)"; show_row "$OUT"
 has_line "9.9 P4, no window, locks unanswered: first line"     "$ROW_FIRST" "NOT CHECKED: 0 rule(s) could not be dated, 3 question(s) unanswerable" "$OUT"
 has_line "🔴 9.9 P4, no window, locks unanswered: the single line" "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.9 P4, no window, locks unanswered: the P4 lines are not printed" "ndt cannot tell when a rule was installed" "$OUT"
-hasnt "🔴 9.9 P4, no window, locks unanswered: nothing about P4" "on every P4 fabric" "$(row_of "$OUT")"
+hasnt "🔴 9.9 P4, no window, locks unanswered: the P4 lines are not printed" "some rules could not be dated from the proxy's rule clock" "$OUT"
+hasnt "🔴 9.9 P4, no window, locks unanswered: nothing about P4" "which rules, and why each one" "$(row_of "$OUT")"
 has_line "🔴 9.9 P4, no window, locks unanswered: 3 of 3 NOT checked" "" "$L_LOCKS_NO" "$OUT"
 check "  9.9 P4, no window, locks unanswered: rc 0"           "0" "$(rc_of "$OUT")"
 record ovs
@@ -525,8 +633,8 @@ PY2
 OUT="$(run_status --check)"; show_row "$OUT"
 has_line "9.10 OVS, a rule with no duration_sec: first line"   "$ROW_FIRST" "NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
 has_line "🔴 9.10 OVS, a rule with no duration_sec: the single line" "" "$L_OTHER" "$OUT"
-hasnt "🔴 9.10 OVS, a rule with no duration_sec: the P4 lines are not printed" "ndt cannot tell when a rule was installed" "$OUT"
-hasnt "🔴 9.10 OVS, a rule with no duration_sec: nothing about P4" "on every P4 fabric" "$(row_of "$OUT")"
+hasnt "🔴 9.10 OVS, a rule with no duration_sec: the P4 lines are not printed" "some rules could not be dated from the proxy's rule clock" "$OUT"
+hasnt "🔴 9.10 OVS, a rule with no duration_sec: nothing about P4" "which rules, and why each one" "$(row_of "$OUT")"
 has_line "9.10 OVS, a rule with no duration_sec: every lock answered" "" "$L_LOCKS_OK" "$OUT"
 check "  9.10 OVS, a rule with no duration_sec: rc 0"         "0" "$(rc_of "$OUT")"
 set_windows 1
@@ -545,18 +653,24 @@ check "  9.11 OVS, one lock unanswered: rc 0"                "0" "$(rc_of "$OUT"
 
 # 9.12 P4, an app window, a readable table, one lock held: the row is the red one and prints
 # none of the NOT CHECKED lines
-record p4; set_windows 1; mk_entries 9000
+record p4; p4_state healthy
 OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"; show_row "$OUT"
 has_line "9.12 P4, one lock held: the red row's first line"   "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
 has_line "  9.12 P4, one lock held: where the detail is"        "" "listed by:  ndt apps orphans      (nothing deletes them)" "$OUT"
-for what in "NOT CHECKED" "ndt cannot tell when a rule was installed" "on every P4 fabric" "what was not checked, and why" \
+for what in "NOT CHECKED" "some rules could not be dated from the proxy's rule clock" "which rules, and why each one" "what was not checked, and why" \
             "the locks WERE checked" "could NOT be checked"; do
     hasnt "🔴 9.12 P4, one lock held: the row does not print '$what'" "$what" "$(row_of "$OUT")"
 done
 check "🔴 9.12 P4, one lock held: rc 1, as for a held lock on any plane" "1" "$(rc_of "$OUT")"
+check "  9.12 premise: the fixture rule clock was read" "yes" "$([[ -s "$FIX/rule_clock.reads" ]] && echo yes || echo no)"
+p4_clear
 record ovs
 set_windows 1
 mk_entries 9000
+
+# [Co-developed with claude code -- Adam]
+check "🔴 no case in this suite reached a port (curl guard log is empty)" "" \
+      "$(cat "$FIX/curl_guard.log" 2>/dev/null)"
 
 # --- done ---------------------------------------------------------------------------------
 # 🔴 `echo`, not printf: tests/shell/test_l1_shell_scoring.sh group C reads the LAST

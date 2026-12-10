@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Mutation gate for tests/shell/test_apps_residue.sh and tests/python/test_app_residue_rules.py
-# (FIXED-ISSUES G-12).
+# (FIXED-ISSUES G-12), with tests/shell/test_ndt_status_residue_row.sh and, for the P4 clock
+# record a stop writes, tests/shell/test_ndt_helper_apps_window.sh.
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -43,6 +44,7 @@ NDT="$REPO/tools/test_workflow/ndt"
 SH_TEST="$HERE/test_apps_residue.sh"
 PY_TEST="$REPO/tests/python/test_app_residue_rules.py"
 ROW_TEST="$HERE/test_ndt_status_residue_row.sh"
+WIN_TEST="$HERE/test_ndt_helper_apps_window.sh"
 BK=$(mktemp -d "${TMPDIR:-/tmp}/apps-residue-mutate-XXXXXX")
 trap 'rm -rf "$BK"' EXIT
 BASE_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
@@ -53,12 +55,14 @@ MUTATIONS=0
 run_sh()  { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$SH_TEST" 2>&1; }
 run_py()  { NDT_UNDER_TEST="$1/ndt" timeout 600 python3 "$PY_TEST" 2>&1; }
 run_row() { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$ROW_TEST" 2>&1; }
+run_win() { NDT_UNDER_TEST="$1/ndt" timeout 600 bash "$WIN_TEST" 2>&1; }
 
-report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail, $4 = sh|py|row
+report() {   # $1 = mutation name, $2 = mutant dir, $3 = case that must fail, $4 = sh|py|row|win
     local out rc pat
     MUTATIONS=$((MUTATIONS+1))
     if   [[ "${4:-sh}" == py  ]]; then out=$(run_py "$2");  rc=$?; pat="$3"
     elif [[ "${4:-sh}" == row ]]; then out=$(run_row "$2"); rc=$?; pat="FAILED   $3"
+    elif [[ "${4:-sh}" == win ]]; then out=$(run_win "$2"); rc=$?; pat="FAILED   $3"
     else                               out=$(run_sh "$2");  rc=$?; pat="FAILED   $3"; fi
     if [[ "$rc" -ne 0 ]] && grep -qF "$pat" <<<"$out"; then
         printf '  caught   %-56s (%s went red)\n' "$1" "$3"
@@ -89,7 +93,7 @@ PY
     echo "$d"
 }
 
-echo "baseline (all three suites must be green before any mutation):"
+echo "baseline (all four suites must be green before any mutation):"
 base="$BK/base"; mkdir -p "$base"
 cp "$NDT" "$base/ndt"; chmod +x "$base/ndt"
 cp "$REPO/tools/test_workflow/ports.sh" "$base/ports.sh"
@@ -98,9 +102,11 @@ cp "$REPO/tools/test_workflow/components.env" "$base/components.env"
 run_sh  "$base" | tail -1
 run_py  "$base" | tail -1
 run_row "$base" | tail -1
+run_win "$base" | tail -1
 run_sh  "$base" >/dev/null 2>&1 || { echo "  shell baseline is RED -- mutations prove nothing"; exit 2; }
 run_py  "$base" >/dev/null 2>&1 || { echo "  python baseline is RED -- mutations prove nothing"; exit 2; }
 run_row "$base" >/dev/null 2>&1 || { echo "  --check-row baseline is RED -- mutations prove nothing"; exit 2; }
+run_win "$base" >/dev/null 2>&1 || { echo "  window-record baseline is RED -- mutations prove nothing"; exit 2; }
 echo
 
 # --- the wiring: G-12 is a report nobody runs -------------------------------------------------
@@ -220,8 +226,8 @@ report "M11: a kernel that is down is reported as nothing to report" "$m" \
 # a perfectly clean-looking report: `python3 - <<'\''PY'\''` puts the SCRIPT on stdin, so reading
 # the flow table from sys.stdin reads the end of its own source and answers "unreadable".
 m=$(mutant m12 "$NDT" \
-    '    python3 - "$1" "$2" "${3:-unknown}" "${4:-}" 3<&0 <<'\''PY'\''' \
-    '    python3 - "$1" "$2" "${3:-unknown}" "${4:-}" <<'\''PY'\''')
+    '    python3 - "$1" "$2" "${3:-unknown}" "${4:-}" "${5:-}" "${6:-}" 3<&0 4<<<"${RESIDUE_P4_CLOCK:-}" <<'\''PY'\''' \
+    '    python3 - "$1" "$2" "${3:-unknown}" "${4:-}" "${5:-}" "${6:-}" 4<<<"${RESIDUE_P4_CLOCK:-}" <<'\''PY'\''')
 report "M12: the flow table is read from the heredoc, not the pipe" "$m" \
        "🔴 the rule installed during the app's window"
 
@@ -318,19 +324,17 @@ report "M21 (widening): plain 'ndt status' pays for the scan" "$m" \
 # 🔴 Measured 2026-09-07 (DECISIONS 09-07 01:0x). Every P4 flow entry answers duration 0/0.
 # Read as an age that is "installed just now", which places the WHOLE TABLE inside every window.
 
+# [Co-developed with claude code -- Adam]
+# Since the proxy's rule clock: on P4 duration_sec counts from a rule's FIRST write, and the
+# report must not read it as an age at all. Here the P4 plane goes through the duration-based
+# selector again, and every route an app rewrote in place falls out of its window.
 m=$(mutant m22 "$NDT" \
-    '                if blind:
-                    unknown.append(head + "  age=UNKNOWN (P4 plane: synthesised flow stats"
-                                          " carry no install time)")
-                    continue
-                if _no_time_axis(f):
-                    unknown.append(head + "  age=UNKNOWN (duration_sec=0 AND duration_nsec=0:"
-                                          " a synthesised counter, not a rule installed now)")
-                    continue' \
-    '                if False:
-                    continue')
-report "M22: a duration of 0 is read as '0 seconds ago'" "$m" \
-       "test_on_p4_every_rule_is_unknown_however_old_it_claims_to_be" py
+    '    if plane == "p4":
+        blind, rule_lines = p4_rule_lines(entries, p4win, p4ctx,' \
+    '    if False:
+        blind, rule_lines = p4_rule_lines(entries, p4win, p4ctx,')
+report "M22: on P4 duration_sec is read as an age again" "$m" \
+       "🔴 a route rewritten in place inside the window is listed"
 
 # Only the data-driven half: a table that says 0/0 through a path that never named the plane.
 m=$(mutant m23 "$NDT" \
@@ -351,7 +355,7 @@ report "M24 (widening): a real just-installed rule is called undatable" "$m" \
 # The plane is read but never handed over -- the "the fix is in the file and nothing calls it"
 # shape. Every python case stays green; only the shipped tool is blind.
 m=$(mutant m25 "$NDT" \
-    '        done < <(printf '\''%s'\'' "$entries" | residue_rule_lines "$started" "$now" "$plane" "$wend")' \
+    '        done < <(printf '\''%s'\'' "$entries" | residue_rule_lines "$started" "$now" "$plane" "$wend" "$p4w" "$p4ctx")' \
     '        done < <(printf '\''%s'\'' "$entries" | residue_rule_lines "$started" "$now")')
 report "M25: the plane never reaches the selector" "$m" \
        "🔴 but with age UNKNOWN, not an age"
@@ -360,8 +364,8 @@ report "M25: the plane never reaches the selector" "$m" \
 m=$(mutant m26 "$NDT" \
     '    print("CANNOTWINDOW " + blind)' \
     '    pass')
-report "M26: the plane's blindness is never announced" "$m" \
-       "🔴 it says the plane cannot be windowed"
+report "M26: the table's blindness is never announced" "$m" \
+       "🔴 no rule clock: it says the table cannot be windowed"
 
 # --- H2: what of the STACK is up (measured 2026-09-11) -----------------------------------------
 
@@ -482,7 +486,7 @@ m=$(mutant m39 "$NDT" \
     '            RESIDUE_UNDATABLE=${#undated_seen[@]}' \
     '            RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + n_unk ))')
 report "M39: --check's row counts undatable rules once per window" "$m" \
-       "🔴 two windows over the same 2 rows: still 2" row
+       "🔴 two windows over the same 2 rows: still 2 (OVS)" row
 
 # --- a dated rule is counted once, not once per window that covers it ----------------------
 # [Co-developed with claude code -- Adam]
@@ -703,6 +707,498 @@ m=$(mutant m64 "$NDT" \
         # Counted, and the reason travels with it: this is the branch where a check could not')
 report "M64 (widening): a live app nobody can look inside is dropped" "$m" \
        "🔴 control: a live te that cannot be looked inside or dated is reported as running"
+
+# --- P4: rules dated from the proxy's rule clock ------------------------------------------------
+# [Co-developed with claude code -- Adam]
+# Each mutation drops one cause, one rule or one order of p4_rule_lines and the report around it,
+# or widens the report the other way, and must turn its named case red. P = the pure rules
+# (python), S = the report, W = an app's start read clock first and then etimes, minus 1 s, at each
+# of the three places it is read, C = the clock record a stop writes (the window-record suite).
+# rule 2: no answer is not its own cause
+m=$(mutant p1 "$NDT" \
+    '    if code in ("", "-", "000"):' \
+    '    if False:')
+report 'P1: rule 2: no answer is not its own cause' "$m" \
+       'test_rule2_no_answer' py
+
+# rule 2: only a 503 is no rule clock
+m=$(mutant p2 "$NDT" \
+    '    if code != "200":' \
+    '    if code == "503":')
+report 'P2: rule 2: only a 503 is no rule clock' "$m" \
+       'test_rule2_http_500_with_a_body_that_looks_whole' py
+
+# rule 2: a body that is not JSON is read as empty
+m=$(mutant p3 "$NDT" \
+    '    except ValueError:
+        return None, None, "the proxy'\''s rule clock did not answer JSON"' \
+    '    except ValueError:
+        body = {}')
+report 'P3: rule 2: a body that is not JSON is read as empty' "$m" \
+       'test_rule2_not_json' py
+
+# rule 2: JSON that is not an object is walked
+m=$(mutant p4 "$NDT" \
+    '    if not isinstance(body, dict):' \
+    '    if False:')
+report 'P4: rule 2: JSON that is not an object is walked' "$m" \
+       'test_rule2_json_that_is_not_an_object' py
+
+# rule 2: any version is read
+m=$(mutant p5 "$NDT" \
+    '    if not (_p4_int(body.get("v")) and body.get("v") == 1):' \
+    '    if False:')
+report 'P5: rule 2: any version is read' "$m" \
+       'test_rule2_version_other_than_1' py
+
+# rule 2: the body is not checked before it is used
+m=$(mutant p6 "$NDT" \
+    '        switches = p4_walk_clock(body)' \
+    '        switches = {_p4_dpid(k): s for k, s in body["switches"].items()}')
+report 'P6: rule 2: the body is not checked before it is used' "$m" \
+       'test_rule2_a_body_ndt_cannot_walk' py
+
+# rule 3: ndt's unreadable boot id is not its own cause
+m=$(mutant p7 "$NDT" \
+    '    if not boot or boot == "-":' \
+    '    if False:')
+report 'P7: rule 3: ndt'\''s unreadable boot id is not its own cause' "$m" \
+       'test_rule3_ndt_boot_id_unreadable' py
+
+# rule 3: the proxy's null boot id is not its own cause
+m=$(mutant p8 "$NDT" \
+    '    if not isinstance(host, str) or not host:' \
+    '    if False:')
+report 'P8: rule 3: the proxy'\''s null boot id is not its own cause' "$m" \
+       'test_rule3_proxy_host_boot_id_null' py
+
+# rule 3: another boot's times are compared
+m=$(mutant p9 "$NDT" \
+    '    if host != boot:' \
+    '    if False:')
+report 'P9: rule 3: another boot'\''s times are compared' "$m" \
+       'test_rule3_proxy_host_boot_id_differs' py
+
+# rule 3: ndt's unreadable clock is not its own cause
+m=$(mutant p10 "$NDT" \
+    '    if m0 is None or m1 is None:' \
+    '    if False:')
+report 'P10: rule 3: ndt'\''s unreadable clock is not its own cause' "$m" \
+       'test_rule3_ndt_clock_unreadable' py
+
+# rule 3: a proxy clock behind ndt's is accepted
+m=$(mutant p11 "$NDT" \
+    '    if not (m0 - 1 <= mono <= m1 + 1):' \
+    '    if not (mono <= m1 + 1):')
+report 'P11: rule 3: a proxy clock behind ndt'\''s is accepted' "$m" \
+       'test_rule3_proxy_clock_before_ndt_read_it' py
+
+# rule 3: a proxy clock ahead of ndt's is accepted
+m=$(mutant p12 "$NDT" \
+    '    if not (m0 - 1 <= mono <= m1 + 1):' \
+    '    if not (m0 - 1 <= mono):')
+report 'P12: rule 3: a proxy clock ahead of ndt'\''s is accepted' "$m" \
+       'test_rule3_proxy_clock_after_ndt_read_it' py
+
+# rule 4: a switch absent from the rule clock is answered
+m=$(mutant p13 "$NDT" \
+    '            out[d] = "is absent from the proxy'\''s rule clock"' \
+    '            continue')
+report 'P13: rule 4: a switch absent from the rule clock is answered' "$m" \
+       'test_rule4_absent_from_the_rule_clock' py
+
+# rule 4: a switch the proxy could not read is answered
+m=$(mutant p14 "$NDT" \
+    '        elif s["read_ok"] is not True:' \
+    '        elif False:')
+report 'P14: rule 4: a switch the proxy could not read is answered' "$m" \
+       'test_rule4_switch_busy' py
+
+# rule 4: a package pipeline is answered
+m=$(mutant p15 "$NDT" \
+    '        elif s["pipeline_ndtwin"] is not True:' \
+    '        elif False:')
+report 'P15: rule 4: a package pipeline is answered' "$m" \
+       'test_rule4_pipeline_not_ndtwin' py
+
+# rule 4: an incomplete record is answered
+m=$(mutant p16 "$NDT" \
+    '        elif s["complete"] is not True:' \
+    '        elif False:')
+report 'P16: rule 4: an incomplete record is answered' "$m" \
+       'test_rule4_record_incomplete' py
+
+# rule 4: entries the proxy cannot show are ignored
+m=$(mutant p17 "$NDT" \
+    '        elif s["unrendered_entries"] > 0:' \
+    '        elif False:')
+report 'P17: rule 4: entries the proxy cannot show are ignored' "$m" \
+       'test_rule4_unrendered_entries' py
+
+# rule 4: replayed entries are ignored
+m=$(mutant p18 "$NDT" \
+    '        elif (s["replay_restored"] or 0) > 0:' \
+    '        elif False:')
+report 'P18: rule 4: replayed entries are ignored' "$m" \
+       'test_rule4_replay_restored' py
+
+# rule 4: a switch only the rule clock has is skipped
+m=$(mutant p19 "$NDT" \
+    '    for d in sorted(switches):
+        if d in unanswered:' \
+    '    for d in sorted(d for d in switches if d in krows):
+        if d in unanswered:')
+report 'P19: rule 4: a switch only the rule clock has is skipped' "$m" \
+       'test_rule4_a_switch_only_the_rule_clock_has_is_evaluated' py
+
+# rule 6: another boot's window is compared by number
+m=$(mutant p20 "$NDT" \
+    '    if win["boot"] != boot:                                        # 6: never compared' \
+    '    if False:')
+report 'P20: rule 6: another boot'\''s window is compared by number' "$m" \
+       'test_rule6_other_boot_is_never_compared' py
+
+# 7a: the twin's own routes are listed
+m=$(mutant p21 "$NDT" \
+    '    if writer == "control_plane":                                  # 7a: the twin'\''s own route' \
+    '    if False:')
+report 'P21: 7a: the twin'\''s own routes are listed' "$m" \
+       'test_7a_control_plane_is_never_listed' py
+
+# 7b: an entry with no stamp is excluded
+m=$(mutant p22 "$NDT" \
+    '        return ("unknown", "the proxy holds no write time for this entry")' \
+    '        return None')
+report 'P22: 7b: an entry with no stamp is excluded' "$m" \
+       'test_7b_no_stamp_is_unknown' py
+
+# 7b: an unknown outcome is read as an api write
+m=$(mutant p23 "$NDT" \
+    '    if writer is None:
+        return ("unknown", "the outcome of the last write to this entry is unknown")' \
+    '    if writer is None:
+        writer = "api"')
+report 'P23: 7b: an unknown outcome is read as an api write' "$m" \
+       'test_7b_writer_null_is_unknown' py
+
+# 7b: a package's write is read as an api write
+m=$(mutant p24 "$NDT" \
+    '    if writer == "package":
+        return ("unknown", "written by an app package, whose writes ndt does not date")' \
+    '    if writer == "package":
+        writer = "api"')
+report 'P24: 7b: a package'\''s write is read as an api write' "$m" \
+       'test_7b_package_is_unknown' py
+
+# 7c: a rewritten entry falls through to its first write
+m=$(mutant p25 "$NDT" \
+    '    if content is not None:                                        # 7c: never at first_at' \
+    '    if content is not None and False:')
+report 'P25: 7c: a rewritten entry falls through to its first write' "$m" \
+       'test_7c_never_dated_at_first_at' py
+
+# 7c: a rewritten entry is also listed under its first writer's window
+m=$(mutant p26 "$NDT" \
+    '            return ("unknown", P4_TAIL_WHY)
+        return None
+    if s <= first <= e:' \
+    '            return ("unknown", P4_TAIL_WHY)
+        return ("unknown", "x") if s <= first <= e else None
+    if s <= first <= e:')
+report 'P26: 7c: a rewritten entry is also listed under its first writer'\''s window' "$m" \
+       'test_7c_not_under_the_first_writers_window' py
+
+# 7d: a write inside the window is not dated
+m=$(mutant p27 "$NDT" \
+    '    if s <= first <= e:                                            # 7d' \
+    '    if False:')
+report 'P27: 7d: a write inside the window is not dated' "$m" \
+       'test_7d_a_write_inside_the_window_is_dated' py
+
+# 7e: a rewrite after a pending tail is excluded
+m=$(mutant p28 "$NDT" \
+    '        if content > e and not closed:                             # 7e' \
+    '        if False:')
+report 'P28: 7e: a rewrite after a pending tail is excluded' "$m" \
+       'test_7e_a_rewrite_after_a_pending_tail_is_unknown' py
+
+# 7e: a write after a pending tail is excluded
+m=$(mutant p29 "$NDT" \
+    '    if first > e and not closed:                                   # 7e' \
+    '    if False:')
+report 'P29: 7e: a write after a pending tail is excluded' "$m" \
+       'test_7e_a_write_after_a_pending_tail_is_unknown' py
+
+# a closed tail is not honoured
+m=$(mutant p30 "$NDT" \
+    '"closed": w[3] == "closed"' \
+    '"closed": False')
+report 'P30: a closed tail is not honoured' "$m" \
+       'test_7e_a_closed_tail_excludes_a_later_rewrite' py
+
+# rule 8: the table is not part of a rule's identity
+m=$(mutant p31 "$NDT" \
+    '    return _p4_key("entry", d, en["table"], en.get("priority"), en["match"])' \
+    '    return _p4_key("entry", d, en.get("priority"), en["match"])')
+report 'P31: rule 8: the table is not part of a rule'\''s identity' "$m" \
+       'test_rule8_equal_shown_in_different_tables_are_two_rules' py
+
+# rule 9: a kernel row the proxy did not read is not printed
+m=$(mutant p32 "$NDT" \
+    '                if (f.get("priority"), json.dumps(f.get("match", {}), sort_keys=True)) not in shown:' \
+    '                if False:')
+report 'P32: rule 9: a kernel row the proxy did not read is not printed' "$m" \
+       'test_rule9_a_kernel_row_the_proxy_did_not_read_is_a_note' py
+
+# rule 9: the kernel's staleness marker is not printed
+m=$(mutant p33 "$NDT" \
+    '        elif sw.get("stale_since") is not None:' \
+    '        elif False:')
+report 'P33: rule 9: the kernel'\''s staleness marker is not printed' "$m" \
+       'test_rule9_the_kernels_staleness_markers_are_printed' py
+
+# rule 9 (widening): a printed note is counted as a question
+m=$(mutant s1 "$NDT" \
+    '                    NOTE\ *)     info "  P4: ${line#NOTE }" ;;' \
+    '                    NOTE\ *)     info "  P4: ${line#NOTE }"; RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 )) ;;')
+report 'S1: rule 9 (widening): a printed note is counted as a question' "$m" \
+       '  rule 9: and not counted'
+
+# (widening) the P4 questions are counted with no app window
+m=$(mutant s2 "$NDT" \
+    '        p4pre="$(printf '\''%s'\'' "$entries" | residue_rule_lines 0 "$now" p4 "" PREMISE "$p4ctx")"' \
+    '        p4pre="$(printf '\''%s'\'' "$entries" | residue_rule_lines 0 "$now" p4 "" PREMISE "$p4ctx")"
+        [[ "$p4pre" == *QUESTION* ]] && RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))')
+report 'S2: (widening) the P4 questions are counted with no app window' "$m" \
+       '🔴 no window and no rule clock: rc 0, nothing asked'
+
+# rules 2-4: a question is printed and not counted
+m=$(mutant s3 "$NDT" \
+    '                    QUESTION\ *) warn "  P4: ${line#QUESTION }. NOT CHECKED"
+                                 RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 )) ;;' \
+    '                    QUESTION\ *) warn "  P4: ${line#QUESTION }. NOT CHECKED" ;;')
+report 'S3: rules 2-4: a question is printed and not counted' "$m" \
+       '  rule 4: the tally'
+
+# rule 5: a sealed window is compared
+m=$(mutant s4 "$NDT" \
+    '                p4nc="it ended by itself or was stopped outside ndt, so its end is a file time"' \
+    '                :')
+report 'S4: rule 5: a sealed window is compared' "$m" \
+       '🔴 an app that ended by itself (a sealed edge): NOT CHECKED on P4'
+
+# rule 5: a NOT CHECKED window is not counted
+m=$(mutant s5 "$NDT" \
+    '                warn "      proxy dates rules by, so no rule is attributed to it. (one question)"
+                RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))' \
+    '                warn "      proxy dates rules by, so no rule is attributed to it. (one question)"')
+report 'S5: rule 5: a NOT CHECKED window is not counted' "$m" \
+       '  a record with no clock record (an older ndt): one question'
+
+# a clock record of another stop is used
+m=$(mutant s6 "$NDT" \
+    '    if [[ "$ws" != "$2" || "$we" != "$3" ]]; then' \
+    '    if false; then')
+report 'S6: a clock record of another stop is used' "$m" \
+       '🔴 a clock record of another stop: NOT CHECKED on P4'
+
+# rule 5: a start read from a file time is used
+m=$(mutant s7 "$NDT" \
+    '    if [[ "$src" != etimes ]]; then' \
+    '    if false; then')
+report 'S7: rule 5: a start read from a file time is used' "$m" \
+       '🔴 a start read from a file time: NOT CHECKED on P4'
+
+# rule 5: a record with no boot id is used
+m=$(mutant s8 "$NDT" \
+    '    if [[ -z "$boot" || "$boot" == - ]]; then' \
+    '    if false; then')
+report 'S8: rule 5: a record with no boot id is used' "$m" \
+       '🔴 a record whose boot could not be read: NOT CHECKED on P4'
+
+# rule 8: a rule dated in one window is also counted undatable
+m=$(mutant s9 "$NDT" \
+    '            [[ -n "${p4_dated[$key]:-}" ]] || RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + 1 ))' \
+    '            RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + 1 ))')
+report 'S9: rule 8: a rule dated in one window is also counted undatable' "$m" \
+       '🔴 P4, dated in one window and UNKNOWN in another: 1 dated, 0 undatable'
+
+# rule 8: an undatable rule is counted once per window
+m=$(mutant s10 "$NDT" \
+    '                    *age=UNKNOWN*) n_unk=$(( n_unk + 1 )); p4_unk[$key]=1 ;;' \
+    '                    *age=UNKNOWN*) n_unk=$(( n_unk + 1 )); p4_unk[$key$n_rules$a]=1 ;;')
+report 'S10: rule 8: an undatable rule is counted once per window' "$m" \
+       '🔴 P4, two windows over one rewritten route: the tally says 1, not 2'
+
+# rule 8: --check's row counts an undatable rule once per window
+m=$(mutant s10r "$NDT" \
+    '                    *age=UNKNOWN*) n_unk=$(( n_unk + 1 )); p4_unk[$key]=1 ;;' \
+    '                    *age=UNKNOWN*) n_unk=$(( n_unk + 1 )); p4_unk[$key$n_rules$a]=1 ;;')
+report 'S10R: rule 8: --check'\''s row counts an undatable rule once per window' "$m" \
+       '🔴 two windows over the same 2 rows: still 2' row
+
+# rule 1: OVS reads the rule clock
+m=$(mutant s11 "$NDT" \
+    '    if [[ "$plane" == p4 && -n "$entries" ]]; then' \
+    '    if [[ -n "$entries" ]]; then')
+report 'S11: rule 1: OVS reads the rule clock' "$m" \
+       '🔴 rule 1: OVS does not read the rule clock'
+
+# rules 2-3: CANNOT WINDOW does not say what the list is
+m=$(mutant s12 "$NDT" \
+    '                    warn "      this is the kernel'\''s whole flow table, not a rules-in-window list."' \
+    '                    :')
+report 'S12: rules 2-3: CANNOT WINDOW does not say what the list is' "$m" \
+       '  and what the list below it is'
+
+# report: the clock is read after the etimes
+m=$(mutant w1 "$NDT" \
+    'dmono[$a]="$(mono_start_of "$p4m1" "${dmono[$a]}")"' \
+    'dmono[$a]="$(mono_start_of "$(mono_boot_read | cut -d'\'' '\'' -f1)" "${dmono[$a]}")"')
+report 'W1: report: the clock is read after the etimes' "$m" \
+       '🔴 report: a rule 0.5 s before (clock - etimes) is inside the live window'
+
+# ndt apps stop: the clock is read after the etimes
+m=$(mutant w2 "$NDT" \
+    'awe="$(mono_start_of "$awm" "$awe")"' \
+    'awe="$(mono_start_of "$(mono_boot_read | cut -d'\'' '\'' -f1)" "$awe")"')
+report 'W2: ndt apps stop: the clock is read after the etimes' "$m" \
+       '🔴 stop: a rule 0.5 s before (clock - etimes) is inside the window it dated'
+
+# app_stop: the clock is read after the etimes
+m=$(mutant w3 "$NDT" \
+    'wms="$(mono_start_of "$wmono" "$wet")"' \
+    'wms="$(mono_start_of "$(mono_boot_read | cut -d'\'' '\'' -f1)" "$wet")"')
+report 'W3: app_stop: the clock is read after the etimes' "$m" \
+       '🔴 app_stop: a rule 0.5 s before (clock - etimes) is inside its recorded window'
+
+# the 1 s for the truncated etimes is gone (report)
+m=$(mutant w4a "$NDT" \
+    'BEGIN { printf "%.6f\n", m - e - 1 }' \
+    'BEGIN { printf "%.6f\n", m - e }')
+report 'W4A: the 1 s for the truncated etimes is gone (report)' "$m" \
+       '🔴 report: a rule 0.5 s before (clock - etimes) is inside the live window'
+
+# the 1 s for the truncated etimes is gone (stop)
+m=$(mutant w4b "$NDT" \
+    'BEGIN { printf "%.6f\n", m - e - 1 }' \
+    'BEGIN { printf "%.6f\n", m - e }')
+report 'W4B: the 1 s for the truncated etimes is gone (stop)' "$m" \
+       '🔴 stop: a rule 0.5 s before (clock - etimes) is inside the window it dated'
+
+# the 1 s for the truncated etimes is gone (app_stop)
+m=$(mutant w4c "$NDT" \
+    'BEGIN { printf "%.6f\n", m - e - 1 }' \
+    'BEGIN { printf "%.6f\n", m - e }')
+report 'W4C: the 1 s for the truncated etimes is gone (app_stop)' "$m" \
+       '🔴 app_stop: a rule 0.5 s before (clock - etimes) is inside its recorded window'
+
+# app_stop: the window's end is the clock read before the stop
+m=$(mutant w5 "$NDT" \
+    '            app_wait_stopped "$name" || return 1
+            wseen="$(mono_boot_read)"; wseen="${wseen%% *}"   # [Co-developed with claude code -- Adam] verified gone' \
+    '            app_wait_stopped "$name" || return 1
+            wseen="$wmono"')
+report 'W5: app_stop: the window'\''s end is the clock read before the stop' "$m" \
+       '🔴 app_stop: the window'\''s end is read once the stop is verified'
+
+# app_start leaves the clock record
+m=$(mutant c1 "$NDT" \
+    '    rm -f "$(app_windowclockfile "$name")"   # [Co-developed with claude code -- Adam] and its clock record' \
+    '    :')
+report 'C1: app_start leaves the clock record' "$m" \
+       '🔴 and the clock record beside it (P4)' win
+
+# the helper-app branch writes no clock record
+m=$(mutant c2 "$NDT" \
+    '            app_window_clock_record "$name" "$wstart" "$wms" "$wsrc" "$wboot" "$wseen" || true' \
+    '            :')
+report 'C2: the helper-app branch writes no clock record' "$m" \
+       '🔴 the verified stop (helper app) left a clock record, tail pending' win
+
+# the nsr|viz|te branch writes no clock record
+m=$(mutant c3 "$NDT" \
+    '                (( vrc == 0 || vrc == 2 )) && { app_window_clock_record "$name" "$wstart" "$wms" "$wsrc" "$wboot" "$wseen" || true; }' \
+    '                :')
+report 'C3: the nsr|viz|te branch writes no clock record' "$m" \
+       '🔴 nsr'\''s verified stop (0) leaves a clock record, tail pending' win
+
+# a stop records its tail as drained, which nothing waited for
+m=$(mutant c4 "$NDT" \
+    'mono_end=%s\ntail=pending\nboot_id=%s\n' \
+    'mono_end=%s\ntail=closed\nboot_id=%s\n')
+report 'C4: a stop records its tail as drained, which nothing waited for' "$m" \
+       '🔴 the verified stop (helper app) left a clock record, tail pending' win
+
+# the helper-app branch writes the record before the stop is verified
+m=$(mutant c5 "$NDT" \
+    '            app_wait_stopped "$name" || return 1' \
+    '            app_window_record "$name" "$wstart"; app_window_clock_record "$name" "$wstart" "$wms" "$wsrc" "$wboot" "$wseen"
+            app_wait_stopped "$name" || return 1')
+report 'C5: the helper-app branch writes the record before the stop is verified' "$m" \
+       '🔴 an rc-1 stop (sim) writes no clock record' win
+
+# the nsr|viz|te branch writes the records on a stop it could not verify
+m=$(mutant c6 "$NDT" \
+    '                (( vrc == 0 || vrc == 2 )) && { app_window_record "$name" "$wstart" || true; }
+                (( vrc == 0 || vrc == 2 )) && { app_window_clock_record' \
+    '                true && { app_window_record "$name" "$wstart" || true; }
+                true && { app_window_clock_record')
+report 'C6: the nsr|viz|te branch writes the records on a stop it could not verify' "$m" \
+       '🔴 an rc-1 stop (nsr) writes no clock record' win
+
+# registry_clear_stale writes a clock record
+m=$(mutant c7 "$NDT" \
+    '            if ! app_window_record "$name" "$start" "$end"; then' \
+    '            if ! { app_window_record "$name" "$start" "$end" && { app_window_clock_record "$name" "$start" "" other - ""; true; }; }; then')
+report 'C7: registry_clear_stale writes a clock record' "$m" \
+       '🔴 registry_clear_stale writes no clock record' win
+
+
+# [Co-developed with claude code -- Adam]
+# A rule-clock stamp that is not a usable time is rule 2; a premise that printed nothing is a question.
+# rule 2: a stamp that is NaN is used
+m=$(mutant p34 "$NDT" \
+    '    if not math.isfinite(v):
+        return False' \
+    '    if False:
+        return False')
+report 'P34: rule 2: a stamp that is NaN is used' "$m" \
+       'test_rule2_first_at_nan' py
+
+# rule 2: a negative stamp is used
+m=$(mutant p35 "$NDT" \
+    '    if v < 0:
+        return False' \
+    '    if False:
+        return False')
+report 'P35: rule 2: a negative stamp is used' "$m" \
+       'test_rule2_first_at_negative' py
+
+# rule 2: an entry that does not say content_at is read as never rewritten
+m=$(mutant p36 "$NDT" \
+    '            if not all(key in en for key in ("first_at", "content_at", "writer")):' \
+    '            if False:')
+report 'P36: rule 2: an entry that does not say content_at is read as never rewritten' "$m" \
+       'test_rule2_entry_without_content_at' py
+
+# rule 2: a stamp later than the proxy's own clock reading is used
+m=$(mutant p37 "$NDT" \
+    '                if en[t] is not None and en[t] > mono:' \
+    '                if False:')
+report 'P37: rule 2: a stamp later than the proxy'\''s own clock reading is used' "$m" \
+       'test_rule2_first_at_later_than_mono_now' py
+
+# a premise that printed nothing is not counted
+m=$(mutant s13 "$NDT" \
+    '            [[ "$p4pre" == *END ]] || {
+                warn "  P4: ndt could not evaluate the proxy'\''s rule clock -- no P4 rule is dated. NOT CHECKED"
+                RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            }' \
+    '            :')
+report 'S13: a premise that printed nothing is not counted' "$m" \
+       '🔴 a premise that printed nothing: one question'
+
 
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.

@@ -150,6 +150,11 @@ http_get_graph() { [[ -s "$REPO/graph.json" ]] && cat "$REPO/graph.json"; }
 # codes below stay about the up-target baseline, which is what this suite is for.
 http_get_flow_entries() { echo "[]"; }
 lock_probe() { echo free; }
+# [Co-developed with claude code -- Adam] On P4 (FX_BMV2 > 0) the scan also reads the proxy'"'"'s
+# rule clock on :8081 and this host'"'"'s monotonic clock: answered "no answer" and a fixed reading,
+# so this suite reaches no port there either.
+proxy_rule_clock() { printf "\n000"; }
+mono_boot_read() { echo "5000.400000 boot-a"; }
 netem_count() { echo 0; }
 ndt_sudo_report() { return 0; }
 ndt_sudo_rows() { echo one-row; }

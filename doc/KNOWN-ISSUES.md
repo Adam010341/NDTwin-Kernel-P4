@@ -138,8 +138,11 @@ switch tables from the controller's REST API (not from the kernel's cached copy)
 is known to install. Waiting before you run the report does not help: a rule's install time is computed
 from the cached table as it was last polled, and the window's end is fixed when the app is stopped
 (`app_window_record` and `app_stop` in `tools/test_workflow/ndt`), so no amount of waiting closes the gap. This applies to OVS
-only; on P4 the report prints `NOT CHECKED` (see "On P4, `ndt` cannot tell when a rule was installed"
-under Limitations). None yet that makes the window exact.
+only. On P4 rules are dated from the proxy's own read of the switches (`GET /p4/rule_clock`, not the
+kernel's cached copy), and an app's window starts at the monotonic clock minus the app's `ps etimes`
+and one second; the cases it cannot date are listed under Limitations, "On P4, `ndt` cannot date some
+rules". The P4 dating has not yet been verified on a live fabric. None yet that makes the window exact
+on OVS.
 
 Failure direction: optimistic.
 
@@ -668,6 +671,27 @@ the app runs, because it hands the lock to another client while the app still be
 
 ---
 
+### (if an app was started and stopped outside `ndt` after `ndt` last stopped it) Its window is the old one
+
+**What you see.** `ndt apps orphans` and `ndt status --check` answer about an app's window from the
+record of the last stop `ndt` made, although the app ran again since, started and stopped by the lab
+helper's own commands. On OVS, and on P4 when the record is from an earlier boot, rules from that later
+run fall outside the old window and are not listed. On P4 in the same boot, the rules that run wrote
+through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean) while `ndt` does not yet wait for an app's last
+writes to reach the switches.
+
+**When.** Only for an app that ran without a pidfile after `ndt apps stop` wrote its record: the lab
+helper's own `sim-start` and `sim-stop`, or `energy-start` and `energy-stop`. On P4 and on OVS alike;
+on P4 this has not yet been verified on a live fabric.
+
+**Why.** `ndt` reads the stop's record (`app_window_read` in `tools/test_workflow/ndt`) when the app
+has no pidfile and no live process, and nothing on the machine records the helper's own start and
+stop. `ndt apps <name>` removes the record and `ndt apps stop <name>` writes a new one.
+
+**What to do.** Start and stop the apps with `ndt apps <name>` and `ndt apps stop <name>`.
+
+Failure direction: optimistic.
+
 ## OVS
 
 ### B-9 Powering an OVS switch off and on cuts every host behind it, and every check says healthy
@@ -835,6 +859,24 @@ Failure direction: silent.
 
 ---
 
+### (P4, if a stamped table entry is modified outside the proxy) The report dates the rule by its first write
+
+**What you see.** A table entry rewritten on a switch with `simple_switch_CLI` (or anything else that
+does not go through the proxy) after the proxy first wrote it is dated by the proxy's first write. The
+report then lists it as written at that time, or leaves it out of an app's window, while what it holds
+now was written later.
+
+**When.** Only for writes that bypass the proxy, on an entry the proxy had already written.
+
+**Why.** The proxy dates only the writes it makes (`GET /p4/rule_clock`); a rewrite it did not make
+does not move `content_at`, and `ndt` reads the entry as unchanged since `first_at`. Not yet verified
+on a live fabric.
+
+**What to do.** Do not modify fabric switches' tables outside the proxy while you rely on the
+`rules-in-window` row; see B-18 for converting CLI scripts to entries the proxy writes.
+
+Failure direction: optimistic.
+
 ## Limitations
 
 These are not defects. They are limits of the measurement or of the environment that are easy to
@@ -884,13 +926,40 @@ had been shaped was not recorded. The shaping stays gone until the links are reb
 (`doc/2026-11-05_user-guide.md`, the paragraph on links shaped with a bandwidth), and shows how to
 check the queueing tree before and after with `tools/test_workflow/qdisc_snapshot.sh`.
 
-### On P4, `ndt` cannot tell when a rule was installed
+### On P4, `ndt` cannot date some rules
 
-The P4 proxy now stamps every rule it installs, so the flow statistics it serves carry a real age for
-those rules. `ndt` still treats the whole P4 plane as having no time axis
-(`window_blindspot` in `tools/test_workflow/ndt`). On a P4 fabric, `ndt apps stop`, `ndt apps orphans` and
-`ndt status --check` therefore cannot date any rule to an app's time window, and their `rules-in-window`
-row prints `NOT CHECKED`, which is not "clean". To find the rules an app left behind on P4, read the
-switch tables themselves. The user guide describes this in section 4.5 (`doc/2026-11-05_user-guide.md`,
-the paragraph on the `rules-in-window` row). It is the unfixed remainder of G-13, which `doc/FIXED-ISSUES.md` lists as partly fixed. ndt's P4 limit
-is documented, so it is kept here as a limitation and not as an open defect.
+On a P4 fabric whose switches run NDTwin's own pipeline, `ndt apps stop`, `ndt apps orphans` and
+`ndt status --check` date rules from the proxy's `GET /p4/rule_clock` (`p4_rule_lines` in
+`tools/test_workflow/ndt`). Some rules cannot be dated that way. Each is listed with `age=UNKNOWN` and
+its reason, and the `rules-in-window` row prints `NOT CHECKED`, which is not "clean":
+
+- every rule, when the rule clock does not answer, answers anything but 200, cannot be read or is of a
+  version `ndt` does not read, or when `ndt` and the proxy are not on the same host in the same boot,
+  their clocks disagree, or `ndt` cannot read its own clock;
+- every rule of a switch the proxy could not read (a busy switch too), that is missing from its answer,
+  that runs a program that is not NDTwin's own (package pipelines are not dated at all) or has no
+  pipeline record at the proxy, whose record at the proxy is incomplete, that holds entries the proxy
+  cannot show, or that holds entries the proxy wrote back when it re-adopted the switch. A
+  record made incomplete by a delete left in doubt stays so until a pipeline push to that switch or a
+  later delete of that entry, which can be for the life of the fabric;
+- a rule the proxy holds no write time for, whose last write's outcome is unknown, or that an app
+  package or a writer `ndt` does not know wrote;
+- a rule rewritten in place inside an app's window. Every route an app sets for a host is one: it
+  replaces the host's bring-up entry, whose first write is the bring-up's;
+- a rule written through the API after an app's recorded stop. `ndt` does not yet wait for an app's
+  last writes to reach the switches when it stops it, so a write landing after the stop may still be
+  the app's. After
+  `ndt apps stop`, and after the stop that `ndt down` makes, any rule written through the API reads
+  `NOT CHECKED` under that app's window until the app's next start, on a busy fabric and an idle one
+  alike.
+
+An app's whole window is `NOT CHECKED` (one unanswered question, no rule attributed to it) when `ndt`
+did not record it on the clock the proxy dates rules by: a record written by an older `ndt`, an app
+that ended by itself or was stopped by the lab helper's own command after `ndt` started it, a start
+read from a file's time, or a clock record that does not match the window, cannot be read, or has no
+boot id (an app the helper started and stopped by itself is the entry "Its window is the old one",
+under Apps run by `ndt`). To find what an app left behind in these cases, read the switch tables themselves. The user
+guide describes this in section 4.5 (`doc/2026-11-05_user-guide.md`, the paragraph on the
+`rules-in-window` row). None of this has been verified on a live fabric yet; the tests use a stand-in
+rule clock. These are the documented limits of `ndt`'s dating on P4, kept here as a limitation and
+not as an open defect.
