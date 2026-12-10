@@ -156,12 +156,20 @@ struct Fabric
         oneWay(b, bPort, a, aPort);
     }
 
-    /// Marks one direction of a cable down, as a link failure does; the edge stays in the graph.
-    void markDown(const std::string& a, const std::string& b)
+    /// Sets the state fields of one direction of a cable; the edge stays in the graph.
+    void setState(const std::string& a,
+                  const std::string& b,
+                  bool isUp,
+                  bool isEnabled,
+                  bool adminDisabled = false,
+                  bool declaredDown = false)
     {
         const auto [e, found] = boost::edge(at.at(a), at.at(b), *graph);
         ASSERT_TRUE(found) << a << " -> " << b;
-        (*graph)[e].isUp = false;
+        (*graph)[e].isUp = isUp;
+        (*graph)[e].isEnabled = isEnabled;
+        (*graph)[e].adminDisabled = adminDisabled;
+        (*graph)[e].declaredDown = declaredDown;
     }
 
     obs::PathIndex index() const { return obs::PathIndex::fromGraph(*graph); }
@@ -404,38 +412,81 @@ TEST(ObservedPathDecide, TheWindowFitsInTheActiveWindow)
     EXPECT_LE(sflow::kObservedPathWindowMs, sflow::kFlowActiveWindowMs);
 }
 
-// A held chain ends when one of its links is marked down, though the link stays in the graph. A
-// freshly sampled full chain is still accepted, down mark or not.
-TEST(ObservedPathDecide, AHeldChainEndsWhenOneOfItsLinksIsDown)
+// The four held-chain cases below share one shape: chain A held, the flow still active, nothing
+// sampled in the last second, and one state of the link s1 -> s4, which stays in the graph.
+static obs::Decision
+heldAfter(Fabric& f,
+          bool isUp,
+          bool isEnabled,
+          bool adminDisabled = false,
+          bool declaredDown = false)
+{
+    const HeldPath held = heldA(f);
+    f.setState("s1", "s4", isUp, isEnabled, adminDisabled, declaredDown);
+    return decideFor(f, hopsA(kNow - 2000), held);
+}
+
+// A link the loader started not up and not enabled, which discovery never brought up, carries no
+// evidence that anything failed: the held chain stays. The control is a link that is up.
+TEST(ObservedPathDecide, AHeldChainStaysOverALinkNeverSeenUp)
+{
+    Fabric up = leafSpine();
+    const obs::Decision control = heldAfter(up, true, true);
+    EXPECT_EQ(control.outcome, PathOutcome::Held);
+    EXPECT_FALSE(control.heldLinkGone);
+
+    Fabric neverUp = leafSpine();
+    const obs::Decision kept = heldAfter(neverUp, false, false);
+    EXPECT_FALSE(kept.heldLinkGone) << "a link never seen up ended the held chain";
+    EXPECT_EQ(kept.outcome, PathOutcome::Held);
+    EXPECT_EQ(kept.held.path, pathA());
+}
+
+// A link discovery had enabled that is no longer up (the derived liveness took it down) ends the
+// held chain, and the samples still decide in the same pass. Acceptance reads no down mark.
+TEST(ObservedPathDecide, AHeldChainEndsWhenALinkOfItWentDown)
 {
     Fabric f = leafSpine();
-    const HeldPath held = heldA(f);
-
-    // Control: every link usable, the flow active, nothing fresh: the chain is held.
-    const obs::Decision kept = decideFor(f, hopsA(kNow - 2000), held);
-    EXPECT_EQ(kept.outcome, PathOutcome::Held);
-    EXPECT_FALSE(kept.heldLinkGone);
-
-    f.markDown("s1", "s4");
-
-    const obs::Decision ended = decideFor(f, hopsA(kNow - 2000), held);
+    const obs::Decision ended = heldAfter(f, false, true);
     EXPECT_TRUE(ended.heldLinkGone);
-    EXPECT_EQ(ended.outcome, PathOutcome::Nothing)
-        << "a chain over a link marked down must not be held";
+    EXPECT_EQ(ended.outcome, PathOutcome::Nothing) << "a chain over a link that went down was held";
     EXPECT_TRUE(ended.held.empty());
 
-    const obs::Decision moved = decideFor(f, hopsB(kNow), held);
+    Fabric g = leafSpine();
+    const HeldPath held = heldA(g);
+    g.setState("s1", "s4", false, true);
+    const obs::Decision moved = decideFor(g, hopsB(kNow), held);
     EXPECT_EQ(moved.outcome, PathOutcome::Observed) << "the samples still decide in the same pass";
     EXPECT_EQ(moved.held.path, pathB());
 
-    const obs::Decision overDown = decideFor(f, hopsA(kNow));
+    const obs::Decision overDown = decideFor(g, hopsA(kNow));
     EXPECT_EQ(overDown.outcome, PathOutcome::Observed)
         << "acceptance does not read the down mark: the samples are the evidence";
     EXPECT_EQ(overDown.held.path, pathA());
 }
 
+// A failure declared for a link (reported, declared or injected) ends the held chain, even on a
+// link discovery never enabled: the declaration leaves isEnabled as it was.
+TEST(ObservedPathDecide, AHeldChainEndsWhenALinkOfItIsDeclaredDown)
+{
+    Fabric f = leafSpine();
+    const obs::Decision ended = heldAfter(f, false, false, false, true);
+    EXPECT_TRUE(ended.heldLinkGone);
+    EXPECT_EQ(ended.outcome, PathOutcome::Nothing) << "a chain over a declared-down link was held";
+}
+
+// An operator's disable (disableSwitchAndEdges: not enabled, adminDisabled) ends the held chain,
+// although the link still reads up.
+TEST(ObservedPathDecide, AHeldChainEndsWhenAnOperatorDisablesALinkOfIt)
+{
+    Fabric f = leafSpine();
+    const obs::Decision ended = heldAfter(f, true, false, true);
+    EXPECT_TRUE(ended.heldLinkGone);
+    EXPECT_EQ(ended.outcome, PathOutcome::Nothing) << "a chain over a disabled link was held";
+}
+
 // The samples stop at s4 (the 12-09 blackhole). Not accepted, and `path` never ends at s4: it
-//     is the held chain, or the walk.
+// is the held chain, or the walk.
 TEST(ObservedPathDecide, AChainThatStopsAtASwitchIsNotAccepted)
 {
     const Fabric f = leafSpine();

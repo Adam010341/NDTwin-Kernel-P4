@@ -53,6 +53,23 @@ portLookup(const std::map<std::pair<uint32_t, uint32_t>, std::size_t>& map,
     return lookup(map, std::make_pair(agentIp, port));
 }
 
+/**
+ * Whether NDTwin knows this link to be down, as opposed to not knowing its state.
+ *
+ * The topology loader starts every link not up and not enabled, and only discovery (updateLinks,
+ * updateHosts) enables it, so "not up and not enabled" is a link never seen up: no evidence that
+ * anything failed. A link is known to be down when an operator disabled it (adminDisabled, set
+ * with isEnabled = false by disableSwitchAndEdges), when a failure was declared, reported or
+ * injected for it (declaredDown, which leaves isEnabled as it was, so it may never have been
+ * seen up), or when it was enabled and is no longer up (the derived liveness taking a switch's
+ * links down, or a declaration). Nothing else sets isEnabled back to false.
+ */
+bool
+isKnownDown(const EdgeProperties& edge)
+{
+    return edge.adminDisabled || edge.declaredDown || (edge.isEnabled && !edge.isUp);
+}
+
 /// A switch by its dpid, a host by its first address.
 uint64_t
 nodeIdOf(const VertexProperties& vertex)
@@ -221,7 +238,7 @@ PathIndex::fromGraph(const Graph& graph)
             link.to = to;
             link.fromPort = edge.srcInterface;
             link.toPort = edge.dstInterface;
-            link.usable = ::isUsable(edge);
+            link.knownDown = isKnownDown(edge);
             link.key = ObservedEdgeKey{nodeIdOf(graph[from]),
                                        edge.srcInterface,
                                        index.m_nodes[from].isHost,
@@ -230,7 +247,7 @@ PathIndex::fromGraph(const Graph& graph)
                                        index.m_nodes[to].isHost};
             const std::size_t l = index.m_links.size();
             index.m_links.push_back(link);
-            index.m_keys[link.key] = link.usable;
+            index.m_keys[link.key] = link.knownDown;
             byEnds[{from, to}] = l;
 
             // The port a switch sends on, keyed as findEdgeByAgentIpAndPort matches it.
@@ -330,7 +347,7 @@ PathIndex::contains(const ObservedEdgeKey& key) const
 }
 
 bool
-PathIndex::isUsableLink(const ObservedEdgeKey& key) const
+PathIndex::isKnownDownLink(const ObservedEdgeKey& key) const
 {
     const auto it = m_keys.find(key);
     return it != m_keys.end() && it->second;
@@ -359,17 +376,17 @@ decide(uint32_t srcIp,
         return out; // nothing held: the row shows the walk
     }
 
-    // Rule 2. A held link that is no longer in the graph, or is marked down or disabled there,
-    // ends the held chain. Acceptance (rule 4) does not look at that mark: the samples are the
-    // evidence, and a down mark can be stale.
+    // Rule 2. A held link that is no longer in the graph, or is known to be down there, ends the
+    // held chain; a link never seen up does not. Acceptance (rule 4) does not look at these marks:
+    // the samples are the evidence, and a down mark can be stale.
     HeldPath kept = held;
     const bool heldLinkGone =
         std::any_of(kept.edges.begin(), kept.edges.end(), [&index](const ObservedEdgeKey& key) {
-            return !index.contains(key) || !index.isUsableLink(key);
+            return !index.contains(key) || index.isKnownDownLink(key);
         });
     if (!kept.empty() && heldLinkGone)
     {
-        // A held link is gone or down: forget the chain, and decide on the samples.
+        // A held link is gone or known to be down: forget the chain, and decide on the samples.
         kept = HeldPath{};
         out.heldLinkGone = true;
     }

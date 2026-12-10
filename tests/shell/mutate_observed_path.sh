@@ -12,7 +12,7 @@
 # gives, including its rule that EVERY BUILD GOES THROUGH tools/build_guard/guarded_build.sh WITH
 # JOBS=1.
 #
-# 31 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
+# 34 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
 # another rule: a fork also leaves a sampled link off the chain, and a repeated node is also caught
 # by the step bound. Removing the Fork rule (O1) or the Cycle rule (O12) changes which rule refuses,
 # not whether anything is accepted, so those two are caught only through the rule the tests assert
@@ -96,7 +96,8 @@ HOSTS_ONLY='            if (index.m_nodes[from].isHost)
             {
                 for (const uint32_t ip : graph[from].ip)'
 LABELS='    return computedPathEmpty ? "none" : "computed";'
-USABLE='            return !index.contains(key) || !index.isUsableLink(key);'
+HELD_LINK_DOWN='            return !index.contains(key) || index.isKnownDownLink(key);'
+KNOWN_DOWN='    return edge.adminDisabled || edge.declaredDown || (edge.isEnabled && !edge.isUp);'
 RULE5='    if (!kept.empty())
     {
         out.outcome = PathOutcome::Held;'
@@ -138,7 +139,8 @@ add_anchor "ambiguous"           "$OBS"   "$AMBIGUOUS"
 add_anchor "port-zero"           "$OBS"   "$PORT_ZERO"
 add_anchor "hosts-only"          "$OBS"   "$HOSTS_ONLY"
 add_anchor "labels"              "$OBS"   "$LABELS"
-add_anchor "usable"              "$OBS"   "$USABLE"
+add_anchor "held-link-down"      "$OBS"   "$HELD_LINK_DOWN"
+add_anchor "known-down"          "$OBS"   "$KNOWN_DOWN"
 add_anchor "rule5"               "$OBS"   "$RULE5"
 add_anchor "eviction-stamp"      "$OBS"   "$EVICTION_STAMP"
 add_anchor "cross-kill"          "$OBS"   "$CROSS_KILL"
@@ -464,10 +466,25 @@ mutate "S4 path_unconfirmed_at is computed on path" "$PATHS" \
 '        auto pathIt = row.find("path");' \
     P4PathVisibility.TheMarkDescribesTheComputedPathAndFallsBackToPath
 
-mutate "O15 rule 2 ignores whether a held link is usable" "$OBS" \
-"$USABLE" \
+mutate "O15 rule 2 ignores whether a held link is known to be down" "$OBS" \
+"$HELD_LINK_DOWN" \
 '            return !index.contains(key);' \
-    ObservedPathDecide.AHeldChainEndsWhenOneOfItsLinksIsDown
+    ObservedPathDecide.AHeldChainEndsWhenALinkOfItWentDown
+
+mutate "O17 a link never seen up counts as down" "$OBS" \
+"$KNOWN_DOWN" \
+'    return edge.adminDisabled || edge.declaredDown || !edge.isUp;' \
+    ObservedPathDecide.AHeldChainStaysOverALinkNeverSeenUp
+
+mutate "O18 an operator's disable does not count as down" "$OBS" \
+"$KNOWN_DOWN" \
+'    return edge.declaredDown || (edge.isEnabled && !edge.isUp);' \
+    ObservedPathDecide.AHeldChainEndsWhenAnOperatorDisablesALinkOfIt
+
+mutate "O19 a declared failure does not count as down" "$OBS" \
+"$KNOWN_DOWN" \
+'    return edge.adminDisabled || (edge.isEnabled && !edge.isUp);' \
+    ObservedPathDecide.AHeldChainEndsWhenALinkOfItIsDeclaredDown
 
 mutate "O16 rule 5 skipped: a refused pass drops the held chain" "$OBS" \
 "$RULE5" \
