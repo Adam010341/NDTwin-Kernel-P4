@@ -340,7 +340,11 @@ def inv05_path_consistency(ctx: Context, src: str, dst: str,
                        f"no flow {src}->{dst} in the table; with FLOW_IDLE_TIMEOUT at 15 s this "
                        f"means the traffic stopped, not that the path is wrong")
 
-    paths = {tuple((h.get("node"), h.get("interface")) for h in (f.get("path") or [])) for f in mine}
+    # `computed_path` when present: `path` follows each flow's own samples, so two flows of one pair
+    # can rightly differ there. [Co-developed with claude code -- Adam]
+    paths = {tuple((h.get("node"), h.get("interface"))
+                   for h in ((f["computed_path"] if "computed_path" in f else f.get("path")) or []))
+             for f in mine}
     ev = {"distinct_paths": len(paths), "records": len(mine),
           "path": [list(p) for p in list(paths)[:2]]}
 

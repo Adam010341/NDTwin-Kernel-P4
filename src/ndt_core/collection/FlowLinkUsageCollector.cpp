@@ -1,6 +1,7 @@
 #include "ndt_core/collection/FlowLinkUsageCollector.hpp"
 #include "common_types/GraphTypes.hpp"
 #include "ndt_core/collection/Classifier.hpp"
+#include "ndt_core/collection/ObservedPath.hpp" // [Co-developed with claude code -- Adam]
 // [Co-developed with claude code -- Adam] The per-worker queue and the worker loop.
 #include "ndt_core/collection/SPSCQueue.hpp"
 #include "ndt_core/collection/TopologyAndFlowMonitor.hpp"
@@ -1679,6 +1680,14 @@ FlowLinkUsageCollector::handlePacket(char* buffer, size_t len)
 
                     stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
                     info.endTime = utils::getCurrentTimeMillisSystemClock();
+                    observed::recordHop(info,
+                                        agentIp,
+                                        inputPort,
+                                        outputPort,
+                                        utils::getCurrentTimeMillisSteadyClock());
+                    // [Co-developed with claude code -- Adam] The call above records where this
+                    // sample was taken, for the observed path: under this lock, with no graph
+                    // call. See ObservedPath.hpp.
                 }
                 else // New flow
                 {
@@ -1705,6 +1714,12 @@ FlowLinkUsageCollector::handlePacket(char* buffer, size_t len)
                         stats.ingresspacketCountCurrent = 0;
                     }
                     stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
+                    observed::recordHop(info,
+                                        agentIp,
+                                        inputPort,
+                                        outputPort,
+                                        utils::getCurrentTimeMillisSteadyClock());
+                    // [Co-developed with claude code -- Adam] As in the branch above.
                 }
 
                 // This read of m_flowInfoTable was itself unguarded before, and operator[] can both
@@ -2716,15 +2731,15 @@ FlowLinkUsageCollector::getFlowInfoJson(sflow::FlowLivenessFilter filter)
         j["estimated_packet_rate_in_the_last_sec"] = flowInfo.estimatedPacketSendingRateImmediately;
         j["first_sampled_time"] = utils::formatTime(flowInfo.startTime);
         j["latest_sampled_time"] = utils::formatTime(flowInfo.endTime);
-        j["path"] = nlohmann::json::array();
-        // for (const auto& [node, interface] : m_allPathMap[{flowKey.srcIP, flowKey.dstIP}])
-        // {
-        //     j["path"].push_back({{"node", node}, {"interface", interface}});
-        // }
-        for (const auto& [node, interface] : flowInfo.flowPath)
-        {
-            j["path"].push_back({{"node", node}, {"interface", interface}});
-        }
+        // [Co-developed with claude code -- Adam]
+        // `path` is what the last observed-path pass decided (ObservedPath.hpp): the links the
+        // flow was sampled on when they formed one chain from its source host to its destination
+        // host, the last such chain while the flow keeps sending, or else the walk of the
+        // forwarding tables. `path_source` says which, and `computed_path` is always the walk.
+        j["path"] = observed::pathToJson(observed::shownPath(flowInfo));
+        j["path_source"] =
+            observed::pathSourceLabel(flowInfo.pathOutcome, flowInfo.flowPath.empty());
+        j["computed_path"] = observed::pathToJson(flowInfo.flowPath);
 
         result.push_back(j);
     }
@@ -3208,6 +3223,81 @@ FlowLinkUsageCollector::getPathBetweenHostsJson(const std::string& srcHostName,
     return result;
 }
 
+// [Co-developed with claude code -- Adam]
+// The observed path, once per pass. Locks: the flow-table mutex (shared) for the copy, then the
+// graph mutex (shared) for the index, then nothing for the decisions, then the flow-table mutex
+// (unique, one flow at a time) for the write-back -- never two at once, so no lock order is added.
+// Cost: one copy of each flow's hop records (at most kMaxHopRecords) and held chain, one pass over
+// the graph's edges, and per flow two map lookups per hop plus a walk over its fresh links.
+void
+FlowLinkUsageCollector::updateObservedPaths()
+{
+    struct Input
+    {
+        FlowKey key;
+        std::vector<HopRecord> hops;
+        HeldPath held;
+        int64_t lastFreshEvictionMs = kNoFreshEviction;
+    };
+
+    // Read only by the DEBUG line at the end, which a build may compile out.
+    [[maybe_unused]] const auto passStart = std::chrono::steady_clock::now();
+    std::vector<Input> inputs;
+    int64_t nowSteady = 0;
+    {
+        std::shared_lock<std::shared_mutex> lk(m_flowInfoTableMutex);
+        // One `now` for the pass, read where the hop records are copied: no record in the copy
+        // can be newer than it.
+        nowSteady = utils::getCurrentTimeMillisSteadyClock();
+        inputs.reserve(m_flowInfoTable.size());
+        for (const auto& [key, info] : m_flowInfoTable)
+        {
+            inputs.push_back(Input{key, info.hops, info.observedHeld, info.lastFreshEvictionMs});
+        }
+    }
+    if (inputs.empty())
+    {
+        return;
+    }
+
+    observed::PathIndex index;
+    m_topologyAndFlowMonitor->visitGraphShared(
+        [&index](const Graph& graph) { index = observed::PathIndex::fromGraph(graph); });
+
+    [[maybe_unused]] std::size_t observedCount = 0;
+    [[maybe_unused]] std::size_t heldCount = 0;
+    for (Input& input : inputs)
+    {
+        observed::Decision decision = observed::decide(input.key.srcIP,
+                                                       input.key.dstIP,
+                                                       input.hops,
+                                                       index,
+                                                       nowSteady,
+                                                       input.lastFreshEvictionMs,
+                                                       input.held);
+        observedCount += decision.outcome == PathOutcome::Observed ? 1 : 0;
+        heldCount += decision.outcome == PathOutcome::Held ? 1 : 0;
+
+        std::unique_lock<std::shared_mutex> lk(m_flowInfoTableMutex);
+        auto it = m_flowInfoTable.find(input.key);
+        if (it != m_flowInfoTable.end())
+        {
+            it->second.pathOutcome = decision.outcome;
+            it->second.observedHeld = std::move(decision.held);
+        }
+    }
+
+    SPDLOG_LOGGER_DEBUG(Logger::instance(),
+                        "observed-path pass: {} flows ({} observed, {} held), {} links, {} us",
+                        inputs.size(),
+                        observedCount,
+                        heldCount,
+                        index.linkCount(),
+                        std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - passStart)
+                            .count());
+}
+
 void
 FlowLinkUsageCollector::calFlowPathByQueried()
 {
@@ -3233,6 +3323,10 @@ FlowLinkUsageCollector::calFlowPathByQueried()
 
     while (m_running.load(std::memory_order_relaxed))
     {
+        // [Co-developed with claude code -- Adam] The observed path is decided before the walk,
+        // in the same pass; it takes no lock this loop holds.
+        updateObservedPaths();
+
         // Snapshot keys under a shared/read lock
         std::vector<FlowInfoKey> keys;
         {

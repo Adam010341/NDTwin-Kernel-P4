@@ -64,6 +64,9 @@ void attachToNode(nlohmann::json& node, const VertexProperties& vertex, const Fl
  *              it is.
  * @param stats What the proxy last said, per dpid. When it is empty nothing is marked.
  *
+ * The path scanned is the row's `computed_path`, the walk of the tables, when the row has one, and
+ * its `path` otherwise. [Co-developed with claude code -- Adam]
+ *
  * A path element is a host, and is never looked up, only when it is the one the row names: the
  * first element when its `node` is the row's `src_ip`, the last when its `node` is the row's
  * `dst_ip` and its `interface` is 0 (that is how the walk writes both ends: on a small fabric a

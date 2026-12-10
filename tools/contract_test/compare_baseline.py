@@ -112,7 +112,10 @@ def facts_graph_data(d):
 def facts_flow_data(d):
     return {
         "flows_detected": _cat(len(d)),
-        "all_paths_populated": all(f.get("path") for f in d) if d else False,
+        # [Co-developed with claude code -- Adam] The computed path when the record has one: `path`
+        # can be the sampled links, which are there even when the flow tables are not.
+        "all_paths_populated": all(
+            f["computed_path"] if "computed_path" in f else f.get("path") for f in d) if d else False,
         "any_rate_nonzero": any(
             (f.get("estimated_flow_sending_rate_bps_in_the_last_sec") or 0) > 0 for f in d),
         "any_packet_rate_nonzero": any(

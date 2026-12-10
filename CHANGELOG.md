@@ -188,6 +188,25 @@ repository.
 
 ### Changed
 
+#### Kernel and its API
+
+- A flow's `path` in `/ndt/get_detected_flow_data` and `/ndt/get_detected_top_k_flow_data` now
+  follows the links the flow was sampled on. When the links sampled in the last second form exactly
+  one chain from the source host to the destination host, `path` is that chain; otherwise it is the
+  flow's last such chain while the flow keeps sending, or the path computed from the forwarding
+  tables as before. The new `path_source` says which (`observed`, `observed_held`, `computed` or
+  `none`), the new `computed_path` always carries the computed path, and `path_unconfirmed_at` now
+  describes `computed_path`. A held path ends when the flow has not been sampled for 3 s, when
+  another chain is seen, or when a link of it is no longer in the topology, was disabled by an
+  operator, has a failure declared for it, or is enabled and not up (a link that is neither enabled
+  nor up does not end it). With link telemetry, flows under about 100 packets/s on a path of three
+  switches mostly keep their computed path; where samples name both ports (OVS, cooperative
+  telemetry) a small flow is observed more often, which has not been measured. On a live
+  fabric on 2026-12-09 a flow that a rule moved to another spine was still drawn on its old path for
+  the rest of its life, about 39 s, while the links' flow sets showed the move within a second. This
+  change has not been run on a live fabric, and it has not been verified for a P4 program driven by
+  its own controller. (#209)
+
 #### P4 proxy
 
 - At startup the proxy pushes the pipeline only to switches that confirmed it as their primary

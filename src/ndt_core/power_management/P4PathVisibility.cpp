@@ -84,7 +84,14 @@ annotateFlowRows(nlohmann::json& rows, const FlowStatsByDpid& stats)
         {
             continue;
         }
-        const auto pathIt = row.find("path");
+        // [Co-developed with claude code -- Adam] The mark is about the path the twin worked out
+        // from the tables, `computed_path`; `path` can be the links the flow was sampled on,
+        // which no table lookup produced. A row that has no `computed_path` is read by `path`.
+        auto pathIt = row.find("computed_path");
+        if (pathIt == row.end())
+        {
+            pathIt = row.find("path");
+        }
         if (pathIt == row.end() || !pathIt->is_array())
         {
             continue;
