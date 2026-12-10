@@ -397,7 +397,7 @@ repository.
   #202, #203, #205 and #207 now state what a later live run on 2026-12-10 on bmv2, with the `nsr`
   and `te` apps, showed, in place of the notes that it had not been run; what it did not cover is
   still said to be not run. F-18 no longer says that a powered-off switch's links to other switches
-  read `"declared"` whatever the polls: in one of three runs they read `"switch-unreachable"`. (#N)
+  read `"declared"` whatever the polls: in one of three runs they read `"switch-unreachable"`. (#211)
 
 ### Fixed
 
