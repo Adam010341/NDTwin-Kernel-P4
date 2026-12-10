@@ -269,6 +269,32 @@ TEST(P4PathVisibility, APathThatDoesNotStartAtItsSourceHostIsScannedFromItsFirst
         << "the first element was skipped without asking whose address it is";
 }
 
+TEST(P4PathVisibility, TheMarkDescribesTheComputedPathAndFallsBackToPath)
+{
+    // [Co-developed with claude code -- Adam] A row whose `path` is the chain the flow was sampled
+    // on (h3 -> s2 -> s3 -> s1 -> h1) and whose `computed_path` is the walk of the tables, through
+    // s5, which hides 6 rows. The mark is about the walk: it names s5, then s1.
+    const json computed = json::array({hop(kH3, 1), hop(2, 5), hop(5, 1), hop(1, 1), hop(kH1, 0)});
+    p4paths::FlowStatsByDpid stats = firewallStats();
+    stats[5] = count(6);
+
+    json withComputed = row(firewallPath());
+    withComputed["computed_path"] = computed;
+    json rows = json::array({withComputed});
+    p4paths::annotateFlowRows(rows, stats);
+    ASSERT_TRUE(rows.at(0).contains("path_unconfirmed_at")) << rows.dump();
+    EXPECT_EQ(rows.at(0).at("path_unconfirmed_at"),
+              json::array({{{"dpid", 5}, {"unrendered_entries", 6}},
+                           {{"dpid", 1}, {"unrendered_entries", 8}}}))
+        << "the mark was computed on `path` instead of `computed_path`";
+
+    // A row with no `computed_path` (one built by an older kernel, or by hand) is read by `path`.
+    const json fallback = annotatedOne(firewallPath(), stats);
+    ASSERT_TRUE(fallback.contains("path_unconfirmed_at")) << fallback.dump();
+    EXPECT_EQ(fallback.at("path_unconfirmed_at"),
+              json::array({{{"dpid", 1}, {"unrendered_entries", 8}}}));
+}
+
 TEST(P4PathVisibility, AnEmptyPathGetsNoKey)
 {
     // The walk could not trace the flow. There is no path to confirm or not.

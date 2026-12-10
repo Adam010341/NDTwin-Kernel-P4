@@ -206,6 +206,11 @@ add_executable(
   # whose tables the twin cannot fully read. The pure functions; the wiring is in the file above.
   test_P4PathVisibility.cpp
 
+  # [Co-developed with claude code -- Adam] doc/2026-01-02_ndt_api.md section 4: a flow's `path`
+  # follows the links it was sampled on, with `path_source` and `computed_path` beside it. The
+  # decision as a pure function, the graph index, the hop records, and the rows as served.
+  test_ObservedPath.cpp
+
   # [Co-developed with claude code -- Adam] The /ndt/p4 routes: relayed to a fake proxy on a
   # loopback port with method, query and body intact, the proxy's status and body handed back
   # unchanged, and nothing relayed off the allowlist or on a fabric with no P4 switch.

@@ -567,6 +567,23 @@ class TopologyAndFlowMonitor
     std::set<sflow::FlowKey> getEdgeFlowSet(Graph::edge_descriptor e) const;
     std::set<sflow::FlowKey> getEdgeFlowSetNoLock(Graph::edge_descriptor e) const;
     Graph getGraph() const;
+
+    /**
+     * @brief Runs @p fn on the graph under one shared hold of the graph mutex, without a copy.
+     *
+     * [Co-developed with claude code -- Adam]
+     * For a reader that needs one consistent view of every edge, once: getGraph() would copy
+     * every edge's flow set to give it that. @p fn must not call back into this monitor (the
+     * mutex is not recursive), must not take another lock, and must not keep a reference to the
+     * graph after it returns.
+     */
+    template <typename Fn>
+    void visitGraphShared(Fn&& fn) const
+    {
+        std::shared_lock lock(*m_graphMutex);
+        std::forward<Fn>(fn)(static_cast<const Graph&>(*m_graph));
+    }
+
     void setVertexDeviceName(Graph::vertex_descriptor v, std::string name);
     void setVertexNickname(Graph::vertex_descriptor v, std::string name);
     bool getVertexIsEnabled(Graph::vertex_descriptor v);

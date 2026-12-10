@@ -119,6 +119,9 @@ class FlowLinkUsageCollector
     // [Co-developed with claude code -- Adam] Test seam: puts a row with a known path in the
     // flow table, which only the path walk writes from live samples. Nothing else uses it.
     friend class FlowRowsTestPeer;
+    // [Co-developed with claude code -- Adam] Test seam: puts rows with hop records in the flow
+    // table and runs one observed-path pass on them. Nothing else uses it.
+    friend class ObservedPathTestPeer;
 
   public:
     FlowLinkUsageCollector(std::shared_ptr<TopologyAndFlowMonitor> topologyAndFlowMonitor,
@@ -773,6 +776,18 @@ class FlowLinkUsageCollector
 
     void purgeIdleFlows();
     void fetchAllDestinationPaths();
+
+    /**
+     * @brief One observed-path pass over every tracked flow (ObservedPath.hpp).
+     *
+     * [Co-developed with claude code -- Adam]
+     * Run by calFlowPathByQueried before its walk, in the same 1 Hz loop. Never holds two locks
+     * at once: the hop records and the held chains are copied under one shared hold of the
+     * flow-table mutex (where the clock is read, once), the graph index is built under one shared
+     * hold of the graph mutex, the decisions are made with no lock, and each is written back under
+     * the flow-table mutex alone. It writes only `observedHeld` and `pathOutcome`.
+     */
+    void updateObservedPaths();
     void calFlowPathByQueried();
     void workerLoop(size_t qid);
 

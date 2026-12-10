@@ -188,6 +188,19 @@ repository.
 
 ### Changed
 
+#### Kernel and its API
+
+- A flow's `path` in `/ndt/get_detected_flow_data` and `/ndt/get_detected_top_k_flow_data` now
+  follows the links the flow was sampled on. When the links sampled in the last second form exactly
+  one chain from the source host to the destination host, `path` is that chain; otherwise it is the
+  flow's last such chain while the flow keeps sending, or the path computed from the forwarding
+  tables as before. The new `path_source` says which (`observed`, `observed_held`, `computed` or
+  `none`), the new `computed_path` always carries the computed path, and `path_unconfirmed_at` now
+  describes `computed_path`. Flows under about 100 packets/s keep their computed path. On a live
+  fabric on 2026-12-09 a flow that a rule moved to another spine was still drawn on its old path for
+  the rest of its life, about 39 s, while the links' flow sets showed the move within a second. This
+  change has not been run on a live fabric. (#N)
+
 #### P4 proxy
 
 - At startup the proxy pushes the pipeline only to switches that confirmed it as their primary

@@ -57,8 +57,9 @@ add_compile_options(
 # GCC 13 at -O3 reports -Wmaybe-uninitialized inside Boost.Graph's adj_list_edge_iterator: it
 # cannot prove that the iterator's cached out-edge range (its optional `edges` member) is set
 # when read, though Boost reads it only while the iterator is not at the end, and sets it then.
-# Three files take the demotion: TopologyAndFlowMonitor.cpp (one site is inside Boost's own
-# adjacency_list copy) and tests/test_TopologyAndFlowMonitor{,_mininet}.cpp. In them the warning
+# Four files take the demotion: TopologyAndFlowMonitor.cpp (one site is inside Boost's own
+# adjacency_list copy), ObservedPath.cpp (it reads every edge of the graph once a second) and
+# tests/test_TopologyAndFlowMonitor{,_mininet}.cpp. In them the warning
 # stays visible but does not fail a GCC build that is not Debug (an empty build type included);
 # every other file still fails on it. This keeps fatal what GCC reports and nothing more: a read
 # GCC does not flag is still missed. Debug builds and clang are unaffected.

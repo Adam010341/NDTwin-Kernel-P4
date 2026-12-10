@@ -4,9 +4,11 @@
 #include <array> // FlowKey's IPv6 addresses [Co-developed with claude code -- Adam]
 #include <charconv>
 #include <chrono>
+#include <compare> // ObservedEdgeKey's defaulted <=> [Co-developed with claude code -- Adam]
 #include <cstddef>
 #include <cstdint>
 #include <cstring> // identifyFrame copies addresses out of the sampled header
+#include <limits>  // kNoFreshEviction [Co-developed with claude code -- Adam]
 #include <optional>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -1290,6 +1292,72 @@ parseLivenessFilter(std::string_view value, FlowLivenessFilter& out)
     return false;
 }
 
+// =================================================================================================
+// What a flow was sampled on
+// [Co-developed with claude code -- Adam]
+//
+// The API's `path` used to be only the walk of the forwarding tables NDTwin can read. A flow that a
+// rule moved (an ACL, a package's own table) was still drawn on its old route, although every link
+// it crossed was being sampled. These are the per-flow fields the observed path is built from: the
+// ingest writes the hop records beside the flow's other per-sample fields, and the path pass
+// (ObservedPath.hpp) decides from them, once a second, what `path` shows.
+// =================================================================================================
+
+/// One (sampling switch, ingress port, egress port) the flow's samples named, and when the latest
+/// such sample arrived. Ports are the ones the rest of the collector uses (after the ifIndex
+/// mapping); 0 means the sample carried no port on that side.
+struct HopRecord
+{
+    uint32_t agentIp = 0;
+    uint32_t inPort = 0;
+    uint32_t outPort = 0;
+    /// Steady clock, milliseconds, the clock of the per-sample packet queue.
+    int64_t lastMs = 0;
+
+    bool operator==(const HopRecord&) const = default;
+};
+
+/// A directed link named by what survives a topology reload: each end's node (a switch's dpid,
+/// a host's first address) and port.
+struct ObservedEdgeKey
+{
+    uint64_t srcNode = 0;
+    uint32_t srcPort = 0;
+    bool srcIsHost = false;
+    uint64_t dstNode = 0;
+    uint32_t dstPort = 0;
+    bool dstIsHost = false;
+
+    auto operator<=>(const ObservedEdgeKey&) const = default;
+};
+
+/// The last full chain a flow was seen on: the path in the walk's encoding, and its links.
+struct HeldPath
+{
+    Path path;
+    std::vector<ObservedEdgeKey> edges;
+
+    bool empty() const { return path.empty(); }
+    bool operator==(const HeldPath&) const = default;
+};
+
+/// What the last path pass decided for a flow. `Nothing` is the zero value on purpose: the ingest
+/// creates a row up to a second before any pass decides it, and such a row must read as the
+/// computed path, never as an observed one.
+enum class PathOutcome : uint8_t
+{
+    Nothing = 0, ///< `path` is the computed path (or empty)
+    Observed = 1, ///< `path` is the chain accepted by this pass
+    Held = 2,     ///< `path` is the last accepted chain, kept while the flow sends
+};
+
+/// Hop records kept per flow. The oldest is replaced when a new one arrives on a full list.
+constexpr std::size_t kMaxHopRecords = 64;
+/// W: how recent a hop record must be to count towards the observed path, in milliseconds.
+constexpr int64_t kObservedPathWindowMs = 1000;
+/// `FlowInfo::lastFreshEvictionMs` before any record younger than W has been evicted.
+constexpr int64_t kNoFreshEviction = std::numeric_limits<int64_t>::min();
+
 /**
  * @brief Detailed view of a single flow across the network.
  *
@@ -1315,7 +1383,17 @@ struct FlowInfo
     bool isElephantFlowImmediately = false;
     bool isAck = false;
     bool isPureAck = false;
+    /// The walk of the forwarding tables NDTwin can read, served as `computed_path`.
     Path flowPath;
+
+    // [Co-developed with claude code -- Adam] The observed path; see HopRecord above.
+    /// Written by the ingest only, under the flow-table lock it already holds.
+    std::vector<HopRecord> hops;
+    /// When a hop record younger than W was last evicted (steady clock); the ingest writes it.
+    int64_t lastFreshEvictionMs = kNoFreshEviction;
+    /// Written by the path pass only.
+    HeldPath observedHeld;
+    PathOutcome pathOutcome = PathOutcome::Nothing;
 };
 
 /**

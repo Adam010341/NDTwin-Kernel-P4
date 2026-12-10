@@ -548,6 +548,50 @@ TEST_F(FlowKeyFamiliesTest, TheTwoHalvesOfADualPortSampleAreTheTwoOneSidedSample
 }
 
 // =================================================================================================
+// Where the sample was taken, for the observed path (ObservedPath.hpp)
+// [Co-developed with claude code -- Adam]
+// =================================================================================================
+
+TEST_F(FlowKeyFamiliesTest, ASampleRecordsWhereItWasTakenOnItsFlow)
+{
+    // No destination paths were ever set: the record is written whatever the walk knows.
+    const int64_t before = utils::getCurrentTimeMillisSteadyClock();
+    feed("emitted_udp.bin"); // ingress 3, egress 4
+    const int64_t after = utils::getCurrentTimeMillisSteadyClock();
+
+    const auto table = m_collector->getFlowInfoTable();
+    ASSERT_EQ(table.size(), 1u);
+    const sflow::FlowInfo& info = table.begin()->second;
+    ASSERT_EQ(info.hops.size(), 1u);
+    EXPECT_EQ(info.hops[0].agentIp, kAgentIp);
+    EXPECT_EQ(info.hops[0].inPort, kIngressPort);
+    EXPECT_EQ(info.hops[0].outPort, kEgressPort);
+    EXPECT_GE(info.hops[0].lastMs, before) << "the record's time is the steady clock at the sample";
+    EXPECT_LE(info.hops[0].lastMs, after);
+    EXPECT_EQ(info.pathOutcome, sflow::PathOutcome::Nothing) << "no path pass has run";
+}
+
+TEST_F(FlowKeyFamiliesTest, ASecondSampleOfTheSameHopRefreshesItsRecord)
+{
+    // The second sample takes the existing-flow branch of the ingest, the first the new-flow one.
+    feed("emitted_udp.bin");
+    const auto first = m_collector->getFlowInfoTable();
+    ASSERT_EQ(first.size(), 1u);
+    ASSERT_EQ(first.begin()->second.hops.size(), 1u);
+    const int64_t firstAt = first.begin()->second.hops[0].lastMs;
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    feed("emitted_udp.bin");
+
+    const auto second = m_collector->getFlowInfoTable();
+    ASSERT_EQ(second.size(), 1u);
+    const sflow::FlowInfo& info = second.begin()->second;
+    EXPECT_EQ(info.hops.size(), 1u) << "the same hop must not get a second record";
+    ASSERT_FALSE(info.hops.empty());
+    EXPECT_GT(info.hops[0].lastMs, firstAt) << "the second sample did not refresh the record";
+}
+
+// =================================================================================================
 // What the endpoint publishes
 // =================================================================================================
 
