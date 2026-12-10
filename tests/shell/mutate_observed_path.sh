@@ -16,8 +16,10 @@
 # another rule: a fork also leaves a sampled link off the chain, and a repeated node is also caught
 # by the step bound. Removing the Fork rule (O1) or the Cycle rule (O12) changes which rule refuses,
 # not whether anything is accepted, so those two are caught only through the rule the tests assert
-# beside the outcome (`Decision::reason`). Every other mutation is caught by the outcome a user
-# sees; O11 included, because without the source-host check a chain is accepted.
+# beside the outcome (`Decision::reason`). The hop-record, eviction-stamp, index and ingest
+# mutations (H1-H3, I1-I4, G1-G2) are caught on recorded state: the hop records, the eviction
+# stamp and the index lookups. Every other mutation is caught by the outcome a user sees; O11
+# included, because without the source-host check a chain is accepted.
 #
 # G3 runs the collector's real 1 Hz loop (start() and stop()) for up to 4 s in its test.
 #

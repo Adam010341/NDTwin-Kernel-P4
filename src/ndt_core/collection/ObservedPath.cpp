@@ -63,6 +63,14 @@ portLookup(const std::map<std::pair<uint32_t, uint32_t>, std::size_t>& map,
  * injected for it (declaredDown, which leaves isEnabled as it was, so it may never have been
  * seen up), or when it was enabled and is no longer up (the derived liveness taking a switch's
  * links down, or a declaration). Nothing else sets isEnabled back to false.
+ *
+ * Two corners read a link as down that did not go down, and both only end a held chain (rule 4
+ * reads none of this):
+ *  - an operator disables and re-enables a switch: enabling sets isEnabled on every link of it,
+ *    so a link discovery never listed then reads enabled and not up until discovery lists it;
+ *  - a switch that has just come back (released by the derived liveness, or re-enabled): its
+ *    links read enabled and not up until the next link poll raises them, so a held chain through
+ *    it ends once in that window.
  */
 bool
 isKnownDown(const EdgeProperties& edge)
