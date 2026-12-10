@@ -394,7 +394,7 @@ repository.
   the case. (#206)
 - The user guide's sections 4.8 and 4.9, the API reference's section on `GET /p4/rule_clock`,
   `doc/KNOWN-ISSUES.md` F-18 and F-19, and the entries for #176, #184, #186, #189, #196 to #199,
-  #202, #203, #205 and #207 now state what a second live run on 2026-12-10 on bmv2, with the `nsr`
+  #202, #203, #205 and #207 now state what a later live run on 2026-12-10 on bmv2, with the `nsr`
   and `te` apps, showed, in place of the notes that it had not been run; what it did not cover is
   still said to be not run. F-18 no longer says that a powered-off switch's links to other switches
   read `"declared"` whatever the polls: in one of three runs they read `"switch-unreachable"`. (#N)
@@ -663,8 +663,8 @@ repository.
   when any selected app did not start, says `no app is numbered '9'` for a number that names no
   app and counts it as not started, takes such a word as it was typed, and when more than one
   was selected and some did not start ends with the same closing line as the named form. Run on
-  a live fabric on 2026-12-05 for the reply `3 9`, and on 2026-12-10 (bmv2, `ndt up p4 4`, once
-  each) for the replies `9 3`, `0` and `n*`: `9 3` said `no app is numbered '9' (the list runs
+  a live fabric on 2026-12-05 for the reply `3 9`, and on 2026-12-10 (bmv2, `ndt up p4 4`; `9 3`
+  once, `0` and `n*` in each of three runs) for the replies `9 3`, `0` and `n*`: `9 3` said `no app is numbered '9' (the list runs
   from 1 to 5)`, started `nsr`, ended with `1 of 2 app(s) did not start: 9` and exited 1; `0` said
   `no app is numbered '0' (the list runs from 1 to 5)` and exited 1; and `n*`, with a file named
   `nsr` in the current directory, said `unknown app: n* (known: energy sim nsr viz te)`, did not
@@ -786,7 +786,7 @@ repository.
   started by this stack, killed it and exited 0. Later that day it did the same over a live fabric (bmv2,
   `ndt up p4 4`, once): it took the fabric down, then said `killing` for that listener only, and exited
   0; the sweep runs after the fabric is down, so this does not show that it would spare the fabric's own
-  listeners. In the same run, with `nsr` running, setting the system clock 30 seconds ahead changed
+  listeners. In the same run, with `nsr` running, setting the system clock about 30 seconds ahead changed
   nothing `ndt` said of it: `ndt apps status` still showed it running, `ndt apps nsr` said it was
   already running, and `ndt apps stop nsr` stopped it (exit 0). No reused process ID was produced in
   these runs, and the rest of this entry was not run on a live fabric. (#198)

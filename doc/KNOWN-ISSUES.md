@@ -486,8 +486,8 @@ its edges keep `is_up` `true` for a while. Which edges, and for how long, depend
   `"switch-unreachable"`. Measured on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, the graph
   read once a second, three runs): all of the switch's edges to other switches read down 12 seconds
   after the power-off with `"declared"` in two runs, and 16 seconds after it with
-  `"switch-unreachable"` in the third. A switch that stays off that long shows them down even if it
-  is powered on before the second poll.
+  `"switch-unreachable"` in the third. A switch that stays off until they read `"declared"` shows
+  them down even if it is powered on before the second poll.
 - Its edges to other switches on a P4 fabric where some switch runs a package's own program, or the
   control plane is `external`: the same two-poll rule as its host edges.
 - Its edges to other switches on OVS: the two-poll rule, but the controller's own link report may
@@ -574,7 +574,7 @@ with the output port forwarding chose (`MyIngress` in `p4_proxy/p4_src/ndtwin_sw
 interface takes it (in `p4_proxy/mininet/link_telemetry.py`, `plan` gives an egress filter only to a
 port facing a host and `_commands` writes the filters), and Linux runs that filter before the
 interface's root queueing discipline, so a netem there drops a packet after it was sampled (in
-the two runs with an htb shaper, the htb dropped nothing). So the figure is what the switch
+the two runs that counted its drops, the htb dropped nothing). So the figure is what the switch
 forwarded toward the host. The edge's status and ages are asked of the node the edge
 leads to (`HttpSession::handleGetGraphData`, the `telemetryStatusFor` call on the edge's `dstIp`);
 for this edge that is the host, which never samples, so they stay `"unknown"` and `-1.0`
