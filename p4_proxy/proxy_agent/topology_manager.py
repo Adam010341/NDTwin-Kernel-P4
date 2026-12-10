@@ -24,7 +24,7 @@ from proxy_agent.slot_priority import (CONTROL_PLANE_ROUTE_PRIORITY, SlotPriorit
 from proxy_agent.sflow_emitter import DEFAULT_TOPO_FILE
 # [Co-developed with claude code -- Adam] Who the rule clock names for each write below. No
 # cycle: rule_install_times imports only the standard library.
-from proxy_agent.rule_install_times import WRITER_API, WRITER_CONTROL_PLANE
+from proxy_agent.rule_install_times import WRITER_API, WRITER_CONTROL_PLANE, push_void_reason
 
 # [Co-developed with claude code -- Adam]
 #
@@ -1571,6 +1571,10 @@ class TopologyManager:
         # [Co-developed with claude code -- Adam] The slot now holds the application's entry,
         # at the priority it asked for (decided 2026-10-16): a later modify must name that one.
         with self.slot_priorities().lock(dpid, ipv4_dst):
+            # [Co-developed with claude code -- Adam] The client is looked up under the slot lock,
+            # not before it: a readopt that swapped the client in between would have this write
+            # land through, and be dated on, a client nobody reads any more.
+            client = self.switches[dpid]
             success = self._write_slot(
                 dpid, ipv4_dst, client,
                 lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,
@@ -1826,6 +1830,8 @@ class TopologyManager:
         # prefix are separate entries and are not touched.
         address, prefix_len = slot_priority.split_route_key(ipv4_dst)
         with self.slot_priorities().lock(dpid, ipv4_dst):
+            # Under the slot lock, as in route_flow. [Co-developed with claude code -- Adam]
+            client = self.switches[dpid]
             restore_port = (self._control_plane_port(dpid, ipv4_dst)
                             if prefix_len == slot_priority.MAX_PREFIX_LEN else None)
             if restore_port is not None:
@@ -1938,6 +1944,8 @@ class TopologyManager:
         named = named_priority(priority)
         slots = self.slot_priorities()
         with slots.lock(dpid, ipv4_dst):
+            # Under the slot lock, as in route_flow. [Co-developed with claude code -- Adam]
+            client = self.switches[dpid]
             if named is not None:
                 check = getattr(client, "check_route_write", None)
                 if check is not None:
@@ -2051,7 +2059,6 @@ class TopologyManager:
                 # The port connecting src to next_node
                 out_port = self.net.edges[src, next_node]['port']
 
-                client = self.switches[src]
                 print(f"[TopologyManager] Proactive Rule: DPID {src}: {ipv4_dst}/32 -> Port {out_port} (MAC: {next_hop_mac})")
                 # [Co-developed with claude code -- Adam]
                 # Record only what the switch accepted. The return value was discarded here, so a
@@ -2061,6 +2068,9 @@ class TopologyManager:
                 # [Co-developed with claude code -- Adam] The proxy's own route: recorded at the
                 # control plane's priority, or forgotten if the switch did not confirm it.
                 with self.slot_priorities().lock(src, ipv4_dst):
+                    # Under the slot lock, as in route_flow: a readopt may swap the client
+                    # while this waits. [Co-developed with claude code -- Adam]
+                    client = self.switches[src]
                     ok = self._write_slot(
                         src, ipv4_dst, client,
                         lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port,
@@ -2246,6 +2256,14 @@ class TopologyManager:
                     # unknown, not zero. [Co-developed with claude code -- Adam]
                     failed["ryu_rules_lost"] = self.close_ryu_generation(
                         dpid, wiped, "readopt", new, push_failed=True)
+                    # [Co-developed with claude code -- Adam] For the same reason the old
+                    # client, which stays the switch's, must not go on serving the dates of
+                    # rules the push may have removed. The new client's record dropped its own
+                    # in set_forwarding_pipeline_config. None: the switch is taken to have
+                    # refused the push untouched (rule_install_times.PUSH_REFUSED_STATUSES).
+                    why = push_void_reason(e)
+                    if why is not None and old is not None:
+                        old.rule_install_times.void(why)
                 return failed
 
             # The push above emptied the switch: report what of the Ryu-path rules went with

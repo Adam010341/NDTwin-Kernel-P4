@@ -2370,10 +2370,13 @@ def _rule_clock_switch(dpid, client):
         return out
     out["pipeline_ndtwin"] = _rule_clock_pipeline_ndtwin(dpid)
     out["replay_restored"] = _rule_clock_replay_restored(dpid)
-    # The record is the client's own; in this version it is reported whole whenever there is a
-    # client. A stamp can outlive its rule (a delete that raised, a pipeline push that raised)
-    # and that is not detected yet.
-    out["complete"] = True
+    # The record is the client's own. It is incomplete after a pipeline push that raised (the
+    # dates from before it were dropped, and the switch may still hold those entries) and while
+    # a delete answered with an error could not be read back (that entry's date is kept and may
+    # outlive its rule); see RuleInstallTimes.incomplete_why. [Co-developed with claude code --
+    # Adam]
+    why = client.rule_install_times.incomplete_why()
+    out["complete"], out["complete_why"] = why is None, why
     try:
         entries = client.read_table_entries()
     except Exception as err:  # noqa: BLE001 -- the switch's answer, reported
@@ -2402,13 +2405,14 @@ def _rule_clock_switch(dpid, client):
     return out
 
 
-def _rule_clock_busy(dpid):
+def _rule_clock_busy(dpid, client):
     """A switch whose read slots stayed taken for TABLE_READ_WAIT_S: answered, not read."""
     out = _rule_clock_switch(dpid, None)
     out["read_error"] = (f"switch busy: no read slot of switch {dpid} came free within "
                          f"{TABLE_READ_WAIT_S:g} s ({TABLE_READS_PER_SWITCH} reads at a time per "
                          f"switch); nothing was read")
-    out["complete"], out["complete_why"] = True, None
+    why = client.rule_install_times.incomplete_why()
+    out["complete"], out["complete_why"] = why is None, why
     out["pipeline_ndtwin"] = _rule_clock_pipeline_ndtwin(dpid)
     out["replay_restored"] = _rule_clock_replay_restored(dpid)
     return out
@@ -2456,7 +2460,7 @@ async def rule_clock():
         try:
             await asyncio.wait_for(read_slots.acquire(), timeout=TABLE_READ_WAIT_S)
         except asyncio.TimeoutError:
-            return _rule_clock_busy(dpid)
+            return _rule_clock_busy(dpid, client)
         reader = loop.run_in_executor(_table_read_executor(dpid), _rule_clock_switch,
                                       dpid, client)
         # Given back when the read ends, not when this request does.

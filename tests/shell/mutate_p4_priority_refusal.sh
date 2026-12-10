@@ -386,8 +386,12 @@ each_mutation() {
     # Atomic per slot.
     "$m" "19. the modify checks and writes without the slot's lock" "$TOPO" \
         '        with slots.lock(dpid, ipv4_dst):
+            # Under the slot lock, as in route_flow. [Co-developed with claude code -- Adam]
+            client = self.switches[dpid]
             if named is not None:' \
         '        with threading.Lock():
+            # Under the slot lock, as in route_flow. [Co-developed with claude code -- Adam]
+            client = self.switches[dpid]
             if named is not None:' \
         'test_an_install_cannot_land_between_a_modifys_check_and_its_write'
 
@@ -451,23 +455,20 @@ each_mutation() {
         'CONTROL_PLANE_ROUTE_PRIORITY = 11' \
         'test_the_control_plane_priority_is_the_ovs_routers'
 
-    "$m" "28. the push epoch moves only after a push that returned" "$CLIENT" \
+    "$m" "28. the push epoch does not move before the RPC" "$CLIENT" \
         '        self.pipeline_push_epoch += 1
         try:
+            self.stub.SetForwardingPipelineConfig(req, timeout=RPC_TIMEOUT_S)' \
+        '        try:
             self.stub.SetForwardingPipelineConfig(req, timeout=RPC_TIMEOUT_S)
-        finally:
             self.pipeline_push_epoch += 1' \
-        '        self.stub.SetForwardingPipelineConfig(req, timeout=RPC_TIMEOUT_S)
-        self.pipeline_push_epoch += 2' \
         'test_a_push_moves_the_epoch_on_both_sides_of_the_rpc'
 
     "$m" "29. a push that times out does not move the epoch after it" "$CLIENT" \
-        '        try:
-            self.stub.SetForwardingPipelineConfig(req, timeout=RPC_TIMEOUT_S)
-        finally:
+        '        finally:
             self.pipeline_push_epoch += 1' \
-        '        self.stub.SetForwardingPipelineConfig(req, timeout=RPC_TIMEOUT_S)
-        self.pipeline_push_epoch += 1' \
+        '        else:
+            self.pipeline_push_epoch += 1' \
         'test_a_push_that_times_out_still_moves_it'
 
     # Re-anchored on the line that now follows the early return (the refusal's wording is chosen
@@ -520,15 +521,19 @@ each_mutation() {
 
     "$m" "35. an install writes without the slot's lock" "$TOPO" \
         '        with self.slot_priorities().lock(dpid, ipv4_dst):
-            success = self._write_slot(' \
+            # [Co-developed with claude code -- Adam] The client is looked up under the slot lock,' \
         '        with threading.Lock():
-            success = self._write_slot(' \
+            # [Co-developed with claude code -- Adam] The client is looked up under the slot lock,' \
         'test_an_install_cannot_land_between_a_modifys_check_and_its_write'
 
     "$m" "36. a delete or A-4d restore writes without the slot's lock" "$TOPO" \
         '        with self.slot_priorities().lock(dpid, ipv4_dst):
+            # Under the slot lock, as in route_flow. [Co-developed with claude code -- Adam]
+            client = self.switches[dpid]
             restore_port = (self._control_plane_port(dpid, ipv4_dst)' \
         '        with threading.Lock():
+            # Under the slot lock, as in route_flow. [Co-developed with claude code -- Adam]
+            client = self.switches[dpid]
             restore_port = (self._control_plane_port(dpid, ipv4_dst)' \
         'test_a_restore_cannot_land_between_a_modifys_check_and_its_write'
 

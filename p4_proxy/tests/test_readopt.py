@@ -63,6 +63,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from proxy_agent import api_routes, topology_manager  # noqa: E402
 from proxy_agent.topology_manager import TopologyManager  # noqa: E402
+from proxy_agent.rule_install_times import RuleInstallTimes  # noqa: E402
 # [Co-developed with claude code -- Adam]
 # The endpoint goes through main.readopt_switch now, because what a foreign
 # pipeline changes about a re-adoption is package knowledge. Guarded the way
@@ -108,6 +109,9 @@ class FakeClient:
         self.sample_at_start = None
         self.stopped = False
         self.routes = []
+        # The record a failed push makes readopt drop on the client it keeps, as on the real
+        # client. [Co-developed with claude code -- Adam]
+        self.rule_install_times = RuleInstallTimes()
 
     def start(self, push_config=True):
         self.log.append(("start", self.dpid, push_config))

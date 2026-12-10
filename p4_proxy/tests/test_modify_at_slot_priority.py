@@ -49,6 +49,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from proxy_agent import api_routes  # noqa: E402
 from proxy_agent.topology_manager import TopologyManager  # noqa: E402
+from proxy_agent.rule_install_times import RuleInstallTimes  # noqa: E402
 
 try:
     import grpc  # noqa: E402
@@ -680,6 +681,9 @@ class ReadoptClient(SlotClient):
         self.push_raises = push_raises
         self.pipeline_push_epoch = 0
         self.stopped = False
+        # A push that raised drops the dates of the client readopt keeps, so the double holds
+        # the record the real client does. [Co-developed with claude code -- Adam]
+        self.rule_install_times = RuleInstallTimes()
 
     def start(self, push_config=True):
         pass

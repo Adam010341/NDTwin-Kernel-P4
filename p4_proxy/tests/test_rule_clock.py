@@ -20,6 +20,12 @@ also keeps `content_at` (the last write on top of the first stamp) and `writer` 
   5. **`api_writes_in_flight`** counts a write handler from its entry until it returns or raises.
   6. **The route's body**: its shape, an unconnected switch, a failed read, 503 with no topology,
      and the reads off the event loop.
+  7. **A date ends with its rule.** A delete answered with an error is settled by reading the
+     entry back; a pipeline push that raised drops the dates of every client of the switch,
+     unless the switch refused it untouched; either leaves the switch `complete: false` until it
+     is settled. [Co-developed with claude code -- Adam]
+  8. **A write goes through the client the switch has now**: the route writes look the client up
+     under the slot's lock, so a readopt that swaps it while they wait is seen.
 
 The mutation gate is tests/shell/mutate_p4_rule_install_time.sh.
 
@@ -29,6 +35,8 @@ unittest rather than pytest, because the lane runs these files directly and pars
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import sys
@@ -48,7 +56,7 @@ try:
     from google.rpc import status_pb2
     from p4.v1 import p4runtime_pb2
 
-    from proxy_agent import api_routes, boot_identity, main, route_binding
+    from proxy_agent import api_routes, boot_identity, main, route_binding, slot_priority
     from proxy_agent import p4_client as p4_client_module
     from proxy_agent.rule_journal import TableJournals
     from proxy_agent.topology_manager import TopologyManager
@@ -780,6 +788,494 @@ class TheRuleClockRouteTest(unittest.TestCase):
                          (True, None))
         self.assertEqual((switches["2"]["pipeline_ndtwin"], switches["2"]["replay_restored"]),
                          (False, 2))
+
+
+# --- a date ends with its rule. [Co-developed with claude code -- Adam] --------------------
+
+
+def refused(stub, code):
+    """Every Write from now on is answered `code`."""
+    stub.write_error = FakeRpcError(code)
+    stub.always = True
+
+
+@unittest.skipUnless(HAVE_P4RUNTIME, "P4Runtime protobufs not available in this interpreter")
+class ARefusedDeleteIsSettledByReadingBackTest(unittest.TestCase):
+    """
+    A delete the switch answered with an error may still have removed the entry. NOT_FOUND says
+    it is gone; any other answer is settled by reading the entry back: still there keeps the
+    date, gone forgets it, and a read that fails keeps it and leaves the switch's record
+    incomplete until a later read-back or delete of that entry, or a push that lands. What the
+    caller is told does not change. One set per delete path: the route
+    (test_rule_install_times has its "there" and "gone"), the 5-tuple rule, the table entry.
+    """
+
+    KEYS = {"hdr.ipv4.dstAddr": "10.0.0.4", "hdr.ipv4.protocol": 6}
+    SPEC = {"table": LPM_TABLE, "match": {"hdr.ipv4.dstAddr": ["10.0.1.1", 32]},
+            "action_name": "MyIngress.ipv4_forward",
+            "action_params": {"dstAddr": "08:00:00:00:01:11", "port": 1}}
+
+    def setUp(self):
+        self.stub = RecordingStub()
+        self.client = a_client(stub=self.stub, clock=FakeClock())
+
+    def incomplete(self, client=None):
+        return (client or self.client).rule_install_times.incomplete_why()
+
+    # the route
+
+    def route_stamped(self):
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer=WRITER_API)
+        return self.stub.requests[-1].updates[0].entity.table_entry
+
+    def route_date(self):
+        return self.client.rule_install_times.clock_of(
+            1, LPM_TABLE, 0, read_back_lpm()["match"])["first_at"]
+
+    def test_a_route_delete_whose_read_back_failed_keeps_the_date_and_is_incomplete(self):
+        self.route_stamped()
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+        self.stub.read_error = FakeRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+
+        self.assertFalse(self.client.delete_ipv4_route("10.0.0.4", 32))
+
+        self.assertEqual(self.route_date(), 1000.0)
+        self.assertIn("1 entry whose delete", self.incomplete() or "")
+
+    def test_a_later_read_back_of_the_route_ends_the_doubt(self):
+        written = self.route_stamped()
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+        self.stub.read_error = FakeRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        self.client.delete_ipv4_route("10.0.0.4", 32)
+        self.assertIsNotNone(self.incomplete())
+
+        self.stub.read_error = None
+        self.stub.held = [written]
+        self.assertFalse(self.client.delete_ipv4_route("10.0.0.4", 32))
+
+        self.assertEqual(self.route_date(), 1000.0)
+        self.assertIsNone(self.incomplete())
+
+    def test_a_later_delete_of_the_route_ends_the_doubt(self):
+        self.route_stamped()
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+        self.stub.read_error = FakeRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        self.client.delete_ipv4_route("10.0.0.4", 32)
+        self.assertIsNotNone(self.incomplete())
+
+        self.stub.write_error = None
+        self.assertTrue(self.client.delete_ipv4_route("10.0.0.4", 32))
+
+        self.assertIsNone(self.route_date())
+        self.assertIsNone(self.incomplete())
+
+    def test_a_push_that_lands_ends_the_doubt(self):
+        self.client.json_path = a_json_file(self)
+        self.route_stamped()
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+        self.stub.read_error = FakeRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        self.client.delete_ipv4_route("10.0.0.4", 32)
+        self.assertIsNotNone(self.incomplete())
+
+        self.client.set_forwarding_pipeline_config()
+
+        self.assertIsNone(self.incomplete())
+
+    # the 5-tuple rule
+
+    def five_tuple_stamped(self):
+        self.client.insert_5tuple_rule(self.KEYS, 101, "00:00:00:00:00:04", 3, writer=WRITER_API)
+        return self.stub.requests[-1].updates[0].entity.table_entry
+
+    def five_tuple_date(self):
+        return self.client.rule_install_times.clock_of(
+            1, self.client.FIVE_TUPLE_TABLE, 101,
+            self.client._five_tuple_match(self.KEYS))["first_at"]
+
+    def test_a_refused_five_tuple_delete_that_reads_back_there_keeps_the_date(self):
+        self.stub.held = [self.five_tuple_stamped()]
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+
+        self.assertFalse(self.client.delete_5tuple_rule(self.KEYS, 101))
+
+        self.assertEqual(self.five_tuple_date(), 1000.0)
+        self.assertIsNone(self.incomplete())
+
+    def test_a_refused_five_tuple_delete_that_reads_back_gone_forgets_the_date(self):
+        self.five_tuple_stamped()
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+
+        self.assertFalse(self.client.delete_5tuple_rule(self.KEYS, 101))
+
+        self.assertIsNone(self.five_tuple_date())
+        self.assertIsNone(self.incomplete())
+
+    def test_a_five_tuple_delete_whose_read_back_failed_keeps_the_date_and_is_incomplete(self):
+        self.five_tuple_stamped()
+        refused(self.stub, grpc.StatusCode.UNAVAILABLE)
+        self.stub.read_error = FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+
+        self.assertFalse(self.client.delete_5tuple_rule(self.KEYS, 101))
+
+        self.assertEqual(self.five_tuple_date(), 1000.0)
+        self.assertIsNotNone(self.incomplete())
+
+    def test_a_five_tuple_delete_answered_not_found_forgets_without_reading(self):
+        self.five_tuple_stamped()
+        refused(self.stub, grpc.StatusCode.NOT_FOUND)
+        self.stub.read_error = FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+
+        self.assertFalse(self.client.delete_5tuple_rule(self.KEYS, 101))
+
+        self.assertIsNone(self.five_tuple_date())
+        self.assertIsNone(self.incomplete())
+
+    # the table entry
+
+    def table_client(self):
+        stub = RecordingStub()
+        client = a_writes_client(stub=stub)
+        client.bind_routes(None)
+        client.rule_install_times = RuleInstallTimes(monotonic=FakeClock())
+        client.write_table_entry(self.SPEC, writer=WRITER_API)
+        return client, stub, stub.requests[-1].updates[0].entity.table_entry
+
+    def table_date(self, client):
+        return client.rule_install_times.clock_of(
+            1, LPM_TABLE, 0, read_back_lpm(dst=bytes([10, 0, 1, 1]))["match"])["first_at"]
+
+    def delete_raises(self, client, code):
+        with self.assertRaises(grpc.RpcError) as caught:
+            client.write_table_entry(self.SPEC, "delete", writer=WRITER_API)
+        self.assertEqual(caught.exception.code(), code, "not the delete's own error")
+
+    def test_a_refused_table_entry_delete_that_reads_back_there_keeps_the_date(self):
+        client, stub, written = self.table_client()
+        stub.held = [written]
+        refused(stub, grpc.StatusCode.INTERNAL)
+
+        self.delete_raises(client, grpc.StatusCode.INTERNAL)
+
+        self.assertEqual(self.table_date(client), 1000.0)
+        self.assertIsNone(self.incomplete(client))
+
+    def test_a_refused_table_entry_delete_that_reads_back_gone_forgets_the_date(self):
+        client, stub, _written = self.table_client()
+        refused(stub, grpc.StatusCode.INTERNAL)
+
+        self.delete_raises(client, grpc.StatusCode.INTERNAL)
+
+        self.assertIsNone(self.table_date(client))
+        self.assertIsNone(self.incomplete(client))
+
+    def test_a_table_entry_delete_whose_read_back_failed_keeps_the_date_and_is_incomplete(self):
+        client, stub, _written = self.table_client()
+        refused(stub, grpc.StatusCode.DEADLINE_EXCEEDED)
+        stub.read_error = FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+
+        self.delete_raises(client, grpc.StatusCode.DEADLINE_EXCEEDED)
+
+        self.assertEqual(self.table_date(client), 1000.0)
+        self.assertIsNotNone(self.incomplete(client))
+
+    def test_a_table_entry_delete_answered_not_found_forgets_without_reading(self):
+        client, stub, _written = self.table_client()
+        refused(stub, grpc.StatusCode.NOT_FOUND)
+        stub.read_error = FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+
+        self.delete_raises(client, grpc.StatusCode.NOT_FOUND)
+
+        self.assertIsNone(self.table_date(client))
+        self.assertIsNone(self.incomplete(client))
+
+    # [Co-developed with claude code -- Adam] Where only the client stopped waiting, where the
+    # read cannot see the entry, and what each delete path still answers.
+
+    def test_a_delete_that_timed_out_and_reads_back_there_keeps_the_date_in_doubt(self):
+        # The switch may still carry the delete out after the read found the entry, so the
+        # date stays and the record is incomplete.
+        for code in (grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.UNAVAILABLE,
+                     grpc.StatusCode.CANCELLED):
+            with self.subTest(code=code):
+                self.setUp()
+                self.stub.held = [self.five_tuple_stamped()]
+                refused(self.stub, code)
+
+                self.assertFalse(self.client.delete_5tuple_rule(self.KEYS, 101))
+
+                self.assertEqual(self.five_tuple_date(), 1000.0)
+                self.assertIn("1 entry whose delete", self.incomplete() or "")
+
+    def test_a_refused_delete_of_a_default_entry_is_not_read_back_and_keeps_its_date(self):
+        # A read of every table never returns a table's default entry, so a read-back would
+        # find it gone while it is still there.
+        stub = RecordingStub()
+        client = a_writes_client(stub=stub)
+        client.bind_routes(None)
+        client.rule_install_times = RuleInstallTimes(monotonic=FakeClock())
+        spec = {"table": LPM_TABLE, "default_action": True,
+                "action_name": "MyIngress.ipv4_forward",
+                "action_params": {"dstAddr": "08:00:00:00:01:11", "port": 1}}
+        client.write_table_entry(spec, writer=WRITER_API)
+        reads = []
+        stub.Read = lambda request, timeout=None: reads.append(request) or iter(())
+        refused(stub, grpc.StatusCode.INTERNAL)
+
+        with self.assertRaises(grpc.RpcError):
+            client.write_table_entry(spec, "delete", writer=WRITER_API)
+
+        self.assertEqual(reads, [])
+        self.assertEqual(client.rule_install_times.clock_of(
+            1, LPM_TABLE, 0, {}, default=True)["first_at"], 1000.0)
+        self.assertIsNone(self.incomplete(client))
+
+    def test_a_route_delete_whose_read_back_raises_answers_as_before(self):
+        # Answered INTERNAL: the read's failure is swallowed and the delete answers False with
+        # its print. Answered UNKNOWN: the read's failure comes out, as it always did.
+        self.route_stamped()
+        refused(self.stub, grpc.StatusCode.INTERNAL)
+        self.stub.read_error = KeyError("unreadable")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertFalse(self.client.delete_ipv4_route("10.0.0.4", 32))
+        self.assertIn("Failed to delete route", printed.getvalue())
+
+        refused(self.stub, grpc.StatusCode.UNKNOWN)
+        with self.assertRaises(KeyError):
+            self.client.delete_ipv4_route("10.0.0.4", 32)
+
+    def test_a_table_entry_delete_that_raised_with_no_status_reads_nothing(self):
+        # An error with no gRPC status (a closed channel) was raised before anything was sent:
+        # no read, the date stays, the record stays whole, and that error comes out.
+        client, stub, _written = self.table_client()
+        reads = []
+        stub.Read = lambda request, timeout=None: reads.append(request) or iter(())
+        stub.write_error, stub.always = ValueError("closed channel"), True
+
+        with self.assertRaises(ValueError):
+            client.write_table_entry(self.SPEC, "delete", writer=WRITER_API)
+
+        self.assertEqual(reads, [])
+        self.assertEqual(self.table_date(client), 1000.0)
+        self.assertIsNone(self.incomplete(client))
+
+
+def a_json_file(test):
+    handle, path = tempfile.mkstemp(suffix=".json")
+    with os.fdopen(handle, "wb") as fh:
+        fh.write(b"{}")
+    test.addCleanup(os.unlink, path)
+    return path
+
+
+class ReplacementClient:
+    """The client a readopt builds: what readopt_switch drives, a record, and a push that
+    raises `push_error` (None: lands)."""
+
+    arbitration = True
+    mastership_confirmed = True
+    pipeline_cookie = None
+
+    def __init__(self, push_error=None):
+        self.push_error = push_error
+        self.packet_in_callback = None
+        self.sample_callback = None
+        self.stopped = False
+        self.rule_install_times = RuleInstallTimes()
+
+    def start(self, push_config=True):
+        pass
+
+    def read_pipeline_cookie(self, timeout_s=None):
+        return None
+
+    def set_forwarding_pipeline_config(self):
+        if self.push_error is not None:
+            raise self.push_error
+
+    def write_clone_session(self):
+        return True
+
+    def stop(self):
+        self.stopped = True
+
+    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
+        return True
+
+
+@unittest.skipUnless(HAVE_P4RUNTIME, "P4Runtime protobufs not available in this interpreter")
+class APushThatRaisedEndsTheDatesBeforeItTest(unittest.TestCase):
+    """
+    A pipeline push that raised may still have emptied the switch. No date from before it is
+    served, by any client of that switch -- the one that pushed, and the old one a failed
+    readopt keeps -- and the record is incomplete until a push lands. A push the switch refused
+    with PERMISSION_DENIED or UNAUTHENTICATED is taken to have destroyed nothing: the dates stay.
+    """
+
+    def setUp(self):
+        self.clock = FakeClock()
+        self.stub = RecordingStub()
+        self.client = a_client(stub=self.stub, clock=self.clock, json_path=a_json_file(self))
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer=WRITER_API)
+        self.match = read_back_lpm()["match"]
+
+    def push_raises(self, error):
+        def push(request, timeout=None):
+            raise error
+        self.stub.SetForwardingPipelineConfig = push
+
+    def date(self, client=None):
+        return (client or self.client).rule_install_times.clock_of(
+            1, LPM_TABLE, 0, self.match)["first_at"]
+
+    def test_a_push_that_raised_drops_the_dates_until_a_push_lands(self):
+        self.push_raises(FakeRpcError(grpc.StatusCode.DEADLINE_EXCEEDED))
+        with self.assertRaises(grpc.RpcError):
+            self.client.set_forwarding_pipeline_config()
+
+        self.assertIsNone(self.date())
+        self.assertIsNone(self.client.rule_install_times.age_seconds(1, LPM_TABLE, 0, self.match))
+        why = self.client.rule_install_times.incomplete_why()
+        self.assertIn("DEADLINE_EXCEEDED", why or "")
+
+        del self.stub.SetForwardingPipelineConfig
+        self.client.set_forwarding_pipeline_config()
+        self.assertIsNone(self.client.rule_install_times.incomplete_why())
+        self.clock.advance(5)
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer=WRITER_API)
+        self.assertEqual(self.date(), 1005.0)
+
+    def test_a_push_whose_status_cannot_say_it_was_untouched_drops_the_dates(self):
+        for error in (FakeRpcError(grpc.StatusCode.UNAVAILABLE),
+                      FakeRpcError(grpc.StatusCode.INVALID_ARGUMENT),
+                      FakeRpcError(grpc.StatusCode.INTERNAL),
+                      FakeRpcError(grpc.StatusCode.UNIMPLEMENTED),
+                      RuntimeError("no status")):
+            with self.subTest(error=error):
+                client = a_client(clock=self.clock, json_path=a_json_file(self))
+                client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3,
+                                         writer=WRITER_API)
+
+                def push(request, timeout=None, error=error):
+                    raise error
+                client.stub.SetForwardingPipelineConfig = push
+                with self.assertRaises(type(error)):
+                    client.set_forwarding_pipeline_config()
+                self.assertIsNone(self.date(client))
+                self.assertIsNotNone(client.rule_install_times.incomplete_why())
+
+    def test_a_push_the_switch_refused_untouched_keeps_the_dates(self):
+        for code in (grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.UNAUTHENTICATED):
+            with self.subTest(code=code):
+                self.push_raises(FakeRpcError(code))
+                with self.assertRaises(grpc.RpcError):
+                    self.client.set_forwarding_pipeline_config()
+                self.assertEqual(self.date(), 1000.0)
+                self.assertIsNone(self.client.rule_install_times.incomplete_why())
+
+    def readopt(self, push_error):
+        topo = a_fabric(self.client)
+        new = ReplacementClient(push_error)
+        return topo, new, topo.readopt_switch(1, lambda dpid: new, None, settle_s=0)
+
+    def test_a_failed_readopt_stops_the_old_client_serving_its_dates(self):
+        self.stub.held = [self.stub.requests[0].updates[0].entity.table_entry]
+        topo, _new, result = self.readopt(FakeRpcError(grpc.StatusCode.DEADLINE_EXCEEDED))
+        self.assertEqual(result["status"], "failed", result)
+        self.assertIs(topo.switches[1], self.client, "the old client stays the switch's")
+
+        answer = api_routes._rule_clock_switch(1, topo.switches[1])
+        self.assertFalse(answer["complete"])
+        self.assertIn("DEADLINE_EXCEEDED", answer["complete_why"])
+        self.assertEqual([e["first_at"] for e in answer["entries"]], [None])
+        self.assertIsNone(self.client.rule_install_times.age_seconds(1, LPM_TABLE, 0, self.match))
+
+        again, landed, result = self.readopt(None)
+        self.assertEqual(result["status"], "success", result)
+        self.assertIs(again.switches[1], landed)
+        self.assertIsNone(landed.rule_install_times.incomplete_why())
+
+    def test_a_readopt_whose_push_the_switch_refused_untouched_keeps_the_old_dates(self):
+        topo, _new, result = self.readopt(FakeRpcError(grpc.StatusCode.PERMISSION_DENIED))
+        self.assertEqual(result["status"], "failed", result)
+        self.assertEqual(self.date(topo.switches[1]), 1000.0)
+        self.assertIsNone(self.client.rule_install_times.incomplete_why())
+
+    def test_a_busy_switch_still_says_whether_its_record_is_whole(self):
+        self.client.rule_install_times.void("a pipeline push raised UNAVAILABLE")
+        answer = api_routes._rule_clock_busy(1, self.client)
+        self.assertFalse(answer["read_ok"])
+        self.assertEqual((answer["complete"], answer["complete_why"]),
+                         (False, "a pipeline push raised UNAVAILABLE"))
+
+
+class SwappingSlots:
+    """
+    The slot locks, with a seam: the first `lock()` after `arm()` swaps the switch's client
+    before the lock is taken -- what a readopt does when it lands between a route write's
+    lookup of its client and its slot lock. No sleeping: the swap happens at that one point.
+    """
+
+    def __init__(self, topo, dpid, replacement):
+        self._real = slot_priority.SlotPriorities()
+        self._topo, self._dpid, self._replacement = topo, dpid, replacement
+        self._armed = False
+
+    def arm(self):
+        self._armed = True
+
+    def lock(self, dpid, ipv4_dst):
+        if self._armed:
+            self._armed = False
+            self._topo.switches[self._dpid] = self._replacement
+        return self._real.lock(dpid, ipv4_dst)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+@unittest.skipUnless(HAVE_P4RUNTIME, "P4Runtime protobufs not available in this interpreter")
+class TheClientIsTakenUnderTheSlotLockTest(unittest.TestCase):
+    """
+    Each ipv4_lpm write looks its client up under the slot's lock. A readopt that swapped the
+    client while the write waited for the lock must see the write go through the new client: a
+    write through the old one would land on a client nobody reads, and be dated there.
+    """
+
+    def setUp(self):
+        self.old, self.new = WriterClient(), WriterClient()
+        self.topo = a_fabric(self.old)
+        self.topo.switches = {1: self.old, 2: WriterClient()}
+        self.slots = SwappingSlots(self.topo, 1, self.new)
+        self.topo._slots = self.slots
+
+    def assert_written_through_the_new_client(self, verb):
+        self.assertEqual([v for v, _w in self.new.calls], [verb])
+        self.assertEqual([v for v, _w in self.old.calls if v == verb], [],
+                         "written through the client the readopt replaced")
+
+    def test_route_flow_writes_through_the_client_it_finds_under_the_lock(self):
+        self.slots.arm()
+        self.assertTrue(self.topo.route_flow(1, {"nw_dst": H2}, OUT, 100))
+        self.assert_written_through_the_new_client("insert_ipv4_route")
+
+    def test_modify_flow_writes_through_the_client_it_finds_under_the_lock(self):
+        self.slots.arm()
+        self.assertTrue(self.topo.modify_flow(1, {"nw_dst": H2}, OUT))
+        self.assert_written_through_the_new_client("modify_ipv4_route")
+
+    def test_unroute_flow_writes_through_the_client_it_finds_under_the_lock(self):
+        self.topo.install_initial_routes()
+        self.old.calls.clear()
+        self.slots.arm()
+        self.assertTrue(self.topo.unroute_flow(1, {"nw_dst": H2}, 100))
+        self.assert_written_through_the_new_client("insert_ipv4_route")
+
+    def test_the_refill_writes_through_the_client_it_finds_under_the_lock(self):
+        self.slots.arm()
+        self.topo.install_initial_routes(only_dpid=1)
+        self.assertTrue(self.new.calls, "the refill wrote nothing; the fixture is wrong")
+        self.assertEqual(self.old.calls, [], "written through the client the readopt replaced")
 
 
 if __name__ == "__main__":

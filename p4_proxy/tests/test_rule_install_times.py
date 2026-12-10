@@ -151,6 +151,12 @@ class RecordingStub:
         self.pipelines = []
         self.write_error = write_error
         self.always = always
+        # [Co-developed with claude code -- Adam]
+        # What a Read answers: the table entries in `held` (none unless a test puts some there,
+        # which is what every Read answered before), or `read_error` raised. A delete the
+        # switch answered with an error is settled by reading the entry back.
+        self.held = []
+        self.read_error = None
 
     def Write(self, request, timeout=None):
         self.requests.append(request)
@@ -161,7 +167,14 @@ class RecordingStub:
             raise error
 
     def Read(self, request, timeout=None):
-        return iter(())
+        if self.read_error is not None:
+            raise self.read_error
+        if not self.held:
+            return iter(())
+        response = p4runtime_pb2.ReadResponse()
+        for table_entry in self.held:
+            response.entities.add().table_entry.CopyFrom(table_entry)
+        return iter((response,))
 
     def SetForwardingPipelineConfig(self, request, timeout=None):
         self.pipelines.append(request)
@@ -543,12 +556,28 @@ class TheClientDatesWhatTheSwitchAcceptedTest(unittest.TestCase):
     def test_a_refused_delete_keeps_the_date_because_the_rule_is_still_there(self):
         # 🔴 Control. Forgetting on a refused delete would leave a rule on the switch that this
         # proxy can no longer date -- residue it installed itself, reported as 0/0.
+        # [Co-developed with claude code -- Adam] A refused delete is settled by reading the
+        # route back, so the switch here still holds the route this client wrote.
         self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
+        self.client.stub.held = [self.client.stub.requests[0].updates[0].entity.table_entry]
         self.client.stub.write_error = FakeRpcError(grpc.StatusCode.INTERNAL)
         self.client.stub.always = True
 
         self.assertFalse(self.client.delete_ipv4_route("10.0.0.4", 32))
         self.assertIsNotNone(self.age_of(read_back_lpm()))
+
+    def test_a_refused_delete_of_a_rule_that_is_gone_forgets_the_date(self):
+        # [Co-developed with claude code -- Adam] The twin of the control above: the switch
+        # refused the delete with an error, yet reads back without the route (the delete may
+        # have been carried out before the answer went wrong). A date kept here would be
+        # inherited by the next rule written to this destination. Still reported as a failed
+        # delete: what the caller is told does not change.
+        self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")
+        self.client.stub.write_error = FakeRpcError(grpc.StatusCode.INTERNAL)
+        self.client.stub.always = True
+
+        self.assertFalse(self.client.delete_ipv4_route("10.0.0.4", 32))
+        self.assertIsNone(self.age_of(read_back_lpm()))
 
     def test_a_delete_of_something_already_gone_still_clears_the_date(self):
         self.client.insert_ipv4_route("10.0.0.4", 32, "00:00:00:00:00:04", 3, writer="api")

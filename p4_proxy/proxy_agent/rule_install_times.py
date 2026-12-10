@@ -38,7 +38,8 @@ the flow-stats renderer subtracts.
 **The clock starts once and never restarts.** The stamp is the first write of this entry the
 switch accepted; every later write of the same entry -- an idempotent rewrite, or a reroute that
 changes where the packets go -- leaves it alone. Only `forget` (a delete) and `clear` (a pipeline
-wipe) end it, and the next install after one of those is a new rule with a new stamp.
+wipe) end it, and the next install after one of those is a new rule with a new stamp. [Co-developed
+with claude code -- Adam] So does `void` (a pipeline push that raised, and may have wiped).
 
 The reason is agreement with the
 other plane: OVS reports the switch's own `duration`, which OpenFlow counts from the ADD and does
@@ -89,6 +90,45 @@ def check_writer(writer):
     if writer not in WRITERS:
         raise ValueError(f"writer must be one of {list(WRITERS)}, got {writer!r}")
     return writer
+
+
+# [Co-developed with claude code -- Adam]
+# The gRPC statuses with which a switch refuses a pipeline push without acting on it, so the
+# tables it held are still there. Both answer "who is asking": P4Runtime refuses a push from a
+# client that is not the primary, and an unauthenticated call is refused before it is served.
+# This is the protocol's reading, not checked against a switch's source. Every other status may
+# come after the switch began to apply the push (INVALID_ARGUMENT, FAILED_PRECONDITION, INTERNAL,
+# UNKNOWN can each come from the step that loads the new program; UNIMPLEMENTED could come from a
+# handler that had already acted), or after the request was delivered and the answer lost
+# (DEADLINE_EXCEEDED, UNAVAILABLE, CANCELLED, RESOURCE_EXHAUSTED); so can an exception that
+# carries no status. The status alone cannot tell those apart from a push that was never
+# applied, so they are all treated as a push that may have emptied the tables.
+PUSH_REFUSED_STATUSES = frozenset({"PERMISSION_DENIED", "UNAUTHENTICATED"})
+
+
+def status_name(exc):
+    """The gRPC status name `exc` carries (`exc.code().name`), or None. Never raises."""
+    code = getattr(exc, "code", None)
+    if not callable(code):
+        return None
+    try:
+        return getattr(code(), "name", None)
+    except Exception:  # noqa: BLE001 -- an error being inspected must not raise a second one
+        return None
+
+
+def push_void_reason(exc):
+    """
+    What a pipeline push that raised `exc` means for the record of that switch: None when the
+    status is taken to say the switch refused it untouched (PUSH_REFUSED_STATUSES), otherwise
+    the sentence `RuleInstallTimes.void` keeps. [Co-developed with claude code -- Adam]
+    """
+    name = status_name(exc)
+    if name in PUSH_REFUSED_STATUSES:
+        return None
+    return (f"a pipeline push to this switch raised {name or type(exc).__name__} and may have "
+            f"emptied its tables: the dates from before it were dropped, and entries still on "
+            f"the switch may be undated; this stands until a pipeline push lands")
 
 
 def _value_key(value):
@@ -210,6 +250,17 @@ class RuleInstallTimes:
         #: entry_key -> writer of the current content, or None when the last write's outcome is
         #: unknown (it may or may not have replaced the content).
         self._writer = {}
+        # [Co-developed with claude code -- Adam]
+        # Why this record may be wrong about the switch. Neither changes what is served for an
+        # entry; GET /p4/rule_clock reports the switch `complete: false` while either is set.
+        #: entry_keys of deletes the switch answered with an error that left the entry in doubt:
+        #: the read-back failed, or no answer to the delete came back and the read found the
+        #: entry (the switch may still carry it out). Their dates are kept. A key leaves at a later
+        #: read-back that settles the entry, a delete that removes it, or `clear`.
+        self._unsettled = set()
+        #: Why every date was dropped without a push known to have landed (a push that raised),
+        #: or None. Ended by `clear`, which the next push that lands calls.
+        self._voided = None
 
     # --- writing ------------------------------------------------------------------
 
@@ -277,7 +328,32 @@ class RuleInstallTimes:
         with self._lock:
             self._content_at.pop(key, None)
             self._writer.pop(key, None)
+            self._unsettled.discard(key)
             return self._at.pop(key, None) is not None
+
+    def unsettled(self, dpid, table, priority, match, default=False):
+        """
+        A delete of this entry was answered with an error and left it in doubt: reading the
+        entry back failed, or no answer to the delete came back and the read found the entry,
+        which the switch may still remove. Its date is kept -- the rule may still be there --
+        and the record reports itself incomplete until a later read-back settles the entry, it
+        is deleted, or a push lands. Returns the key. [Co-developed with claude code -- Adam]
+        """
+        key = entry_key(dpid, table, priority, match, default)
+        with self._lock:
+            self._unsettled.add(key)
+        return key
+
+    def settled(self, dpid, table, priority, match, default=False):
+        """
+        The entry was read back and is on the switch, so its date stands. Returns whether a
+        doubt about it was held. [Co-developed with claude code -- Adam]
+        """
+        key = entry_key(dpid, table, priority, match, default)
+        with self._lock:
+            held = key in self._unsettled
+            self._unsettled.discard(key)
+            return held
 
     def clear(self):
         """
@@ -285,12 +361,49 @@ class RuleInstallTimes:
 
         The pipeline push is the caller: a VERIFY_AND_COMMIT SetForwardingPipelineConfig empties
         every table on the switch (KNOWN-ISSUES A-4c), so keeping the stamps would date the
-        refill by the wipe it replaced.
+        refill by the wipe it replaced. A push that landed also ends every doubt the record
+        held. [Co-developed with claude code -- Adam]
         """
         with self._lock:
             self._at.clear()
             self._content_at.clear()
             self._writer.clear()
+            self._unsettled.clear()
+            self._voided = None
+
+    def void(self, why):
+        """
+        A pipeline push raised, and may have emptied the switch. Forget every entry, as `clear`
+        does, and report the record incomplete (`why`) until a push lands and calls `clear`.
+
+        [Co-developed with claude code -- Adam]
+        Kept apart from `clear` because the two say different things: after `clear` the record
+        is whole (the tables are known to be empty), after this it is not -- the switch may
+        still hold its entries, now undated, or hold none.
+        """
+        with self._lock:
+            for held in (self._at, self._content_at, self._writer, self._unsettled):
+                held.clear()
+            self._voided = str(why)
+
+    def incomplete_why(self):
+        """
+        None while this record is whole; otherwise why it is not, as a sentence: a push that
+        raised (`void`), and how many entries a delete left in doubt (`unsettled`).
+        [Co-developed with claude code -- Adam]
+        """
+        with self._lock:
+            voided = self._voided
+            doubts = len(self._unsettled)
+        parts = [voided] if voided else []
+        if doubts:
+            parts.append(
+                f"{doubts} {'entry' if doubts == 1 else 'entries'} whose delete was answered "
+                f"with an error may be gone (the read-back failed, or no answer to the delete "
+                f"came back and it may still be carried out): the dates are kept and may "
+                f"belong to rules that are gone; this stands until each is deleted, or a later "
+                f"refused delete's read-back settles it, or a pipeline push lands")
+        return "; ".join(parts) or None
 
     # --- reading ------------------------------------------------------------------
 

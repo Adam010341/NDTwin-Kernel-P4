@@ -773,6 +773,25 @@ repository.
   carries, and an `actions` that is not a list are a `400` `malformed action` on install and
   modify instead of a `500`, and nothing is written; an empty string or object is no longer read
   as an empty action list. (#152)
+- A delete the switch answered with an error used to keep the entry's date (the exceptions were a
+  route delete answered `NOT_FOUND`, or answered `UNKNOWN` and read back gone), so a rule the delete
+  had removed could pass its age to the next rule at that key. The proxy now forgets the date on
+  `NOT_FOUND`, and on any other gRPC error reads the entry back: it keeps the date if the entry is
+  still there or the read fails (the switch then reads `complete: false`), and forgets it otherwise.
+  When no answer came back (`DEADLINE_EXCEEDED`, `UNAVAILABLE`, `CANCELLED`) and the entry is still
+  there, the date is kept and the switch reads `complete: false` too, since whether the switch will
+  carry the delete out is not known. A table's default entry is not read back and keeps its date. A
+  pipeline push that raised used to leave the dates in place although the push may have emptied the
+  switch; they are now dropped, also on the old client a failed readopt keeps (there also when the
+  new client's push failed before it was sent), unless the switch refused the push with
+  `PERMISSION_DENIED` or `UNAUTHENTICATED`, which is taken to mean it touched nothing. `GET
+  /p4/rule_clock` answers `complete: false` for the switch after such a push until a push lands, and
+  while a refused delete is in doubt. Destination-route writes and the bring-up refill now look up
+  the switch's client after taking that route's lock, so one that waited through a readopt goes
+  through the new client. What a delete answers is unchanged, but a delete answered with a gRPC
+  error other than `NOT_FOUND` now reads the tables before it answers, except on a table's default
+  entry. Not yet run on a live fabric. See the API reference, "When each rule was last written".
+  (#207)
 
 #### `ndt up p4 --app` pre-flight
 
