@@ -675,7 +675,10 @@ the app runs, because it hands the lock to another client while the app still be
 
 **What you see.** `ndt apps orphans` and `ndt status --check` answer about an app's window from the
 record of the last stop `ndt` made, although the app ran again since, started and stopped by the lab
-helper's own commands. Rules from that later run fall outside the old window and are not listed.
+helper's own commands. On OVS, and on P4 when the record is from an earlier boot, rules from that later
+run fall outside the old window and are not listed. On P4 in the same boot, the rules that run wrote
+through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean) while `ndt` does not yet wait for an app's last
+writes to reach the switches.
 
 **When.** Only for an app that ran without a pidfile after `ndt apps stop` wrote its record: the lab
 helper's own `sim-start` and `sim-stop`, or `energy-start` and `energy-stop`. On P4 and on OVS alike;

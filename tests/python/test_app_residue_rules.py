@@ -675,6 +675,56 @@ class P4RuleClockUnusable(P4Base):
         body["switches"]["1"]["entries"][1]["first_at"] = "3000"
         self.blind_case(json.dumps(body), reason="could not be read")
 
+    # [Co-developed with claude code -- Adam]
+    # A stamp that is not a usable time, or an entry that does not say all three of first_at,
+    # content_at and writer, makes the body unreadable (rule 2). Each case changes one value of
+    # the healthy body; read as it is, each of them would leave a rule out or date it wrongly.
+    def stamp_body(self, change):
+        body = json.loads(clock(self.healthy()))
+        change(body, body["switches"]["1"]["entries"][1])
+        return json.dumps(body)
+
+    def test_rule2_stamps_control_honest_values_are_dated(self):
+        """🔴 The control for the stamp cases: the same body with an honest api write inside the
+        window is dated."""
+        text = self.stamp_body(lambda b, en: en.update(first_at=M0 - 100))
+        blind, out = self.run_p4(self.healthy(), text=text)
+        self.assertEqual("", blind)
+        self.assertEqual(1, len(out), out)
+        self.assertIn("installed 1m40s ago", out[0][1])
+
+    def test_rule2_first_at_nan(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.update(first_at=float("nan"))),
+                        reason="holds a time that is not usable")
+
+    def test_rule2_content_at_minus_infinity(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.update(content_at=float("-inf"))),
+                        reason="holds a time that is not usable")
+
+    def test_rule2_first_at_negative(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.update(first_at=-1.0)),
+                        reason="holds a time that is not usable")
+
+    def test_rule2_mono_now_infinity(self):
+        self.blind_case(self.stamp_body(lambda b, en: b.update(mono_now=float("inf"))),
+                        reason="its own clock reading is not a usable time")
+
+    def test_rule2_entry_without_content_at(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.pop("content_at")),
+                        reason="does not say first_at, content_at and writer")
+
+    def test_rule2_entry_without_first_at(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.pop("first_at")),
+                        reason="does not say first_at, content_at and writer")
+
+    def test_rule2_entry_without_writer(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.pop("writer")),
+                        reason="does not say first_at, content_at and writer")
+
+    def test_rule2_first_at_later_than_mono_now(self):
+        self.blind_case(self.stamp_body(lambda b, en: en.update(first_at=M0 + 0.3)),
+                        reason="written after the proxy's own clock reading")
+
     def test_rule3_ndt_boot_id_unreadable(self):
         self.blind_case(clock(self.healthy()), c=ctx(boot="-"), reason="this host's boot id")
 

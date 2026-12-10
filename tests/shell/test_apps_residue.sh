@@ -472,6 +472,21 @@ check "  rule 9: and not counted" \
       "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
       "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$OUT" | tail -1)"
 
+# [Co-developed with claude code -- Adam]
+# The report's own P4 questions come from one python call; when it prints nothing (no python ran,
+# or it could not finish), the report says it could not evaluate the rule clock and counts that.
+mk_p4 healthy
+EMPTY_PREMISE='eval "residue_seam_rrl() $(declare -f residue_rule_lines | tail -n +2)"
+residue_rule_lines() { if [[ "${5:-}" == PREMISE ]]; then cat >/dev/null; return 0; fi; residue_seam_rrl "$@"; }'
+OUT="$(FX_PLANE=p4 run_residue "$P4_FREE
+$EMPTY_PREMISE" te)"
+has   "🔴 a premise that printed nothing: it says so"     "P4: ndt could not evaluate the proxy's rule clock -- no P4 rule is dated. NOT CHECKED" "$OUT"
+check "🔴 a premise that printed nothing: one question" \
+      "0 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 1 question(s) not answerable" \
+      "$(sed -n 's/.*tally: \(.*\)/\1/p' <<<"$OUT" | tail -1)"
+check "  a premise that printed nothing: 'apps orphans' rc 5" "5" \
+      "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE" "$EMPTY_PREMISE")")"
+
 # With no app window nothing is asked, as on every other plane -- not even about a
 # rule clock that did not answer.
 no_window te; mk_p4 no_clock

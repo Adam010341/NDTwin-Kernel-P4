@@ -13328,7 +13328,7 @@ residue_rule_lines() {
     # plumbing bug, which is the exact failure shape G-12 is about. Redirections apply left to
     # right, so fd 3 is the caller's pipe and fd 0 is the script.
     python3 - "$1" "$2" "${3:-unknown}" "${4:-}" "${5:-}" "${6:-}" 3<&0 4<<<"${RESIDUE_P4_CLOCK:-}" <<'PY'
-import hashlib, json, os, sys
+import hashlib, json, math, os, sys
 # --- BEGIN residue_rules (pure; extracted verbatim by tests/python/test_app_residue_rules.py) ---
 # Imported inside the markers as well as above them: the test execs this region on its own, and
 # a region that only works because of a line outside it is a region the test is not testing.
@@ -13466,6 +13466,7 @@ def suspect_rules(entries, started, now, plane="unknown", until=None):
 # age=UNKNOWN, never left out, and no rule is dated from a stamp that does not mean "when this
 # rule became what it is now". Rule numbers in the comments name the checks, not their order.
 import hashlib
+import math
 
 
 class P4ClockUnreadable(ValueError):
@@ -13474,6 +13475,22 @@ class P4ClockUnreadable(ValueError):
 
 def _p4_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _p4_time(v):
+    """A CLOCK_MONOTONIC reading this reader can compare: a finite number, not negative.
+
+    [Co-developed with claude code -- Adam]
+    json.loads hands over NaN and +-Infinity, and every comparison with NaN is false: a stamp
+    like that would fall outside every window and leave its rule out of the report.
+    """
+    if not _p4_num(v):
+        return False
+    if not math.isfinite(v):
+        return False
+    if v < 0:
+        return False
+    return True
 
 
 def _p4_int(v):
@@ -13496,8 +13513,9 @@ def _p4_key(*parts):
 
 def p4_walk_clock(body):
     """{dpid: switch} out of a rule clock body; P4ClockUnreadable for anything else."""
-    if not _p4_num(body.get("mono_now")):
-        raise P4ClockUnreadable("mono_now is not a number")
+    if not _p4_time(body.get("mono_now")):
+        raise P4ClockUnreadable("its own clock reading is not a usable time")
+    mono = body["mono_now"]
     switches = body.get("switches")
     if not isinstance(switches, dict):
         raise P4ClockUnreadable("switches is not an object")
@@ -13522,6 +13540,17 @@ def p4_walk_clock(body):
                     or not (en.get("content_at") is None or _p4_num(en.get("content_at"))) \
                     or not (en.get("writer") is None or isinstance(en.get("writer"), str)):
                 raise P4ClockUnreadable("an entry of switch %s cannot be read" % k)
+            # [Co-developed with claude code -- Adam]
+            # A key the entry does not hold is not a null: a missing content_at would date a
+            # rewritten rule by its first write. A stamp must be a usable time, and the proxy reads
+            # its own clock after every switch, so no honest stamp is later than mono_now.
+            if not all(key in en for key in ("first_at", "content_at", "writer")):
+                raise P4ClockUnreadable("an entry of switch %s does not say first_at, content_at and writer" % k)
+            for t in ("first_at", "content_at"):
+                if en[t] is not None and not _p4_time(en[t]):
+                    raise P4ClockUnreadable("an entry of switch %s holds a time that is not usable" % k)
+                if en[t] is not None and en[t] > mono:
+                    raise P4ClockUnreadable("an entry of switch %s was written after the proxy's own clock reading" % k)
         out[d] = s
     return out
 

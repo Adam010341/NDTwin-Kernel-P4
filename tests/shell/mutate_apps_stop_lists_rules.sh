@@ -1155,6 +1155,51 @@ report 'C7: registry_clear_stale writes a clock record' "$m" \
        '🔴 registry_clear_stale writes no clock record' win
 
 
+# [Co-developed with claude code -- Adam]
+# A rule-clock stamp that is not a usable time is rule 2; a premise that printed nothing is a question.
+# rule 2: a stamp that is NaN is used
+m=$(mutant p34 "$NDT" \
+    '    if not math.isfinite(v):
+        return False' \
+    '    if False:
+        return False')
+report 'P34: rule 2: a stamp that is NaN is used' "$m" \
+       'test_rule2_first_at_nan' py
+
+# rule 2: a negative stamp is used
+m=$(mutant p35 "$NDT" \
+    '    if v < 0:
+        return False' \
+    '    if False:
+        return False')
+report 'P35: rule 2: a negative stamp is used' "$m" \
+       'test_rule2_first_at_negative' py
+
+# rule 2: an entry that does not say content_at is read as never rewritten
+m=$(mutant p36 "$NDT" \
+    '            if not all(key in en for key in ("first_at", "content_at", "writer")):' \
+    '            if False:')
+report 'P36: rule 2: an entry that does not say content_at is read as never rewritten' "$m" \
+       'test_rule2_entry_without_content_at' py
+
+# rule 2: a stamp later than the proxy's own clock reading is used
+m=$(mutant p37 "$NDT" \
+    '                if en[t] is not None and en[t] > mono:' \
+    '                if False:')
+report 'P37: rule 2: a stamp later than the proxy'\''s own clock reading is used' "$m" \
+       'test_rule2_first_at_later_than_mono_now' py
+
+# a premise that printed nothing is not counted
+m=$(mutant s13 "$NDT" \
+    '            [[ "$p4pre" == *END ]] || {
+                warn "  P4: ndt could not evaluate the proxy'\''s rule clock -- no P4 rule is dated. NOT CHECKED"
+                RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
+            }' \
+    '            :')
+report 'S13: a premise that printed nothing is not counted' "$m" \
+       '🔴 a premise that printed nothing: one question'
+
+
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.
 
