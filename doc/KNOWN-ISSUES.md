@@ -482,11 +482,12 @@ its edges keep `is_up` `true` for a while. Which edges, and for how long, depend
   control plane is not `external` (every `ndt up p4 <n>` fabric): the P4 proxy's link watchdog
   reports them down once no LLDP beacon has crossed them for 15 seconds. The switches send a beacon
   every 5 seconds and the watchdog looks every 5 seconds, so that is about 10 to 20 seconds after
-  the power-off, whatever the polls; the edges then read `down_reason` `"declared"`. Measured on a
-  live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, the graph read once a second, two runs): all of
-  the switch's edges to other switches read down 12 seconds after the power-off in each run. A
-  switch that stays off that long shows them down even if it is powered
-  on before the second poll.
+  the power-off. When the edges go down, their `down_reason` can read `"declared"` or
+  `"switch-unreachable"`. Measured on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, the graph
+  read once a second, three runs): all of the switch's edges to other switches read down 12 seconds
+  after the power-off with `"declared"` in two runs, and 16 seconds after it with
+  `"switch-unreachable"` in the third. A switch that stays off that long shows them down even if it
+  is powered on before the second poll.
 - Its edges to other switches on a P4 fabric where some switch runs a package's own program, or the
   control plane is `external`: the same two-poll rule as its host edges.
 - Its edges to other switches on OVS: the two-poll rule, but the controller's own link report may
@@ -554,11 +555,11 @@ other. The htb shaper that Mininet puts on both ends of a link whose app package
 `bandwidth_bps` (user guide, section 4.9) did not give this case when measured. The twin caps an
 edge's usage at the link's declared capacity, which, on an exercise `ndt up p4 --app` converted,
 is that rate (on a hand-written package, whatever its model declares), so on such an exercise the
-edge cannot read above the rate the link is shaped to. Measured once on a live fabric on
-2026-12-10 with `link` telemetry (bmv2, a converted exercise with the link to `h1` shaped to
-1 Mbit/s, 5 Mbit/s of UDP sent toward `h1`): the sample point on the switch's port counted about
-what `h1` received, not what was sent, and the htb dropped nothing. The htb shaper with
-`cooperative` telemetry was not measured. Links between switches and the direction
+edge cannot read above the rate the link is shaped to. Measured twice on a live fabric on
+2026-12-10, in two separate runs, with `link` telemetry (bmv2, a converted exercise with the link
+to `h1` shaped to 1 Mbit/s, 5 Mbit/s of UDP sent toward `h1`): in each, the sample point on the
+switch's port counted about what `h1` received, not what was sent, and the htb dropped nothing.
+The htb shaper with `cooperative` telemetry was not measured. Links between switches and the direction
 from a host into a switch are not affected: they are counted at the receiving switch. OVS fabrics
 were not examined for this entry.
 
@@ -573,7 +574,7 @@ with the output port forwarding chose (`MyIngress` in `p4_proxy/p4_src/ndtwin_sw
 interface takes it (in `p4_proxy/mininet/link_telemetry.py`, `plan` gives an egress filter only to a
 port facing a host and `_commands` writes the filters), and Linux runs that filter before the
 interface's root queueing discipline, so a netem there drops a packet after it was sampled (in
-the one run with an htb shaper, the htb dropped nothing). So the figure is what the switch
+the two runs with an htb shaper, the htb dropped nothing). So the figure is what the switch
 forwarded toward the host. The edge's status and ages are asked of the node the edge
 leads to (`HttpSession::handleGetGraphData`, the `telemetryStatusFor` call on the edge's `dstIp`);
 for this edge that is the host, which never samples, so they stay `"unknown"` and `-1.0`
