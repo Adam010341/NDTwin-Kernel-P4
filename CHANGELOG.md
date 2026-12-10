@@ -196,10 +196,11 @@ repository.
   flow's last such chain while the flow keeps sending, or the path computed from the forwarding
   tables as before. The new `path_source` says which (`observed`, `observed_held`, `computed` or
   `none`), the new `computed_path` always carries the computed path, and `path_unconfirmed_at` now
-  describes `computed_path`. Flows under about 100 packets/s keep their computed path. On a live
+  describes `computed_path`. Flows under about 100 packets/s mostly keep their computed path. On a live
   fabric on 2026-12-09 a flow that a rule moved to another spine was still drawn on its old path for
   the rest of its life, about 39 s, while the links' flow sets showed the move within a second. This
-  change has not been run on a live fabric. (#N)
+  change has not been run on a live fabric, and it has not been verified for a P4 program driven by
+  its own controller. (#N)
 
 #### P4 proxy
 
