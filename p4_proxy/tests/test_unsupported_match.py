@@ -432,7 +432,7 @@ class RefusalReachesTheEntryPointsTest(unittest.TestCase):
         def __init__(self):
             self.calls = []
 
-        def insert_ipv4_route(self, *args):
+        def insert_ipv4_route(self, *args, writer):
             self.calls.append(("insert", args))
             return True
 
@@ -440,11 +440,11 @@ class RefusalReachesTheEntryPointsTest(unittest.TestCase):
             self.calls.append(("delete", args))
             return True
 
-        def modify_ipv4_route(self, *args):
+        def modify_ipv4_route(self, *args, writer):
             self.calls.append(("modify", args))
             return True
 
-        def insert_5tuple_rule(self, *args):
+        def insert_5tuple_rule(self, *args, writer):
             self.calls.append(("insert5", args))
             return True
 
@@ -452,7 +452,7 @@ class RefusalReachesTheEntryPointsTest(unittest.TestCase):
             self.calls.append(("delete5", args))
             return True
 
-        def modify_5tuple_rule(self, *args):
+        def modify_5tuple_rule(self, *args, writer):
             self.calls.append(("modify5", args))
             return True
 

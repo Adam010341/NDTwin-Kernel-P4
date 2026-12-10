@@ -1431,8 +1431,8 @@ report "RF-A1: undo the shift on package bindings and unbound switches too" "$m"
        "test_a_5tuple_named_table_on_a_foreign_switch_is_not_shifted"
 
 m=$(mutant rf_a2 "$TOPOMGR" \
-    'client.modify_5tuple_rule(keys, prio, next_hop_mac, out_port)' \
-    'client.modify_5tuple_rule(keys, prio + 1, next_hop_mac, out_port)')
+    'client.modify_5tuple_rule(keys, prio, next_hop_mac, out_port,' \
+    'client.modify_5tuple_rule(keys, prio + 1, next_hop_mac, out_port,')
 report "RF-A2: modify path shifts the priority differently" "$m" \
        "test_a_modify_at_the_shown_priority_edits_that_rule_in_place"
 

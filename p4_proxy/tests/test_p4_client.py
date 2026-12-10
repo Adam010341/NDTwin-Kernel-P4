@@ -115,8 +115,8 @@ class LiveSwitchTest(unittest.TestCase):
         time.sleep(1)  # let mastership and the pipeline config settle
 
     def test_installs_routes_and_the_clone_session(self):
-        self.assertTrue(self.client.insert_ipv4_route("10.0.0.1", 32, "00:00:00:00:00:01", 1))
-        self.assertTrue(self.client.insert_ipv4_route("10.0.0.2", 32, "00:00:00:00:00:02", 2))
+        self.assertTrue(self.client.insert_ipv4_route("10.0.0.1", 32, "00:00:00:00:00:01", 1, writer="api"))
+        self.assertTrue(self.client.insert_ipv4_route("10.0.0.2", 32, "00:00:00:00:00:02", 2, writer="api"))
         # start() programs this; assert it against a real PRE, which is the one thing no unit
         # test can check -- tests/test_clone_session.py can only verify the request we build.
         self.assertTrue(self.client.write_clone_session())

@@ -10,6 +10,7 @@ from p4.v1 import p4runtime_pb2
 from p4.v1 import p4runtime_pb2_grpc
 from p4.config.v1 import p4info_pb2
 from google.protobuf import text_format
+from google.rpc import status_pb2
 
 from proxy_agent import boot_identity
 from proxy_agent import match_shape
@@ -17,7 +18,7 @@ from proxy_agent import route_binding as route_binding_module
 from proxy_agent.match_shape import (BUILDABLE_MATCH_TYPES, TableEntryInvalid,  # noqa: F401 -- re-exported
                                      TableEntryUnsupported, encode_value)
 from proxy_agent.route_binding import RouteWriteUnsupported  # noqa: F401 -- re-exported
-from proxy_agent.rule_install_times import RuleInstallTimes, entry_key
+from proxy_agent.rule_install_times import RuleInstallTimes, check_writer, entry_key
 from proxy_agent.sflow_emitter import (TelemetryHeaderMissing, packet_in_metadata_ids,
                                        packet_out_metadata_ids, sample_from_packet_in)
 
@@ -32,6 +33,42 @@ from proxy_agent.sflow_emitter import (TelemetryHeaderMissing, packet_in_metadat
 # 5 s rather than tighter: bmv2 table writes are not fast under load, and a spurious
 # DEADLINE_EXCEEDED would report a rule that did land as a failed install.
 RPC_TIMEOUT_S = 5.0
+
+
+def write_outcome_unknown(exc):
+    """
+    Whether a failed write carries no answer about its entry: a gRPC status with no per-update
+    error in the `grpc-status-details-bin` trailer (DEADLINE_EXCEEDED, UNAVAILABLE, a bare
+    INTERNAL or UNKNOWN). Such a write may have landed (the RPC_TIMEOUT_S note). The rule the
+    table-entry replay uses (`main._outcome_unknown`), read here because this module is the
+    one that dates entries. Never raises. [Co-developed with claude code -- Adam]
+    """
+    code = getattr(exc, "code", None)
+    if not callable(code):
+        return False
+    try:
+        if getattr(code(), "name", None) is None:
+            return False
+    except Exception:  # noqa: BLE001 -- an error being inspected must not raise a second one
+        return False
+    try:
+        trailers = exc.trailing_metadata()
+    except Exception:  # noqa: BLE001 -- no trailers: no per-update answer
+        return True
+    try:
+        for key, value in trailers or ():
+            if key != "grpc-status-details-bin":
+                continue
+            status = status_pb2.Status()
+            status.ParseFromString(value)
+            for detail in status.details:
+                error = p4runtime_pb2.Error()
+                if detail.Unpack(error) and error.canonical_code != 0:
+                    return False
+    except Exception:  # noqa: BLE001 -- a trailer that does not parse answers nothing
+        return True
+    return True
+
 
 # [Co-developed with claude code -- Adam]
 #
@@ -1487,7 +1524,7 @@ class P4RuntimeClient:
             f"{table.preamble.name} is owned by NDTwin ({why}); a {what} {op} through this "
             f"writer is refused on switch {self.device_id}. Nothing was written.", remedy)
 
-    def write_table_entry(self, spec, op="insert", source=None):
+    def write_table_entry(self, spec, op="insert", source=None, *, writer):
         """
         Put one package- or API-supplied table entry on this switch.
 
@@ -1516,7 +1553,11 @@ class P4RuntimeClient:
         none gets `entry_source()`'s, which is how `main.apply_package_entries` marks the whole
         of a package's entries as boot. Only a boot write of a package's own owner-ndtwin route
         table's default action escapes the owned-table refusal.
+
+        [Co-developed with claude code -- Adam] `writer` is who the rule clock names for the
+        entry (rule_install_times.WRITERS); it has no default.
         """
+        check_writer(writer)
         op = str(op or "insert").strip().lower()
         if op not in TABLE_ENTRY_OPS:
             raise TableEntryInvalid(
@@ -1550,16 +1591,27 @@ class P4RuntimeClient:
         update.type = TABLE_ENTRY_OPS[op]
         update.entity.table_entry.CopyFrom(entry)
 
-        self.stub.Write(req, timeout=RPC_TIMEOUT_S)
-
         table_name = self._table_name(entry.table_id)
         recorded_match = self._built_entry_match(entry)
+        attempted_at = self.rule_install_times.now()
+        try:
+            self.stub.Write(req, timeout=RPC_TIMEOUT_S)
+        except Exception as exc:
+            # [Co-developed with claude code -- Adam] Raised unchanged; an insert or modify
+            # that may have landed leaves its entry's writer unknown.
+            if op != "delete" and write_outcome_unknown(exc):
+                self.rule_install_times.record_unknown_outcome(
+                    self.device_id, table_name, entry.priority, recorded_match,
+                    entry.is_default_action, at=attempted_at)
+            raise
+
         if op == "delete":
             self.rule_install_times.forget(self.device_id, table_name, entry.priority,
                                            recorded_match, entry.is_default_action)
         else:
             self.rule_install_times.record(self.device_id, table_name, entry.priority,
-                                           recorded_match, entry.is_default_action)
+                                           recorded_match, entry.is_default_action,
+                                           writer=writer)
         # The label comes from the entry's own flag. An empty match is NOT a default action: it is
         # the catch-all, and the log must not describe it as the table's default.
         shown = (sorted(match_types) if match_types
@@ -2162,6 +2214,21 @@ class P4RuntimeClient:
     #: four call sites, so the write side and the read side cannot disagree by a typo.
     LPM_ENTRY_PRIORITY = 0
 
+    def _note_unknown_route(self, exc, dst_ip, prefix_len, attempted_at):
+        """A route insert or modify that raised: when the outcome is unknown, the route's writer
+        becomes unknown (`record_unknown_outcome`). [Co-developed with claude code -- Adam]"""
+        if write_outcome_unknown(exc):
+            self.rule_install_times.record_unknown_outcome(
+                self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
+                self._lpm_match(dst_ip, prefix_len), at=attempted_at)
+
+    def _note_unknown_5tuple(self, exc, keys, priority, attempted_at):
+        """As `_note_unknown_route`, for a flow_5tuple write. [Co-developed with claude code -- Adam]"""
+        if write_outcome_unknown(exc):
+            self.rule_install_times.record_unknown_outcome(
+                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys),
+                at=attempted_at)
+
     def _lpm_match(self, dst_ip, prefix_len):
         """A destination route's match, in `read_table_entries`' shape, keyed by the binding's
         match field -- the name read_table_entries reports for this switch's route table.
@@ -2224,7 +2291,7 @@ class P4RuntimeClient:
         # kernel believed were ordered were not.
         entry.priority = int(priority)
 
-    def insert_5tuple_rule(self, keys, priority, next_hop_mac, port):
+    def insert_5tuple_rule(self, keys, priority, next_hop_mac, port, *, writer):
         """
         Inserts a rule into MyIngress.flow_5tuple, which sits in front of ipv4_lpm.
 
@@ -2232,7 +2299,10 @@ class P4RuntimeClient:
         `keys` is {p4_field_name: value} as produced by topology_manager.five_tuple_keys.
         A match here wins over any ipv4_lpm entry for the same destination, because the pipeline
         applies flow_5tuple first and only falls through on NoAction.
+
+        `writer`: who the rule clock names (rule_install_times.WRITERS); no default.
         """
+        check_writer(writer)
         self._refuse_write("a 5-tuple rule insert")
         binding = self._writable_five_tuple_binding("a 5-tuple rule insert")
         req = p4runtime_pb2.WriteRequest()
@@ -2253,25 +2323,30 @@ class P4RuntimeClient:
         p2.param_id = self._get_action_param_id(binding.action, binding.port_param)
         p2.value = port.to_bytes(binding.port_bytes, byteorder="big")
 
+        attempted_at = self.rule_install_times.now()
         try:
             self.stub.Write(req, timeout=RPC_TIMEOUT_S)
             self.rule_install_times.record(
-                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys))
+                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys),
+                writer=writer)
             print(f"[{self.device_id}] Added 5-tuple rule prio={priority} "
                   f"{ {k.split('.')[-1]: v for k, v in keys.items()} } -> port {port}")
             return True
         except grpc.RpcError as e:
+            self._note_unknown_5tuple(e, keys, priority, attempted_at)
             # Same disambiguation as insert_ipv4_route: bmv2 answers UNKNOWN both for "entry
             # already exists" and for genuine failures, so rather than reading the message we do
             # what the caller meant and retry as MODIFY. If that fails too it was a real error.
             if e.code() in (grpc.StatusCode.ALREADY_EXISTS, grpc.StatusCode.UNKNOWN):
-                if self.modify_5tuple_rule(keys, priority, next_hop_mac, port):
+                if self.modify_5tuple_rule(keys, priority, next_hop_mac, port, writer=writer):
                     return True
             print(f"[{self.device_id}] Failed to add 5-tuple rule: {e.code()} - {e.details()}")
             return False
 
-    def modify_5tuple_rule(self, keys, priority, next_hop_mac, port):
-        """Modifies an existing MyIngress.flow_5tuple rule in place."""
+    def modify_5tuple_rule(self, keys, priority, next_hop_mac, port, *, writer):
+        """Modifies an existing MyIngress.flow_5tuple rule in place. `writer`: as
+        insert_5tuple_rule. [Co-developed with claude code -- Adam]"""
+        check_writer(writer)
         self._refuse_write("a 5-tuple rule modify")
         binding = self._writable_five_tuple_binding("a 5-tuple rule modify")
         req = p4runtime_pb2.WriteRequest()
@@ -2292,12 +2367,15 @@ class P4RuntimeClient:
         p2.param_id = self._get_action_param_id(binding.action, binding.port_param)
         p2.value = port.to_bytes(binding.port_bytes, byteorder="big")
 
+        attempted_at = self.rule_install_times.now()
         try:
             self.stub.Write(req, timeout=RPC_TIMEOUT_S)
             self.rule_install_times.record(
-                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys))
+                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys),
+                writer=writer)
             return True
         except grpc.RpcError as e:
+            self._note_unknown_5tuple(e, keys, priority, attempted_at)
             print(f"[{self.device_id}] Failed to modify 5-tuple rule: {e.code()} - {e.details()}")
             return False
 
@@ -2307,7 +2385,7 @@ class P4RuntimeClient:
     #: (`_writable_five_tuple_binding`), so this name is only ever looked up in that p4info.
     FIVE_TUPLE_DROP_ACTION = "MyIngress.drop"
 
-    def _write_5tuple_drop(self, update_type, keys, priority):
+    def _write_5tuple_drop(self, update_type, keys, priority, *, writer):
         """One flow_5tuple Update whose action is drop(); raises what stub.Write raises.
         [Co-developed with claude code -- Adam]"""
         req = p4runtime_pb2.WriteRequest()
@@ -2318,11 +2396,17 @@ class P4RuntimeClient:
         entry = update.entity.table_entry
         self._build_5tuple_entry(entry, keys, priority)
         entry.action.action.action_id = self._get_action_id(self.FIVE_TUPLE_DROP_ACTION)
-        self.stub.Write(req, timeout=RPC_TIMEOUT_S)
+        attempted_at = self.rule_install_times.now()
+        try:
+            self.stub.Write(req, timeout=RPC_TIMEOUT_S)
+        except grpc.RpcError as e:
+            self._note_unknown_5tuple(e, keys, priority, attempted_at)
+            raise
         self.rule_install_times.record(
-            self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys))
+            self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys),
+            writer=writer)
 
-    def insert_5tuple_drop(self, keys, priority):
+    def insert_5tuple_drop(self, keys, priority, *, writer):
         """
         Inserts a flow_5tuple rule that drops what it matches.
 
@@ -2334,29 +2418,31 @@ class P4RuntimeClient:
         hit here drops the packet whatever route the destination has.
 
         Same INSERT-then-MODIFY retry as insert_5tuple_rule, for the same reason: bmv2 answers
-        UNKNOWN for "already exists" as well as for real refusals.
+        UNKNOWN for "already exists" as well as for real refusals. `writer`: as there.
         """
+        check_writer(writer)
         self._refuse_write("a 5-tuple drop rule insert")
         self._writable_five_tuple_binding("a 5-tuple drop rule insert")
         try:
-            self._write_5tuple_drop(p4runtime_pb2.Update.INSERT, keys, priority)
+            self._write_5tuple_drop(p4runtime_pb2.Update.INSERT, keys, priority, writer=writer)
             print(f"[{self.device_id}] Added 5-tuple drop rule prio={priority} "
                   f"{ {k.split('.')[-1]: v for k, v in keys.items()} }")
             return True
         except grpc.RpcError as e:
             if e.code() in (grpc.StatusCode.ALREADY_EXISTS, grpc.StatusCode.UNKNOWN):
-                if self.modify_5tuple_drop(keys, priority):
+                if self.modify_5tuple_drop(keys, priority, writer=writer):
                     return True
             print(f"[{self.device_id}] Failed to add 5-tuple drop rule: {e.code()} - "
                   f"{e.details()}")
             return False
 
-    def modify_5tuple_drop(self, keys, priority):
+    def modify_5tuple_drop(self, keys, priority, *, writer):
         """Turns an existing flow_5tuple rule into a drop. [Co-developed with claude code -- Adam]"""
+        check_writer(writer)
         self._refuse_write("a 5-tuple drop rule modify")
         self._writable_five_tuple_binding("a 5-tuple drop rule modify")
         try:
-            self._write_5tuple_drop(p4runtime_pb2.Update.MODIFY, keys, priority)
+            self._write_5tuple_drop(p4runtime_pb2.Update.MODIFY, keys, priority, writer=writer)
             return True
         except grpc.RpcError as e:
             print(f"[{self.device_id}] Failed to modify 5-tuple drop rule: {e.code()} - "
@@ -2396,14 +2482,18 @@ class P4RuntimeClient:
             print(f"[{self.device_id}] Failed to delete 5-tuple rule: {e.code()} - {e.details()}")
             return False
 
-    def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port):
+    def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port, *, writer):
         """Inserts a destination route into this switch's route table -- the binding's.
 
         [Co-developed with claude code -- Adam] Every name comes from
         `self.route_binding`; on NDTwin's pipeline that is BASELINE, whose names are the
         literals this method used to spell (MyIngress.ipv4_lpm / ipv4_forward(dstAddr, port)),
         and the bytes on the wire are the same (test_p4_client_writes' base capture).
+
+        [Co-developed with claude code -- Adam] `writer`: who the rule clock names
+        (rule_install_times.WRITERS); no default, and the MODIFY fallback carries it.
         """
+        check_writer(writer)
         self._refuse_write("an ipv4_lpm route insert")
         binding = self._writable_route_binding("an ipv4_lpm route insert")
         req = p4runtime_pb2.WriteRequest()
@@ -2415,14 +2505,16 @@ class P4RuntimeClient:
         self._build_route_entry(update.entity.table_entry, binding, dst_ip, prefix_len,
                                 next_hop_mac, port)
 
+        attempted_at = self.rule_install_times.now()
         try:
             self.stub.Write(req, timeout=RPC_TIMEOUT_S)
             self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             print(f"[{self.device_id}] Added route: {dst_ip}/{prefix_len} -> port {port}, mac {next_hop_mac}")
             return True
         except grpc.RpcError as e:
+            self._note_unknown_route(e, dst_ip, prefix_len, attempted_at)
             # [Co-developed with claude code -- Adam]
             #
             # This used to `pass` on every UNKNOWN and return None either way, on the theory
@@ -2438,7 +2530,7 @@ class P4RuntimeClient:
             # a recalculated (better) path never actually took effect. If the modify fails too,
             # this was a real error and is reported as one.
             if e.code() in (grpc.StatusCode.ALREADY_EXISTS, grpc.StatusCode.UNKNOWN):
-                if self.modify_ipv4_route(dst_ip, prefix_len, next_hop_mac, port):
+                if self.modify_ipv4_route(dst_ip, prefix_len, next_hop_mac, port, writer=writer):
                     return True
 
             print(f"[{self.device_id}] Failed to add route: {e.code()} - {e.details()}")
@@ -2527,8 +2619,10 @@ class P4RuntimeClient:
             print(f"[{self.device_id}] Failed to delete route: {e.code()} - {e.details()}")
             return False
 
-    def modify_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port):
-        """Modifies a destination route in this switch's route table -- the binding's."""
+    def modify_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port, *, writer):
+        """Modifies a destination route in this switch's route table -- the binding's.
+        `writer`: as insert_ipv4_route. [Co-developed with claude code -- Adam]"""
+        check_writer(writer)
         self._refuse_write("an ipv4_lpm route modify")
         binding = self._writable_route_binding("an ipv4_lpm route modify")
         req = p4runtime_pb2.WriteRequest()
@@ -2544,14 +2638,16 @@ class P4RuntimeClient:
         # The success path had no `return True`, so it fell off the end returning None.
         # topology_manager.modify_flow passed that straight through and api_routes raised
         # HTTPException(400) -- every *successful* modify answered HTTP 400.
+        attempted_at = self.rule_install_times.now()
         try:
             self.stub.Write(req, timeout=RPC_TIMEOUT_S)
             self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             print(f"[{self.device_id}] Modified route: {dst_ip}/{prefix_len} -> port {port}, mac {next_hop_mac}")
             return True
         except grpc.RpcError as e:
+            self._note_unknown_route(e, dst_ip, prefix_len, attempted_at)
             print(f"[{self.device_id}] Failed to modify route: {e.code()} - {e.details()}")
             return False
 

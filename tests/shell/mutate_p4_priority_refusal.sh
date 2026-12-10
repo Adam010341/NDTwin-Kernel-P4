@@ -234,12 +234,14 @@ each_mutation() {
                     raise SlotPriorityNotHeld(dpid, ipv4_dst, named, held)
             success = self._write_slot(
                 dpid, ipv4_dst, client,
-                lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port),
+                lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_API),
                 slot_priority.KEEP)' \
         '                held = slots.held(dpid, ipv4_dst, client)
             success = self._write_slot(
                 dpid, ipv4_dst, client,
-                lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port),
+                lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_API),
                 slot_priority.KEEP)
             if named is not None and held != named:
                 raise SlotPriorityNotHeld(dpid, ipv4_dst, named, held)' \
@@ -335,9 +337,11 @@ each_mutation() {
 
     # Honoured where the slot holds it.
     "$m" "13. the refill does not record the control plane's priority" "$TOPO" \
-        'lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port),
+        'lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port,
+                                                         writer=WRITER_CONTROL_PLANE),
                         CONTROL_PLANE_ROUTE_PRIORITY)' \
-        'lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port),
+        'lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port,
+                                                         writer=WRITER_CONTROL_PLANE),
                         None)' \
         'test_a_modify_at_ten_on_the_proxys_own_route_is_honoured'
 
@@ -348,10 +352,12 @@ each_mutation() {
 
     "$m" "15. the A-4d restore does not record the control plane's priority" "$TOPO" \
         'lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac,
-                                                     restore_port),
+                                                     restore_port,
+                                                     writer=WRITER_CONTROL_PLANE),
                     CONTROL_PLANE_ROUTE_PRIORITY)' \
         'lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac,
-                                                     restore_port),
+                                                     restore_port,
+                                                     writer=WRITER_CONTROL_PLANE),
                     None)' \
         'test_a_modify_at_ten_after_the_restore_is_honoured_again'
 
@@ -536,9 +542,11 @@ each_mutation() {
     # turn it back into an edit of an entry nobody named.
     "$m" "38. a refused modify is retried as an insert" "$CLIENT" \
         '        except grpc.RpcError as e:
+            self._note_unknown_route(e, dst_ip, prefix_len, attempted_at)
             print(f"[{self.device_id}] Failed to modify route: {e.code()} - {e.details()}")
             return False' \
         '        except grpc.RpcError as e:
+            self._note_unknown_route(e, dst_ip, prefix_len, attempted_at)
             update.type = p4runtime_pb2.Update.INSERT
             try:
                 self.stub.Write(req, timeout=RPC_TIMEOUT_S)

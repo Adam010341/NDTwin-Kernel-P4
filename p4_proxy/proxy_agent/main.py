@@ -16,6 +16,10 @@ from proxy_agent.p4_client import P4RuntimeClient
 # The module as well as the class: `pipeline_carries_telemetry` is a question
 # about a FILE, asked before any client exists. [Co-developed with claude code -- Adam]
 from proxy_agent import p4_client as p4_client_module
+# [Co-developed with claude code -- Adam] A package's entries, and every entry the table-entry
+# replay puts back (also one first written through POST /p4/table_entry), are `package` writes on
+# the rule clock.
+from proxy_agent.rule_install_times import WRITER_PACKAGE
 from proxy_agent.sflow_emitter import SFlowEmitter, load_switch_agent_ips
 from proxy_agent.kernel_notifier import KernelNotifier
 from proxy_agent.rule_journal import (RuleJournal, TableJournals, TABLE_JOURNAL_DIR_ENV_VAR,
@@ -677,7 +681,7 @@ def apply_package_entries(client, entries_path):
             # default action) is for exactly this caller. Scoped by the `with`, not by a keyword,
             # so a client that does not know the word keeps working.
             with p4_client_module.entry_source(p4_client_module.ENTRY_SOURCE_BOOT):
-                client.write_table_entry(spec, op)
+                client.write_table_entry(spec, op, writer=WRITER_PACKAGE)
             out["applied"] += 1
         except Exception as exc:  # noqa: BLE001 -- one entry must not cost the other four
             out["failed"] += 1
@@ -897,7 +901,7 @@ def confirm_fabric(clients, journals, package, mint=None):
 def _replay_write(client, spec, op):
     """One journaled entry back onto the switch, through the writer, as a `replay` write."""
     with p4_client_module.entry_source(p4_client_module.ENTRY_SOURCE_REPLAY):
-        return client.write_table_entry(spec, op)
+        return client.write_table_entry(spec, op, writer=WRITER_PACKAGE)
 
 
 def _refusal_reason(exc):

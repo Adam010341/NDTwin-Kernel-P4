@@ -11,7 +11,8 @@ import networkx as nx
 from proxy_agent import boot_identity  # no cycle: boot_identity imports only the stdlib
 from proxy_agent import ryu_topology  # no cycle: ryu_topology imports nothing from here
 # [Co-developed with claude code -- Adam] For the Ryu-path loss record (close_ryu_generation).
-from proxy_agent import rule_journal  # no cycle: rule_journal imports only the stdlib
+# No cycle: rule_journal imports only the stdlib and rule_install_times.
+from proxy_agent import rule_journal
 # No cycle: link_heartbeat imports only the stdlib, and is handed
 # this module's beacon interval rather than importing it. [Co-developed with claude code -- Adam]
 from proxy_agent import link_heartbeat
@@ -21,6 +22,9 @@ from proxy_agent import slot_priority
 from proxy_agent.slot_priority import (CONTROL_PLANE_ROUTE_PRIORITY, SlotPriorityNotHeld,
                                        named_priority)
 from proxy_agent.sflow_emitter import DEFAULT_TOPO_FILE
+# [Co-developed with claude code -- Adam] Who the rule clock names for each write below. No
+# cycle: rule_install_times imports only the standard library.
+from proxy_agent.rule_install_times import WRITER_API, WRITER_CONTROL_PLANE
 
 # [Co-developed with claude code -- Adam]
 #
@@ -1508,7 +1512,7 @@ class TopologyManager:
                       f"prio={prio} keys={sorted(keys)}")
                 return self._note_in_journal(
                     "install", dpid, match_dict, actions_dict, priority,
-                    bool(client.insert_5tuple_drop(keys, prio)))
+                    bool(client.insert_5tuple_drop(keys, prio, writer=WRITER_API)))
             print("[TopologyManager] No OUTPUT action found")
             # [Co-developed with claude code -- Adam] FIXED-ISSUES C-6: see FlowRequestUnusable.
             raise FlowRequestUnusable(
@@ -1541,7 +1545,8 @@ class TopologyManager:
             # irrecoverably. [Co-developed with claude code -- Adam]
             return self._note_in_journal(
                 "install", dpid, match_dict, actions_dict, priority,
-                bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port)))
+                bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_API)))
 
         if not ipv4_dst:
             print("[TopologyManager] Unsupported match criteria (needs nw_dst)")
@@ -1568,7 +1573,8 @@ class TopologyManager:
         with self.slot_priorities().lock(dpid, ipv4_dst):
             success = self._write_slot(
                 dpid, ipv4_dst, client,
-                lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port),
+                lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_API),
                 slot_priority.install_priority(priority))
             if success:
                 # [Co-developed with claude code -- Adam]
@@ -1829,7 +1835,8 @@ class TopologyManager:
                 success = self._write_slot(
                     dpid, ipv4_dst, client,
                     lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac,
-                                                     restore_port),
+                                                     restore_port,
+                                                     writer=WRITER_CONTROL_PLANE),
                     CONTROL_PLANE_ROUTE_PRIORITY)
                 if success:
                     with self._net_lock:
@@ -1902,7 +1909,8 @@ class TopologyManager:
                 next_hop_mac = self.net.nodes[ipv4_dst].get("mac", "00:00:00:00:00:00")
             return self._note_in_journal(
                 "modify", dpid, match_dict, actions_dict, priority,
-                bool(client.modify_5tuple_rule(keys, prio, next_hop_mac, out_port)))
+                bool(client.modify_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_API)))
 
         if not ipv4_dst:
             # [Co-developed with claude code -- Adam] FIXED-ISSUES C-6: see FlowRequestUnusable.
@@ -1939,7 +1947,8 @@ class TopologyManager:
                     raise SlotPriorityNotHeld(dpid, ipv4_dst, named, held)
             success = self._write_slot(
                 dpid, ipv4_dst, client,
-                lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port),
+                lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_API),
                 slot_priority.KEEP)
             if success:
                 # As route_flow: the port just changed, so the record has to move with it or a
@@ -2054,7 +2063,8 @@ class TopologyManager:
                 with self.slot_priorities().lock(src, ipv4_dst):
                     ok = self._write_slot(
                         src, ipv4_dst, client,
-                        lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port),
+                        lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port,
+                                                         writer=WRITER_CONTROL_PLANE),
                         CONTROL_PLANE_ROUTE_PRIORITY)
                     if ok:
                         with self._net_lock:

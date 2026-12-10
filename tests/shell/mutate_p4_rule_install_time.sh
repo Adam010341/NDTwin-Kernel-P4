@@ -49,12 +49,17 @@ TEST_TIMES="$REPO/p4_proxy/tests/test_rule_install_times.py"
 TEST_STATS="$REPO/p4_proxy/tests/test_ryu_flow_stats.py"
 TEST_WRITES="$REPO/p4_proxy/tests/test_p4_client_writes.py"
 TEST_STATE="$REPO/p4_proxy/tests/test_switch_state.py"
+# [Co-developed with claude code -- Adam] The rule clock: who wrote each rule and when it was last
+# written (GET /p4/rule_clock). Its write sites are in these two as well.
+MAINPY="$REPO/p4_proxy/proxy_agent/main.py"
+JOURNAL="$REPO/p4_proxy/proxy_agent/rule_journal.py"
+TEST_CLOCK="$REPO/p4_proxy/tests/test_rule_clock.py"
 # One class of test_switch_state rather than the module: the rest of that file drives the
 # background prober through real threads and costs about six seconds a run, which this gate pays
 # once per mutation. Naming the class is more precise, not less -- the whole module still runs in
 # the suite. [Co-developed with claude code -- Adam]
 MODULES="tests.test_rule_install_times tests.test_ryu_flow_stats tests.test_p4_client_writes \
-tests.test_switch_state.TheRuleClockOnTheLivenessPayloadTest"
+tests.test_switch_state.TheRuleClockOnTheLivenessPayloadTest tests.test_rule_clock"
 
 # The interpreter. A git worktree has no venv of its own (p4_proxy/venv/ is gitignored and lives
 # in the main checkout), so the main worktree is consulted before giving up -- asked of git
@@ -94,6 +99,9 @@ BASE_TEST_TIMES=$(sha256sum "$TEST_TIMES" | cut -d' ' -f1)
 BASE_TEST_STATS=$(sha256sum "$TEST_STATS" | cut -d' ' -f1)
 BASE_TEST_WRITES=$(sha256sum "$TEST_WRITES" | cut -d' ' -f1)
 BASE_TEST_STATE=$(sha256sum "$TEST_STATE" | cut -d' ' -f1)
+BASE_MAINPY=$(sha256sum "$MAINPY" | cut -d' ' -f1)
+BASE_JOURNAL=$(sha256sum "$JOURNAL" | cut -d' ' -f1)
+BASE_TEST_CLOCK=$(sha256sum "$TEST_CLOCK" | cut -d' ' -f1)
 
 SURVIVORS=0
 MUTATIONS=0
@@ -164,7 +172,7 @@ echo
 m=$(mutant m1 "$CLIENT" \
     '            self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             print(f"[{self.device_id}] Added route: {dst_ip}/{prefix_len} -> port {port}, mac {next_hop_mac}")' \
     '            print(f"[{self.device_id}] Added route: {dst_ip}/{prefix_len} -> port {port}, mac {next_hop_mac}")')
 report "M1: an accepted route install is not recorded at all" "$m" \
@@ -213,7 +221,8 @@ report "M6: a deleted route keeps its stamp, to be inherited by the next rule" "
 
 m=$(mutant m7 "$CLIENT" \
     '            self.rule_install_times.record(
-                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys))
+                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys),
+                writer=writer)
             print(f"[{self.device_id}] Added 5-tuple rule prio={priority} "' \
     '            print(f"[{self.device_id}] Added 5-tuple rule prio={priority} "')
 report "M7: the 5-tuple branch does not record (nothing else knows)" "$m" \
@@ -234,9 +243,11 @@ report "M9: the write side spells the table name its own way" "$m" \
        "test_an_address_with_a_leading_zero_octet_is_found_after_bmv2_canonicalises_it"
 
 m=$(mutant m10 "$CLIENT" \
-    '                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys))
+    '                self.device_id, self.FIVE_TUPLE_TABLE, priority, self._five_tuple_match(keys),
+                writer=writer)
             print(f"[{self.device_id}] Added 5-tuple rule prio={priority} "' \
-    '                self.device_id, self.FIVE_TUPLE_TABLE, 0, self._five_tuple_match(keys))
+    '                self.device_id, self.FIVE_TUPLE_TABLE, 0, self._five_tuple_match(keys),
+                writer=writer)
             print(f"[{self.device_id}] Added 5-tuple rule prio={priority} "')
 report "M10: the 5-tuple record drops the priority the entry is identified by" "$m" \
        "test_an_accepted_five_tuple_install_is_dated"
@@ -260,11 +271,11 @@ m=$(mutant n1 "$CLIENT" \
     '            self.stub.Write(req, timeout=RPC_TIMEOUT_S)
             self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             print(f"[{self.device_id}] Added route:' \
     '            self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             self.stub.Write(req, timeout=RPC_TIMEOUT_S)
             print(f"[{self.device_id}] Added route:')
 report "N1 (control): the stamp is written before the switch has accepted anything" "$m" \
@@ -272,8 +283,12 @@ report "N1 (control): the stamp is written before the switch has accepted anythi
 
 m=$(mutant n2 "$TIMES" \
     '            if key not in self._at:
-                self._at[key] = self._monotonic()' \
-    '            self._at[key] = self._monotonic()')
+                self._at[key] = self._monotonic()
+            else:
+                self._content_at[key] = self._monotonic()' \
+    '            if key in self._at:
+                self._content_at[key] = self._monotonic()
+            self._at[key] = self._monotonic()')
 report "N2 (control): a second write of the same entry restarts the clock" "$m" \
        "test_an_idempotent_rewrite_does_not_restart_the_clock"
 
@@ -285,12 +300,12 @@ report "N2 (control): a second write of the same entry restarts the clock" "$m" 
 m=$(mutant n3 "$CLIENT" \
     '            self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             print(f"[{self.device_id}] Modified route:' \
     '            self._forget_route(dst_ip, prefix_len)
             self.rule_install_times.record(
                 self.device_id, self.IPV4_LPM_TABLE, self.LPM_ENTRY_PRIORITY,
-                self._lpm_match(dst_ip, prefix_len))
+                self._lpm_match(dst_ip, prefix_len), writer=writer)
             print(f"[{self.device_id}] Modified route:')
 report "N3 (control): a reroute restarts the clock (the design that was ruled out)" "$m" \
        "test_an_app_rerouting_a_destination_does_not_make_the_rule_look_new"
@@ -388,6 +403,283 @@ m=$(mutant n13 "$CLIENT" \
 report "N13 (control): the row count is served with no age, so a stale one reads as fresh" "$m" \
        "test_the_age_of_the_count_advances_with_the_clock"
 
+# --- the rule clock: who wrote the content, and when it was last written --------------------------
+# [Co-developed with claude code -- Adam]
+#
+# `duration_sec` counts from an entry's first write and never restarts (N2, N3 above). On NDTwin's
+# P4 pipeline an app's route for a host is a MODIFY of the bring-up entry, so the record also keeps
+# when the entry was last written and who wrote it, and GET /p4/rule_clock serves both. S1-S11 swap
+# the writer at each write site (an app's write read as the control plane's, or the reverse), F1-F3
+# make a fallback forget the caller's writer, C1-C2 lose the rewrite the feature exists for, U1-U3
+# are the unknown outcome in both directions, W1-W2 the in-flight count, B1-B5 the route.
+
+m=$(mutant s1 "$TOPO" \
+    'bool(client.insert_5tuple_drop(keys, prio, writer=WRITER_API)))' \
+    'bool(client.insert_5tuple_drop(keys, prio, writer=WRITER_CONTROL_PLANE)))')
+report "S1: route_flow's drop rule is written as the control plane's" "$m" \
+       "test_route_flow_drop_rule_is_an_api_write"
+
+m=$(mutant s2 "$TOPO" \
+    'bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_API)))' \
+    'bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_CONTROL_PLANE)))')
+report "S2: route_flow's 5-tuple rule is written as the control plane's" "$m" \
+       "test_route_flow_five_tuple_rule_is_an_api_write"
+
+m=$(mutant s3 "$TOPO" \
+    'lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_API),' \
+    'lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_CONTROL_PLANE),')
+report "S3: route_flow's destination route is written as the control plane's" "$m" \
+       "test_route_flow_destination_route_is_an_api_write"
+
+m=$(mutant s4 "$TOPO" \
+    '                                                     restore_port,
+                                                     writer=WRITER_CONTROL_PLANE),' \
+    '                                                     restore_port,
+                                                     writer=WRITER_API),')
+report "S4: the route a delete hands back is written as an app's" "$m" \
+       "test_the_route_a_delete_hands_back_is_a_control_plane_write"
+
+m=$(mutant s5 "$TOPO" \
+    'bool(client.modify_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_API)))' \
+    'bool(client.modify_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_CONTROL_PLANE)))')
+report "S5: modify_flow's 5-tuple rule is written as the control plane's" "$m" \
+       "test_modify_flow_five_tuple_rule_is_an_api_write"
+
+m=$(mutant s6 "$TOPO" \
+    'lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_API),' \
+    'lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port,
+                                                 writer=WRITER_CONTROL_PLANE),')
+report "S6: modify_flow's destination route is written as the control plane's" "$m" \
+       "test_modify_flow_destination_route_is_an_api_write"
+
+m=$(mutant s7 "$TOPO" \
+    'lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port,
+                                                         writer=WRITER_CONTROL_PLANE),' \
+    'lambda: client.insert_ipv4_route(ipv4_dst, 32, next_hop_mac, out_port,
+                                                         writer=WRITER_API),')
+report "S7: the bring-up refill is written as an app's" "$m" \
+       "test_the_bring_up_refill_is_a_control_plane_write"
+
+m=$(mutant s8 "$MAINPY" \
+    '                client.write_table_entry(spec, op, writer=WRITER_PACKAGE)' \
+    '                client.write_table_entry(spec, op, writer="api")')
+report "S8: a package's own entries are written as an app's" "$m" \
+       "test_a_packages_own_entries_are_package_writes"
+
+m=$(mutant s9 "$MAINPY" \
+    '        return client.write_table_entry(spec, op, writer=WRITER_PACKAGE)' \
+    '        return client.write_table_entry(spec, op, writer="api")')
+report "S9: the table-entry replay is written as an app's" "$m" \
+       "test_the_table_entry_replay_writes_as_package"
+
+m=$(mutant s10 "$JOURNAL" \
+    '                written = client.write_table_entry(spec, op, writer=WRITER_API)' \
+    '                written = client.write_table_entry(spec, op, writer="control_plane")')
+report "S10: a journaled POST /p4/table_entry is written as the control plane's" "$m" \
+       "test_a_journaled_post_is_an_api_write"
+
+m=$(mutant s11 "$ROUTES" \
+    'functools.partial(client.write_table_entry, spec, op, writer=WRITER_API))' \
+    'functools.partial(client.write_table_entry, spec, op, writer="control_plane"))')
+report "S11: an unjournaled POST /p4/table_entry is written as the control plane's" "$m" \
+       "test_an_unjournaled_post_is_an_api_write"
+
+m=$(mutant f1 "$CLIENT" \
+    'if self.modify_ipv4_route(dst_ip, prefix_len, next_hop_mac, port, writer=writer):' \
+    'if self.modify_ipv4_route(dst_ip, prefix_len, next_hop_mac, port, writer="api"):')
+report "F1: the route INSERT->MODIFY fallback does not carry the caller's writer" "$m" \
+       "test_the_route_fallback_carries_the_writer"
+
+m=$(mutant f2 "$CLIENT" \
+    'if self.modify_5tuple_rule(keys, priority, next_hop_mac, port, writer=writer):' \
+    'if self.modify_5tuple_rule(keys, priority, next_hop_mac, port, writer="api"):')
+report "F2: the 5-tuple fallback does not carry the caller's writer" "$m" \
+       "test_the_five_tuple_fallback_carries_the_writer"
+
+m=$(mutant f3 "$CLIENT" \
+    'if self.modify_5tuple_drop(keys, priority, writer=writer):' \
+    'if self.modify_5tuple_drop(keys, priority, writer="api"):')
+report "F3: the 5-tuple drop fallback does not carry the caller's writer" "$m" \
+       "test_the_five_tuple_drop_fallback_carries_the_writer"
+
+m=$(mutant c1 "$TIMES" \
+    '            else:
+                self._content_at[key] = self._monotonic()' \
+    '            else:
+                pass')
+report "C1: an app's rewrite of a bring-up entry leaves no content time" "$m" \
+       "test_the_age_stays_and_the_content_is_the_apps"
+
+m=$(mutant c2 "$TIMES" \
+    '            self._writer[key] = writer
+        return key' \
+    '            self._writer.setdefault(key, writer)
+        return key')
+report "C2: an app's rewrite of a bring-up entry keeps the first writer" "$m" \
+       "test_the_age_stays_and_the_content_is_the_apps"
+
+m=$(mutant u1 "$TIMES" \
+    '            self._content_at[key] = at
+            self._writer[key] = None' \
+    '            self._content_at[key] = at')
+report "U1: a write that may have landed keeps the writer the entry had" "$m" \
+       "test_a_refill_modify_that_timed_out_leaves_the_writer_null"
+
+m=$(mutant u2 "$CLIENT" \
+    '                if detail.Unpack(error) and error.canonical_code != 0:
+                    return False' \
+    '                if detail.Unpack(error) and error.canonical_code != 0:
+                    return True')
+report "U2 (control): a write the switch answered is treated as one that may have landed" "$m" \
+       "test_a_write_the_switch_answered_changes_nothing"
+
+m=$(mutant u3 "$CLIENT" \
+    '            if op != "delete" and write_outcome_unknown(exc):' \
+    '            if False:')
+report "U3: a table-entry write that timed out keeps the writer the entry had" "$m" \
+       "test_a_table_entry_write_that_timed_out_leaves_the_writer_null_and_raises"
+
+m=$(mutant w1 "$ROUTES" \
+    '@router.post("/stats/flowentry/add")
+@_counts_as_api_write' \
+    '@router.post("/stats/flowentry/add")')
+report "W1: /stats/flowentry/add is not counted in api_writes_in_flight" "$m" \
+       "test_each_write_handler_counts_until_it_returns"
+
+m=$(mutant w2 "$ROUTES" \
+    '        try:
+            return await handler(*args, **kwargs)
+        finally:
+            api_writes_in_flight.down()' \
+    '        result = await handler(*args, **kwargs)
+        api_writes_in_flight.down()
+        return result')
+report "W2: a write handler that raised stays counted" "$m" \
+       "test_each_write_handler_counts_until_it_returns"
+
+m=$(mutant b1 "$ROUTES" \
+    '        reader = loop.run_in_executor(_table_read_executor(dpid), _rule_clock_switch,
+                                      dpid, client)' \
+    '        reader = loop.create_future()
+        reader.set_result(_rule_clock_switch(dpid, client))')
+report "B1: the rule clock reads the switches on the event loop" "$m" \
+       "test_the_reads_run_off_the_event_loop"
+
+m=$(mutant b2 "$ROUTES" \
+    '    dpids = sorted(set(clients) | known,' \
+    '    dpids = sorted(set(clients),')
+report "B2: a switch with no client is left out instead of answered" "$m" \
+       "test_a_switch_with_no_client_is_answered_as_not_connected"
+
+m=$(mutant b3 "$ROUTES" \
+    '        if entry.get("is_default"):
+            continue
+        clock = times.clock_of(' \
+    '        clock = times.clock_of(')
+report "B3: a table's default row is listed as an entry" "$m" \
+       "test_the_body_has_the_shape_the_reader_parses"
+
+m=$(mutant b4 "$ROUTES" \
+    '        out["read_error"] = f"reading tables from switch {dpid} failed: {reason}"
+        return out' \
+    '        out["read_ok"] = True
+        return out')
+report "B4: a switch whose read failed is reported as read" "$m" \
+       "test_a_switch_whose_read_failed_says_so_and_the_others_still_answer"
+
+m=$(mutant b5 "$ROUTES" \
+    '    if topology is None:
+        raise HTTPException(status_code=503, detail="proxy has no topology yet")
+    clients = dict(topology.switches)' \
+    '    clients = dict(topology.switches)')
+report "B5: no topology is not a 503" "$m" \
+       "test_no_topology_is_a_503"
+
+# [Co-developed with claude code -- Adam] The rule clock's read takes the switch's read slot, as
+# GET /p4/table_entry does (A1-A2); each place a write notes an unknown outcome (O1-O5); a push
+# forgets the content time and the writer with the first stamp (E1-E2).
+
+m=$(mutant a1 "$ROUTES" \
+    '            await asyncio.wait_for(read_slots.acquire(), timeout=TABLE_READ_WAIT_S)
+        except asyncio.TimeoutError:
+            return _rule_clock_busy(dpid)' \
+    '            pass
+        except asyncio.TimeoutError:
+            return _rule_clock_busy(dpid)')
+report "A1: the rule clock reads a switch without taking a read slot" "$m" \
+       "test_a_busy_switch_is_answered_busy_and_the_others_still_answer"
+
+m=$(mutant a2 "$ROUTES" \
+    '        reader.add_done_callback(lambda _finished: read_slots.release())
+        return await asyncio.shield(reader)' \
+    '        return await asyncio.shield(reader)')
+report "A2: the rule clock never gives its read slot back" "$m" \
+       "test_a_read_gives_its_slot_back"
+
+m=$(mutant o1 "$CLIENT" \
+    '            self._note_unknown_route(e, dst_ip, prefix_len, attempted_at)
+            # [Co-developed with claude code -- Adam]
+            #
+            # This used to' \
+    '            # [Co-developed with claude code -- Adam]
+            #
+            # This used to')
+report "O1: a route insert that timed out keeps the writer the entry had" "$m" \
+       "test_a_route_insert_that_timed_out_leaves_the_writer_null"
+
+m=$(mutant o2 "$CLIENT" \
+    '            self._note_unknown_route(e, dst_ip, prefix_len, attempted_at)
+            print(f"[{self.device_id}] Failed to modify route:' \
+    '            print(f"[{self.device_id}] Failed to modify route:')
+report "O2: a route modify that timed out keeps the writer the entry had" "$m" \
+       "test_a_route_modify_that_timed_out_leaves_the_writer_null"
+
+m=$(mutant o3 "$CLIENT" \
+    '            self._note_unknown_5tuple(e, keys, priority, attempted_at)
+            # Same disambiguation' \
+    '            # Same disambiguation')
+report "O3: a 5-tuple insert that timed out keeps the writer the entry had" "$m" \
+       "test_a_five_tuple_insert_that_timed_out_leaves_the_writer_null"
+
+m=$(mutant o4 "$CLIENT" \
+    '            self._note_unknown_5tuple(e, keys, priority, attempted_at)
+            print(f"[{self.device_id}] Failed to modify 5-tuple rule:' \
+    '            print(f"[{self.device_id}] Failed to modify 5-tuple rule:')
+report "O4: a 5-tuple modify that timed out keeps the writer the entry had" "$m" \
+       "test_a_five_tuple_modify_that_timed_out_leaves_the_writer_null"
+
+m=$(mutant o5 "$CLIENT" \
+    '            self._note_unknown_5tuple(e, keys, priority, attempted_at)
+            raise' \
+    '            raise')
+report "O5: a drop rule write that timed out keeps the writer the entry had" "$m" \
+       "test_a_drop_rule_write_that_timed_out_leaves_the_writer_null"
+
+m=$(mutant e1 "$TIMES" \
+    '            self._at.clear()
+            self._content_at.clear()
+            self._writer.clear()' \
+    '            self._at.clear()
+            self._writer.clear()')
+report "E1: a push keeps the content times of the rules it destroyed" "$m" \
+       "test_a_push_then_a_rewrite_starts_the_entry_afresh"
+
+m=$(mutant e2 "$TIMES" \
+    '            self._at.clear()
+            self._content_at.clear()
+            self._writer.clear()' \
+    '            self._at.clear()
+            self._content_at.clear()')
+report "E2: a push keeps the writers of the rules it destroyed" "$m" \
+       "test_a_push_then_a_rewrite_starts_the_entry_afresh"
+
 echo
 [[ "$(sha256sum "$TIMES" | cut -d' ' -f1)" == "$BASE_TIMES" ]] || { echo "🔴 baseline CHANGED -- rule_install_times.py was written during the gate"; exit 3; }
 [[ "$(sha256sum "$STATS" | cut -d' ' -f1)" == "$BASE_STATS" ]] || { echo "🔴 baseline CHANGED -- ryu_flow_stats.py was written during the gate"; exit 3; }
@@ -398,7 +690,10 @@ echo
 [[ "$(sha256sum "$TEST_STATS" | cut -d' ' -f1)" == "$BASE_TEST_STATS" ]] || { echo "🔴 baseline CHANGED -- test_ryu_flow_stats.py was written during the gate"; exit 3; }
 [[ "$(sha256sum "$TEST_WRITES" | cut -d' ' -f1)" == "$BASE_TEST_WRITES" ]] || { echo "🔴 baseline CHANGED -- test_p4_client_writes.py was written during the gate"; exit 3; }
 [[ "$(sha256sum "$TEST_STATE" | cut -d' ' -f1)" == "$BASE_TEST_STATE" ]] || { echo "🔴 baseline CHANGED -- test_switch_state.py was written during the gate"; exit 3; }
-echo "baseline byte-identical: yes (5 sources, 4 test files)"
+[[ "$(sha256sum "$MAINPY" | cut -d' ' -f1)" == "$BASE_MAINPY" ]] || { echo "🔴 baseline CHANGED -- main.py was written during the gate"; exit 3; }
+[[ "$(sha256sum "$JOURNAL" | cut -d' ' -f1)" == "$BASE_JOURNAL" ]] || { echo "🔴 baseline CHANGED -- rule_journal.py was written during the gate"; exit 3; }
+[[ "$(sha256sum "$TEST_CLOCK" | cut -d' ' -f1)" == "$BASE_TEST_CLOCK" ]] || { echo "🔴 baseline CHANGED -- test_rule_clock.py was written during the gate"; exit 3; }
+echo "baseline byte-identical: yes (7 sources, 5 test files)"
 if [[ "$SURVIVORS" -eq 0 ]]; then
     echo "mutation gate: $MUTATIONS mutations, 0 survived"; exit 0
 else

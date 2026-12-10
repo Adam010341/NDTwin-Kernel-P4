@@ -257,7 +257,7 @@ class ABaselineSwitchOwnsEveryTableTest(unittest.TestCase):
 
     def refuse(self, spec, op="insert", **kw):
         with self.assertRaises(OWNED):
-            self.client.write_table_entry(spec, op, **kw)
+            self.client.write_table_entry(spec, op, writer="api", **kw)
         self.assertEqual(self.client.stub.requests, [], "a refusal must not reach the switch")
 
     def test_an_empty_match_into_flow_5tuple_is_refused_and_nothing_is_written(self):
@@ -315,7 +315,7 @@ class ABaselineSwitchOwnsEveryTableTest(unittest.TestCase):
 
     def test_the_refusal_names_the_table_and_the_reason(self):
         with self.assertRaises(OWNED) as caught:
-            self.client.write_table_entry(EMPTY_MATCH_FLOW_5TUPLE)
+            self.client.write_table_entry(EMPTY_MATCH_FLOW_5TUPLE, writer="api")
         self.assertIn("MyIngress.flow_5tuple", str(caught.exception))
         self.assertIn("NDTwin", str(caught.exception))
 
@@ -333,7 +333,7 @@ class ABaselineSwitchOwnsEveryTableTest(unittest.TestCase):
                 with self.assertRaises(OWNED):
                     client.write_table_entry({"table": name, "match": {},
                                               "action_name": "MyIngress.drop",
-                                              "action_params": {}, "priority": 1})
+                                              "action_params": {}, "priority": 1}, writer="api")
         self.assertEqual(client.stub.requests, [])
 
 
@@ -346,7 +346,7 @@ class APackageSwitchOwnsOnlyItsBoundRouteTableTest(unittest.TestCase):
 
     def refuse(self, spec, op="insert", **kw):
         with self.assertRaises(OWNED):
-            self.client.write_table_entry(spec, op, **kw)
+            self.client.write_table_entry(spec, op, writer="api", **kw)
         self.assertEqual(self.client.stub.requests, [], "a refusal must not reach the switch")
 
     def test_an_api_match_entry_into_the_owned_route_table_is_refused(self):
@@ -381,7 +381,7 @@ class APackageSwitchOwnsOnlyItsBoundRouteTableTest(unittest.TestCase):
                          p4runtime_pb2.Update.MODIFY)
 
     def test_an_explicit_boot_source_installs_the_default(self):
-        result = self.client.write_table_entry(pkg_default_entry(), source="boot")
+        result = self.client.write_table_entry(pkg_default_entry(), source="boot", writer="api")
         self.assertTrue(result["is_default_action"])
         self.assertEqual(len(self.client.stub.requests), 1)
 
@@ -425,7 +425,7 @@ class APackageSwitchOwnsOnlyItsBoundRouteTableTest(unittest.TestCase):
         for spec in (pkg_default_entry(), acl_entry()):
             with self.subTest(table=spec["table"]):
                 with self.assertRaises(ValueError):
-                    self.client.write_table_entry(spec, source="startup")
+                    self.client.write_table_entry(spec, source="startup", writer="api")
         with self.assertRaises(ValueError):
             with p4_client_module.entry_source("startup"):
                 pass
@@ -434,20 +434,20 @@ class APackageSwitchOwnsOnlyItsBoundRouteTableTest(unittest.TestCase):
     def test_a_write_into_the_packages_own_user_table_is_still_accepted(self):
         for op in ("insert", "modify", "delete"):
             with self.subTest(op=op):
-                self.client.write_table_entry(acl_entry(), op)
+                self.client.write_table_entry(acl_entry(), op, writer="api")
         self.assertEqual(len(self.client.stub.requests), 3)
 
     def test_a_user_table_default_action_through_the_api_is_still_accepted(self):
         self.client.write_table_entry({"table": "PkgIngress.acl", "default_action": True,
                                        "action_name": "PkgIngress.no_route",
-                                       "action_params": {}})
+                                       "action_params": {}}, writer="api")
         self.assertEqual(len(self.client.stub.requests), 1)
 
     def test_a_user_table_that_borrows_a_baseline_name_is_still_accepted(self):
         # Ownership comes from the binding. A package table that happens to be called
         # `ipv4_lpm` on a switch whose package binds a DIFFERENT table is the author's.
         client = a_client(package_binding(route_binding.OWNER_NDTWIN))
-        client.write_table_entry(lpm_entry("MyIngress.ipv4_lpm"))
+        client.write_table_entry(lpm_entry("MyIngress.ipv4_lpm"), writer="api")
         self.assertEqual(len(client.stub.requests), 1)
 
 
@@ -455,15 +455,15 @@ class APackageSwitchOwnsOnlyItsBoundRouteTableTest(unittest.TestCase):
 class ATableTheAuthorOwnsIsTheAuthorsTest(unittest.TestCase):
     def test_a_route_table_with_owner_package_takes_every_write_including_at_api(self):
         client = a_client(package_binding(route_binding.OWNER_PACKAGE))
-        client.write_table_entry(pkg_route_entry())
-        client.write_table_entry(pkg_default_entry())
+        client.write_table_entry(pkg_route_entry(), writer="api")
+        client.write_table_entry(pkg_default_entry(), writer="api")
         self.assertEqual(len(client.stub.requests), 2)
 
     def test_a_foreign_switch_with_no_roles_owns_nothing(self):
         client = a_client(None)
         for spec in (lpm_entry("MyIngress.ipv4_lpm"), EMPTY_MATCH_FLOW_5TUPLE,
                      pkg_route_entry(), pkg_default_entry()):
-            client.write_table_entry(spec)
+            client.write_table_entry(spec, writer="api")
         self.assertEqual(len(client.stub.requests), 4)
 
 
@@ -472,19 +472,19 @@ class TheOrderOfRefusalsTest(unittest.TestCase):
     def test_an_external_control_plane_is_still_told_that_first(self):
         client = baseline_client(arbitration=False)
         with self.assertRaises(p4_client_module.ControlPlaneReadOnly):
-            client.write_table_entry(EMPTY_MATCH_FLOW_5TUPLE)
+            client.write_table_entry(EMPTY_MATCH_FLOW_5TUPLE, writer="api")
 
     def test_a_table_this_pipeline_does_not_have_is_still_a_keyerror_not_a_409(self):
         client = baseline_client()
         with self.assertRaises(KeyError):
-            client.write_table_entry(lpm_entry("MyIngress.firewall"))
+            client.write_table_entry(lpm_entry("MyIngress.firewall"), writer="api")
 
     def test_a_malformed_spec_is_still_a_400_shaped_error_not_a_409(self):
         client = baseline_client()
         with self.assertRaises(p4_client_module.TableEntryInvalid):
-            client.write_table_entry(["not", "an", "object"])
+            client.write_table_entry(["not", "an", "object"], writer="api")
         with self.assertRaises(p4_client_module.TableEntryInvalid):
-            client.write_table_entry({"match": {}})
+            client.write_table_entry({"match": {}}, writer="api")
         self.assertEqual(client.stub.requests, [])
 
 
@@ -592,7 +592,7 @@ class TheLogLabelTest(unittest.TestCase):
     def written_line(self, client, spec):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            client.write_table_entry(spec)
+            client.write_table_entry(spec, writer="api")
         return buffer.getvalue()
 
     def test_an_empty_match_entry_that_is_not_a_default_is_not_labelled_default(self):
@@ -639,14 +639,14 @@ class TheBootMarkBelongsToOneThreadTest(unittest.TestCase):
         def boot():
             try:
                 with p4_client_module.entry_source("boot"):
-                    client.write_table_entry(pkg_default_entry())
+                    client.write_table_entry(pkg_default_entry(), writer="api")
                 outcome["boot"] = "written"
             except BaseException as err:  # noqa: BLE001 -- reported to the asserting thread
                 outcome["boot"] = err
 
         def api():
             try:
-                client.write_table_entry(pkg_default_entry())
+                client.write_table_entry(pkg_default_entry(), writer="api")
                 outcome["api"] = "written"
             except OWNED:
                 outcome["api"] = "refused"

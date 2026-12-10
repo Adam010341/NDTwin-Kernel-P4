@@ -90,11 +90,11 @@ class SlotClient:
             raise RuntimeError("the channel went away mid-write")
         return self.verdict
 
-    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port):
+    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
         self.macs.append(("insert", dst_ip, mac))
         return self._write("insert", dst_ip, port)
 
-    def modify_ipv4_route(self, dst_ip, prefix_len, mac, port):
+    def modify_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
         self.macs.append(("modify", dst_ip, mac))
         return self._write("modify", dst_ip, port)
 
@@ -753,7 +753,7 @@ class AModifyNeverInsertsTest(unittest.TestCase):
         from p4.v1 import p4runtime_pb2
         stub = RecordingStub(FakeRpcError(grpc.StatusCode.NOT_FOUND), always=True)
         c = a_writes_client(stub=stub)
-        self.assertFalse(c.modify_ipv4_route(DST, 32, DST_MAC, DETOUR_PORT))
+        self.assertFalse(c.modify_ipv4_route(DST, 32, DST_MAC, DETOUR_PORT, writer="api"))
         kinds = [u.type for r in stub.requests for u in r.updates]
         self.assertEqual(kinds, [p4runtime_pb2.Update.MODIFY],
                          "a modify on an absent entry must not create one")

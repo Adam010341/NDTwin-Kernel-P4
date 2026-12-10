@@ -549,9 +549,9 @@ class TheJoinRendersThePortTheNextRowSetsTest(unittest.TestCase):
         one["counters"] = {"bytes": 100, "packets": 1}
         two["counters"] = {"bytes": 200, "packets": 2}
         hop["counters"] = {"bytes": 99999, "packets": 999}
-        times.record(1, one["table"], one["priority"], one["match"])
+        times.record(1, one["table"], one["priority"], one["match"], writer="api")
         clock[0] += 5
-        times.record(1, two["table"], two["priority"], two["match"])
+        times.record(1, two["table"], two["priority"], two["match"], writer="api")
         clock[0] += 2
         by_dst = {f["match"]["nw_dst"]: f for f in render([one, two, hop], install_times=times)[0]}
         self.assertEqual([(by_dst[d]["byte_count"], by_dst[d]["packet_count"],
@@ -598,7 +598,7 @@ class TheJoinRendersThePortTheNextRowSetsTest(unittest.TestCase):
         times = RuleInstallTimes(monotonic=lambda: clock[0], wall=lambda: 1_700_000_000.0)
         route = a_route()
         route["priority"] = 7
-        times.record(1, route["table"], 7, route["match"])
+        times.record(1, route["table"], 7, route["match"], writer="api")
         clock[0] += 3
         flows, _ = render([route, a_next()], install_times=times)
         self.assertEqual((flows[0]["priority"], flows[0]["duration_sec"]), (32, 3))
@@ -607,7 +607,7 @@ class TheJoinRendersThePortTheNextRowSetsTest(unittest.TestCase):
         clock = [1000.0]
         times = RuleInstallTimes(monotonic=lambda: clock[0], wall=lambda: 1_700_000_000.0)
         route, nxt = a_route(), a_next()
-        times.record(1, route["table"], route["priority"], route["match"])
+        times.record(1, route["table"], route["priority"], route["match"], writer="api")
         clock[0] += 7
         flows, _ = render([route, nxt], install_times=times)
         self.assertEqual(flows[0]["duration_sec"], 7)
@@ -616,7 +616,7 @@ class TheJoinRendersThePortTheNextRowSetsTest(unittest.TestCase):
         clock = [1000.0]
         times = RuleInstallTimes(monotonic=lambda: clock[0], wall=lambda: 1_700_000_000.0)
         route, nxt = a_route(), a_next()
-        times.record(1, nxt["table"], nxt["priority"], nxt["match"])
+        times.record(1, nxt["table"], nxt["priority"], nxt["match"], writer="api")
         clock[0] += 7
         flows, _ = render([route, nxt], install_times=times)
         self.assertEqual((flows[0]["duration_sec"], flows[0]["duration_nsec"]), (0, 0))
@@ -809,7 +809,7 @@ def one_step_package_render():
     rows[1]["counters"] = {"bytes": 1500, "packets": 3}
     clock = FakeClock()
     times = RuleInstallTimes(monotonic=clock, wall=FakeClock(1_700_000_000.0))
-    times.record(1, rows[2]["table"], rows[2]["priority"], rows[2]["match"])
+    times.record(1, rows[2]["table"], rows[2]["priority"], rows[2]["match"], writer="api")
     clock.advance(12.25)
     body, left_out = rf.render_flow_stats_counted(1, rows, install_times=times,
                                                   binding=a_renamed_binding(owner="package"))

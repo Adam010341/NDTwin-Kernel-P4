@@ -108,11 +108,11 @@ class LpmClient:
     def __init__(self):
         self.calls = []
 
-    def insert_ipv4_route(self, dst, prefix, mac, port):
+    def insert_ipv4_route(self, dst, prefix, mac, port, *, writer):
         self.calls.append(("insert", dst, port))
         return True
 
-    def modify_ipv4_route(self, dst, prefix, mac, port):
+    def modify_ipv4_route(self, dst, prefix, mac, port, *, writer):
         self.calls.append(("modify", dst, port))
         return True
 

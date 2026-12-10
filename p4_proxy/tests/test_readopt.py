@@ -129,7 +129,7 @@ class FakeClient:
         self.stopped = True
         self.log.append(("stop", self.dpid))
 
-    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port):
+    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
         self.routes.append((dst_ip, prefix_len, mac, port))
         return self.route_ok
 
@@ -703,7 +703,8 @@ class ThePackageHalfOfReadoptTest(unittest.TestCase):
     def factory(self, **kwargs):
         def make(dpid):
             client = FakeClient(dpid, **kwargs)
-            client.write_table_entry = lambda spec, op="insert": client.written.append((spec, op))
+            client.write_table_entry = (lambda spec, op="insert", *, writer:
+                                        client.written.append((spec, op)))
             client.written = []
             self.made.append(client)
             return client
@@ -1162,7 +1163,7 @@ class ReadoptOnAFabricWhoseRouteTablesNdtwinOwnsTest(unittest.TestCase):
         def make(dpid):
             client = FakeClient(dpid)
             client.route_binding = binding
-            client.write_table_entry = lambda spec, op="insert": None
+            client.write_table_entry = lambda spec, op="insert", *, writer: None
             self.made.append(client)
             return client
         return make

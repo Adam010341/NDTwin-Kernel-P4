@@ -149,8 +149,10 @@ report "M4: _note_in_journal's guard is inverted" "$m" \
 m=$(mutant m5 "$TOPO" \
     '            return self._note_in_journal(
                 "install", dpid, match_dict, actions_dict, priority,
-                bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port)))' \
-    '            return bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port))')
+                bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                               writer=WRITER_API)))' \
+    '            return bool(client.insert_5tuple_rule(keys, prio, next_hop_mac, out_port,
+                                                  writer=WRITER_API))')
 report "M5: the 5-tuple branch stops journalling (no other record exists)" "$m" \
        "test_a_five_tuple_install_is_in_the_journal_file"
 

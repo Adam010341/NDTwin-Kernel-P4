@@ -202,12 +202,12 @@ echo
 
 m=$(mutant j1 "$JOURNAL" \
     '            try:
-                written = client.write_table_entry(spec, op)
+                written = client.write_table_entry(spec, op, writer=WRITER_API)
             except Exception as exc:  # noqa: BLE001 -- inspected, then re-raised unchanged' \
     '            if self.enabled:
                 self._record(journal, op, spec, key_digest(client.table_entry_key(spec)), "ok")
             try:
-                written = client.write_table_entry(spec, op)
+                written = client.write_table_entry(spec, op, writer=WRITER_API)
             except Exception as exc:  # noqa: BLE001 -- inspected, then re-raised unchanged')
 report 'M-J1: the journal is written BEFORE the switch, so a refused entry sits in it' "$m" \
        'test_a_write_the_switch_refuses_is_not_recorded'
@@ -541,9 +541,11 @@ report 'M-J45: a response that is not journaled carries no note saying what that
 
 m=$(mutant r2 "$ROUTES" \
     '        if table_journals is None:
-            written = await run_in_threadpool(client.write_table_entry, spec, op)' \
+            written = await run_in_threadpool(
+                functools.partial(client.write_table_entry, spec, op, writer=WRITER_API))' \
     '        if True:
-            written = await run_in_threadpool(client.write_table_entry, spec, op)')
+            written = await run_in_threadpool(
+                functools.partial(client.write_table_entry, spec, op, writer=WRITER_API))')
 report 'M-J46: the route never goes through the journal' "$m" \
        'test_an_accepted_write_is_recorded_and_the_response_says_so_under_journal'
 
@@ -660,9 +662,11 @@ report 'M-J63: the journals are written beside the sources instead of under .run
 
 m=$(mutant w1 "$CLIENT" \
     '            self.rule_install_times.record(self.device_id, table_name, entry.priority,
-                                           recorded_match, entry.is_default_action)' \
+                                           recorded_match, entry.is_default_action,
+                                           writer=writer)' \
     '            self.rule_install_times.record(self.device_id, table_name, entry.priority,
-                                           recorded_match, False)')
+                                           recorded_match, False,
+                                           writer=writer)')
 report 'M-J64: a default entry is stamped under the key of a catch-all' "$m" \
        'test_deleting_a_catch_all_does_not_forget_the_defaults_install_time'
 
@@ -705,19 +709,25 @@ report 'M-J69: the default entry has no key of its own' "$m" \
 m=$(mutant k2 "$INSTALL" \
     '        key = entry_key(dpid, table, priority, match, default)
         with self._lock:
-            if key not in self._at:' \
+            if key not in self._at:
+                self._at[key] = self._monotonic()' \
     '        key = entry_key(dpid, table, priority, match)
         with self._lock:
-            if key not in self._at:')
+            if key not in self._at:
+                self._at[key] = self._monotonic()')
 report 'M-J70: the install-time record ignores that an entry is a default' "$m" \
        'test_deleting_a_catch_all_does_not_forget_the_defaults_install_time'
 
 m=$(mutant k3 "$INSTALL" \
     '        key = entry_key(dpid, table, priority, match, default)
         with self._lock:
+            self._content_at.pop(key, None)
+            self._writer.pop(key, None)
             return self._at.pop(key, None) is not None' \
     '        key = entry_key(dpid, table, priority, match)
         with self._lock:
+            self._content_at.pop(key, None)
+            self._writer.pop(key, None)
             return self._at.pop(key, None) is not None')
 report 'M-J71: forgetting ignores that an entry is a default' "$m" \
        'test_deleting_the_default_does_not_forget_a_catch_alls_install_time'
