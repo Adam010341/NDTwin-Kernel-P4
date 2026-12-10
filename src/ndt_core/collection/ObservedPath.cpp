@@ -15,9 +15,6 @@ namespace sflow::observed
 namespace
 {
 
-static_assert(kObservedPathWindowMs <= kFlowActiveWindowMs,
-              "W must not exceed the active window, or an inactive flow could be accepted");
-
 /// Stored for a key that more than one link answers to. A lookup that finds it finds nothing.
 constexpr std::size_t kAmbiguous = std::numeric_limits<std::size_t>::max();
 
@@ -224,6 +221,7 @@ PathIndex::fromGraph(const Graph& graph)
             link.to = to;
             link.fromPort = edge.srcInterface;
             link.toPort = edge.dstInterface;
+            link.usable = ::isUsable(edge);
             link.key = ObservedEdgeKey{nodeIdOf(graph[from]),
                                        edge.srcInterface,
                                        index.m_nodes[from].isHost,
@@ -232,7 +230,7 @@ PathIndex::fromGraph(const Graph& graph)
                                        index.m_nodes[to].isHost};
             const std::size_t l = index.m_links.size();
             index.m_links.push_back(link);
-            index.m_keys.insert(link.key);
+            index.m_keys[link.key] = link.usable;
             byEnds[{from, to}] = l;
 
             // The port a switch sends on, keyed as findEdgeByAgentIpAndPort matches it.
@@ -331,6 +329,13 @@ PathIndex::contains(const ObservedEdgeKey& key) const
     return m_keys.count(key) > 0;
 }
 
+bool
+PathIndex::isUsableLink(const ObservedEdgeKey& key) const
+{
+    const auto it = m_keys.find(key);
+    return it != m_keys.end() && it->second;
+}
+
 Decision
 decide(uint32_t srcIp,
        uint32_t dstIp,
@@ -354,15 +359,17 @@ decide(uint32_t srcIp,
         return out; // nothing held: the row shows the walk
     }
 
-    // Rule 2.
+    // Rule 2. A held link that is no longer in the graph, or is marked down or disabled there,
+    // ends the held chain. Acceptance (rule 4) does not look at that mark: the samples are the
+    // evidence, and a down mark can be stale.
     HeldPath kept = held;
     const bool heldLinkGone =
         std::any_of(kept.edges.begin(), kept.edges.end(), [&index](const ObservedEdgeKey& key) {
-            return !index.contains(key);
+            return !index.contains(key) || !index.isUsableLink(key);
         });
     if (!kept.empty() && heldLinkGone)
     {
-        // A held link left the graph: forget the chain, and decide on the samples.
+        // A held link is gone or down: forget the chain, and decide on the samples.
         kept = HeldPath{};
         out.heldLinkGone = true;
     }

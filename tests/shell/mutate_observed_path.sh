@@ -12,11 +12,14 @@
 # gives, including its rule that EVERY BUILD GOES THROUGH tools/build_guard/guarded_build.sh WITH
 # JOBS=1.
 #
-# Several rules refuse the same inputs (a fork also leaves a sampled link off the chain; a missing
-# source-host link also leaves the walk with a link to spare), so a mutant that removes one of
-# them often changes which rule refuses rather than whether anything is accepted. The tests assert
-# the outcome a user sees and the rule that decided (`Decision::reason`), and the second is what
-# turns those mutants red.
+# 31 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
+# another rule: a fork also leaves a sampled link off the chain, and a repeated node is also caught
+# by the step bound. Removing the Fork rule (O1) or the Cycle rule (O12) changes which rule refuses,
+# not whether anything is accepted, so those two are caught only through the rule the tests assert
+# beside the outcome (`Decision::reason`). Every other mutation is caught by the outcome a user
+# sees; O11 included, because without the source-host check a chain is accepted.
+#
+# G3 runs the collector's real 1 Hz loop (start() and stop()) for up to 4 s in its test.
 #
 # ⏱  One mutation and one control are in include/common_types/SFlowType.hpp, which ~46
 # translation units include; the rest rebuild one file each. Budget about two hours at JOBS=1.
@@ -93,9 +96,17 @@ HOSTS_ONLY='            if (index.m_nodes[from].isHost)
             {
                 for (const uint32_t ip : graph[from].ip)'
 LABELS='    return computedPathEmpty ? "none" : "computed";'
+USABLE='            return !index.contains(key) || !index.isUsableLink(key);'
+RULE5='    if (!kept.empty())
+    {
+        out.outcome = PathOutcome::Held;'
+EVICTION_STAMP='        info.lastFreshEvictionMs = nowSteady;'
+CROSS_KILL='    for (const uint32_t ip : ambiguousHosts)'
 INITIAL_OUTCOME='    PathOutcome pathOutcome = PathOutcome::Nothing;'
 ANNOTATION_SOURCE='        auto pathIt = row.find("computed_path");'
 ROW_PATH='        j["path"] = observed::pathToJson(observed::shownPath(flowInfo));'
+ROW_COMPUTED='        j["computed_path"] = observed::pathToJson(flowInfo.flowPath);'
+LOOP_CALL='        updateObservedPaths();'
 INGEST_NEW='                    stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
                     observed::recordHop(info,'
 INGEST_EXISTING='                    info.endTime = utils::getCurrentTimeMillisSystemClock();
@@ -127,8 +138,14 @@ add_anchor "ambiguous"           "$OBS"   "$AMBIGUOUS"
 add_anchor "port-zero"           "$OBS"   "$PORT_ZERO"
 add_anchor "hosts-only"          "$OBS"   "$HOSTS_ONLY"
 add_anchor "labels"              "$OBS"   "$LABELS"
+add_anchor "usable"              "$OBS"   "$USABLE"
+add_anchor "rule5"               "$OBS"   "$RULE5"
+add_anchor "eviction-stamp"      "$OBS"   "$EVICTION_STAMP"
+add_anchor "cross-kill"          "$OBS"   "$CROSS_KILL"
 add_anchor "control-obs"         "$OBS"   "$CONTROL_OBS"
 add_anchor "row-path"            "$COLL"  "$ROW_PATH"
+add_anchor "row-computed"        "$COLL"  "$ROW_COMPUTED"
+add_anchor "loop-call"           "$COLL"  "$LOOP_CALL"
 add_anchor "ingest-new"          "$COLL"  "$INGEST_NEW"
 add_anchor "ingest-existing"     "$COLL"  "$INGEST_EXISTING"
 add_anchor "control-coll"        "$COLL"  "$CONTROL_COLL"
@@ -211,10 +228,10 @@ is_red() {
 }
 
 # The suites this gate reasons about.
-SCOPE='ObservedPathDecide.*:ObservedPathHops.*:ObservedPathIndex.*:ObservedPathRows.*:P4PathVisibility.*:FlowKeyFamiliesTest.*'
+SCOPE='ObservedPathDecide.*:ObservedPathHops.*:ObservedPathIndex.*:ObservedPathRows.*:ObservedPathLoop.*:P4PathVisibility.*:FlowKeyFamiliesTest.*'
 in_scope() {
     case "$1" in
-        ObservedPathDecide.*|ObservedPathHops.*|ObservedPathIndex.*|ObservedPathRows.*|P4PathVisibility.*|FlowKeyFamiliesTest.*) return 0 ;;
+        ObservedPathDecide.*|ObservedPathHops.*|ObservedPathIndex.*|ObservedPathRows.*|ObservedPathLoop.*|P4PathVisibility.*|FlowKeyFamiliesTest.*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -446,6 +463,38 @@ mutate "S4 path_unconfirmed_at is computed on path" "$PATHS" \
 "$ANNOTATION_SOURCE" \
 '        auto pathIt = row.find("path");' \
     P4PathVisibility.TheMarkDescribesTheComputedPathAndFallsBackToPath
+
+mutate "O15 rule 2 ignores whether a held link is usable" "$OBS" \
+"$USABLE" \
+'            return !index.contains(key);' \
+    ObservedPathDecide.AHeldChainEndsWhenOneOfItsLinksIsDown
+
+mutate "O16 rule 5 skipped: a refused pass drops the held chain" "$OBS" \
+"$RULE5" \
+'    if (false)
+    {
+        out.outcome = PathOutcome::Held;' \
+    ObservedPathDecide.AForkKeepsTheHeldChain
+
+mutate "H3 evicting a fresh record leaves no stamp" "$OBS" \
+"$EVICTION_STAMP" \
+'        (void)info.lastFreshEvictionMs;' \
+    ObservedPathDecide.AFreshRecordEvictedBlocksAcceptanceForOneWindow
+
+mutate "I4 an address found twice in one direction still names a link in the other" "$OBS" \
+"$CROSS_KILL" \
+'    for (const uint32_t ip : std::set<uint32_t>{})' \
+    ObservedPathIndex.AnAddressFoundTwiceInOneDirectionGivesNoLinkInEither
+
+mutate "S5 the row's computed_path is the shown path" "$COLL" \
+"$ROW_COMPUTED" \
+'        j["computed_path"] = observed::pathToJson(observed::shownPath(flowInfo));' \
+    ObservedPathRows.TheLinksAFlowWasSampledOnAreItsPathAndTheWalkStaysBeside
+
+mutate "G3 the 1 Hz loop never runs the observed-path pass" "$COLL" \
+"$LOOP_CALL" \
+'        (void)0;' \
+    ObservedPathLoop.TheRunningPathLoopDecidesTheObservedPath
 
 # --- the ingest (FlowLinkUsageCollector.cpp) ---
 

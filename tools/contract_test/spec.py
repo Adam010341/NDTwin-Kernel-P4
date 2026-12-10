@@ -591,6 +591,11 @@ FLOW_RECORD = Obj({
     # tell from "absent". A switch with no record, beside switches that have one, is listed with a
     # null `unrendered_entries`.
     "path_unconfirmed_at": List(Obj({"dpid": Int(min=0), "unrendered_entries": Any_()})),
+    # [Co-developed with claude code -- Adam]
+    # Section 4: which kind of answer `path` is, and the path computed from the flow tables. OPTIONAL
+    # for the reason the liveness triple is: a kernel built before them does not send them.
+    "path_source": Str(allowed=("observed", "observed_held", "computed", "none")),
+    "computed_path": List(PATH_HOP),
 })
 
 # Ryu /stats/flow shape. actions are STRINGS ("OUTPUT:1") -- Classifier.cpp parses only
@@ -1324,6 +1329,13 @@ def _is_routable_unicast(ip_u32):
     return True
 
 
+def computed_path_of(flow):
+    """The path the kernel computed from the flow tables: `computed_path` when the record carries
+    it, else `path` (a kernel built before `computed_path` existed served the computed path there).
+    [Co-developed with claude code -- Adam]"""
+    return flow["computed_path"] if "computed_path" in flow else flow["path"]
+
+
 def inv_flow_paths_non_empty(data, ctx):
     """
     The second highest-value P4 invariant.
@@ -1349,7 +1361,10 @@ def inv_flow_paths_non_empty(data, ctx):
                 "examined nothing -- generate unicast traffic (see --with-traffic) and re-run; "
                 "a sample of only multicast/broadcast/link-local cannot confirm that paths resolve"]
 
-    bad = [f"{f['src_ip']}->{f['dst_ip']}" for f in checked if not f["path"]]
+    # [Co-developed with claude code -- Adam] `computed_path` when the record has it: since that
+    # field exists, `path` can be the links a flow was sampled on, which is non-empty even when the
+    # Classifier has no tables -- the very condition this invariant is here to catch.
+    bad = [f"{f['src_ip']}->{f['dst_ip']}" for f in checked if not computed_path_of(f)]
     if bad:
         shown = ", ".join(bad[:5]) + (f" (+{len(bad) - 5} more)" if len(bad) > 5 else "")
         return [f"{len(bad)} of {len(checked)} routable flow(s) with an empty path: {shown}"

@@ -353,6 +353,29 @@ class FlowPathInvariantTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertIn("1 of 2", out[0])
 
+    # [Co-developed with claude code -- Adam]
+    # Since `computed_path` exists, `path` can be the links a flow was sampled on, which are there
+    # whether or not the Classifier has tables. The invariant reads the computed one.
+    def test_an_observed_path_does_not_hide_an_empty_computed_path(self):
+        record = flow(ip(10, 0, 0, 4), path=A_PATH)
+        record["computed_path"] = []
+        out = spec.inv_flow_paths_non_empty([record], Ctx())
+        self.assertEqual(len(out), 1)
+        self.assertIn("empty path", out[0])
+
+    def test_a_computed_path_passes_whatever_path_shows(self):
+        record = flow(ip(10, 0, 0, 4), path=())
+        record["computed_path"] = A_PATH
+        self.assertEqual(spec.inv_flow_paths_non_empty([record], Ctx()), [])
+
+    def test_the_baseline_fact_reads_the_computed_path_too(self):
+        import compare_baseline  # noqa: E402 -- beside spec.py, on the path set above
+        observed_only = flow(ip(10, 0, 0, 4), path=A_PATH)
+        observed_only["computed_path"] = []
+        self.assertFalse(compare_baseline.facts_flow_data([observed_only])["all_paths_populated"])
+        older_kernel = flow(ip(10, 0, 0, 4), path=A_PATH)
+        self.assertTrue(compare_baseline.facts_flow_data([older_kernel])["all_paths_populated"])
+
 
 class FlowRateInvariantTest(unittest.TestCase):
     def test_every_flow_reporting_zero_is_a_failure(self):
@@ -1307,6 +1330,21 @@ class SchemaDeclarationTest(unittest.TestCase):
         without = dict(record)
         del without["path"]
         self.assertTrue(validate(spec.FLOW_RECORD, without))
+
+    def test_a_flow_record_may_carry_path_source_and_computed_path(self):
+        # [Co-developed with claude code -- Adam] Optional, so an older kernel still passes; listed,
+        # so a kernel that sends them in another shape does not.
+        record = {"src_ip": 1, "dst_ip": 2, "src_port": 1, "dst_port": 2, "protocol_id": 6,
+                  "estimated_flow_sending_rate_bps_in_the_last_sec": 1.0,
+                  "estimated_flow_sending_rate_bps_in_the_proceeding_1sec_timeslot": 1.0,
+                  "estimated_packet_rate_in_the_last_sec": 1.0,
+                  "estimated_packet_rate_in_the_proceeding_1sec_timeslot": 1.0,
+                  "first_sampled_time": "t", "latest_sampled_time": "t", "path": A_PATH}
+        for source in ("observed", "observed_held", "computed", "none"):
+            with_both = dict(record, path_source=source, computed_path=A_PATH)
+            self.assertEqual(validate(spec.FLOW_RECORD, with_both), [], source)
+        self.assertTrue(validate(spec.FLOW_RECORD, dict(record, path_source="sampled")))
+        self.assertTrue(validate(spec.FLOW_RECORD, dict(record, computed_path=[{"node": 1}])))
 
     def test_the_graph_must_have_at_least_one_node(self):
         # An empty node list is what a kernel with no topology loaded returns, and every graph

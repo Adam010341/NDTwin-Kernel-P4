@@ -22,7 +22,9 @@
 // It never ends `path` where packets stop: a chain that stops at a switch is not accepted, so a
 // flow dropped part-way keeps its last full chain or its computed path. A held chain ends only
 // when the flow has been inactive for kFlowActiveWindowMs, when a different full chain is
-// accepted, or when one of its links leaves the graph.
+// accepted, or when one of its links is marked down or leaves the graph. Acceptance does not
+// read the down mark: a chain fully sampled over a link marked down is still accepted, and is
+// then dropped again at the next pass unless it is sampled in full again.
 //
 // The decision is a pure function of its arguments (decide below), so every rule can be tested
 // without a collector, a clock or a lock.
@@ -79,6 +81,7 @@ class PathIndex
         std::size_t to = 0;
         uint32_t fromPort = 0; ///< the edge's srcInterface
         uint32_t toPort = 0;   ///< the edge's dstInterface
+        bool usable = true;    ///< isUsable(EdgeProperties): up, enabled, not disabled by an operator
     };
 
     struct Node
@@ -99,6 +102,8 @@ class PathIndex
     std::optional<std::size_t> destinationHostLink(uint32_t hostIp) const;
     /// Whether a link with this key is in the graph.
     bool contains(const ObservedEdgeKey& key) const;
+    /// Whether a link with this key is in the graph and usable (GraphTypes.hpp isUsable).
+    bool isUsableLink(const ObservedEdgeKey& key) const;
 
     const Link& link(std::size_t i) const { return m_links.at(i); }
     const Node& node(std::size_t v) const { return m_nodes.at(v); }
@@ -113,7 +118,8 @@ class PathIndex
     std::map<PortKey, std::size_t> m_arriving;
     std::map<uint32_t, std::size_t> m_hostOut;
     std::map<uint32_t, std::size_t> m_hostIn;
-    std::set<ObservedEdgeKey> m_keys;
+    /// Every link's key, and whether that link is usable.
+    std::map<ObservedEdgeKey, bool> m_keys;
 };
 
 /// Why a pass took, or did not take, the sampled links as the flow's path. Returned beside the
@@ -138,7 +144,7 @@ struct Decision
     /// The chain kept for the next pass: the accepted one, the one still held, or empty.
     HeldPath held;
     Reason reason = Reason::Inactive;
-    /// A link of the chain held before this pass has left the graph (the chain was dropped).
+    /// A link of the chain held before this pass is gone or not usable (the chain was dropped).
     bool heldLinkGone = false;
 };
 
@@ -147,8 +153,9 @@ struct Decision
  *
  * The rules, in order; the first that matches decides.
  *   1. No hop record newer than kFlowActiveWindowMs: nothing is held; the walk is shown.
- *   2. A link of the held chain is not in @p index: the held chain is dropped, and the pass goes
- *      on to rule 3.
+ *   2. A link of the held chain is not in @p index, or is not usable there (marked down, not
+ *      enabled, or disabled by an operator): the held chain is dropped, and the pass goes on to
+ *      rule 3.
  *   3. The sampled links are those resolved from every hop record not older than W: its in port
  *      to the link arriving there, its out port to the link leaving there. A side that resolves to
  *      nothing is ignored.

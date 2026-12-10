@@ -29,6 +29,7 @@
 #include <memory>
 #include <shared_mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <boost/graph/adjacency_list.hpp>
@@ -38,6 +39,7 @@
 #include "common_types/GraphTypes.hpp"
 #include "common_types/SFlowType.hpp"
 #include "event_system/EventBus.hpp"
+#include "ndt_core/collection/Classifier.hpp"
 #include "ndt_core/collection/FlowLinkUsageCollector.hpp"
 #include "ndt_core/collection/ObservedPath.hpp"
 #include "ndt_core/collection/TopologyAndFlowMonitor.hpp"
@@ -65,6 +67,21 @@ class ObservedPathTestPeer
     }
 
     static void runPass(FlowLinkUsageCollector& collector) { collector.updateObservedPaths(); }
+
+    /// Sets every hop record of one row to @p nowSteady and leaves the rest of the row alone.
+    static void refreshHops(FlowLinkUsageCollector& collector, const FlowKey& key, int64_t nowSteady)
+    {
+        std::unique_lock<std::shared_mutex> lock(collector.m_flowInfoTableMutex);
+        const auto it = collector.m_flowInfoTable.find(key);
+        if (it == collector.m_flowInfoTable.end())
+        {
+            return;
+        }
+        for (HopRecord& hop : it->second.hops)
+        {
+            hop.lastMs = nowSteady;
+        }
+    }
 };
 
 } // namespace sflow
@@ -78,6 +95,8 @@ const uint32_t kH2 = utils::ipStringToUint32("10.0.2.2");
 const uint32_t kH3 = utils::ipStringToUint32("10.0.3.3");
 const uint32_t kH4 = utils::ipStringToUint32("10.0.4.4");
 const uint32_t kX = utils::ipStringToUint32("10.0.9.9");
+const uint32_t kY = utils::ipStringToUint32("10.0.9.10");
+const uint32_t kZ = utils::ipStringToUint32("10.0.9.11");
 const uint32_t kS1 = utils::ipStringToUint32("192.168.123.11");
 const uint32_t kS2 = utils::ipStringToUint32("192.168.123.12");
 const uint32_t kS3 = utils::ipStringToUint32("192.168.123.13");
@@ -135,6 +154,14 @@ struct Fabric
     {
         oneWay(a, aPort, b, bPort);
         oneWay(b, bPort, a, aPort);
+    }
+
+    /// Marks one direction of a cable down, as a link failure does; the edge stays in the graph.
+    void markDown(const std::string& a, const std::string& b)
+    {
+        const auto [e, found] = boost::edge(at.at(a), at.at(b), *graph);
+        ASSERT_TRUE(found) << a << " -> " << b;
+        (*graph)[e].isUp = false;
     }
 
     obs::PathIndex index() const { return obs::PathIndex::fromGraph(*graph); }
@@ -369,6 +396,44 @@ TEST(ObservedPathDecide, TheChainIsWrittenAsTheWalkWritesTheSameRoute)
     EXPECT_EQ(d.held.path, (Path{{kH4, 2}, {2, 4}, {4, 1}, {1, 2}, {kH2, 0}}));
 }
 
+// W fits inside the active window, so rule 4 can never accept a flow rule 1 calls inactive. A
+// runtime check rather than a static_assert: another gate mutates the active window to 0, and a
+// static_assert would turn that mutant into a build failure instead of a red test.
+TEST(ObservedPathDecide, TheWindowFitsInTheActiveWindow)
+{
+    EXPECT_LE(sflow::kObservedPathWindowMs, sflow::kFlowActiveWindowMs);
+}
+
+// A held chain ends when one of its links is marked down, though the link stays in the graph. A
+// freshly sampled full chain is still accepted, down mark or not.
+TEST(ObservedPathDecide, AHeldChainEndsWhenOneOfItsLinksIsDown)
+{
+    Fabric f = leafSpine();
+    const HeldPath held = heldA(f);
+
+    // Control: every link usable, the flow active, nothing fresh: the chain is held.
+    const obs::Decision kept = decideFor(f, hopsA(kNow - 2000), held);
+    EXPECT_EQ(kept.outcome, PathOutcome::Held);
+    EXPECT_FALSE(kept.heldLinkGone);
+
+    f.markDown("s1", "s4");
+
+    const obs::Decision ended = decideFor(f, hopsA(kNow - 2000), held);
+    EXPECT_TRUE(ended.heldLinkGone);
+    EXPECT_EQ(ended.outcome, PathOutcome::Nothing)
+        << "a chain over a link marked down must not be held";
+    EXPECT_TRUE(ended.held.empty());
+
+    const obs::Decision moved = decideFor(f, hopsB(kNow), held);
+    EXPECT_EQ(moved.outcome, PathOutcome::Observed) << "the samples still decide in the same pass";
+    EXPECT_EQ(moved.held.path, pathB());
+
+    const obs::Decision overDown = decideFor(f, hopsA(kNow));
+    EXPECT_EQ(overDown.outcome, PathOutcome::Observed)
+        << "acceptance does not read the down mark: the samples are the evidence";
+    EXPECT_EQ(overDown.held.path, pathA());
+}
+
 // The samples stop at s4 (the 12-09 blackhole). Not accepted, and `path` never ends at s4: it
 //     is the held chain, or the walk.
 TEST(ObservedPathDecide, AChainThatStopsAtASwitchIsNotAccepted)
@@ -505,6 +570,29 @@ TEST(ObservedPathIndex, AmbiguousKeysPortZeroAndSwitchAddressesResolveToNothing)
     EXPECT_FALSE(index.destinationHostLink(kX).has_value()) << "a host on two switches gave a link";
 }
 
+// An address found on two host links in ONE direction gives no link in either direction.
+TEST(ObservedPathIndex, AnAddressFoundTwiceInOneDirectionGivesNoLinkInEither)
+{
+    Fabric f = leafSpine();
+    f.addHost("hy", kY); // two links out of it, one into it
+    f.oneWay("hy", 0, "s1", 9);
+    f.oneWay("hy", 0, "s2", 9);
+    f.oneWay("s1", 9, "hy", 0);
+    f.addHost("hz", kZ); // two links into it, one out of it
+    f.oneWay("s1", 10, "hz", 0);
+    f.oneWay("s2", 10, "hz", 0);
+    f.oneWay("hz", 0, "s1", 10);
+    const obs::PathIndex index = f.index();
+
+    EXPECT_FALSE(index.sourceHostLink(kY).has_value());
+    EXPECT_FALSE(index.destinationHostLink(kY).has_value())
+        << "found twice going out, so the one link coming in must not be used either";
+    EXPECT_FALSE(index.sourceHostLink(kZ).has_value())
+        << "found twice coming in, so the one link going out must not be used either";
+    EXPECT_FALSE(index.destinationHostLink(kZ).has_value());
+    ASSERT_TRUE(index.sourceHostLink(kH2).has_value()) << "control: a host on one switch";
+}
+
 // === the rows the API serves ====================================================================
 
 class ObservedPathRows : public ::testing::Test
@@ -636,4 +724,84 @@ TEST_F(ObservedPathRows, ARowBeforeItsFirstPassShowsTheComputedPath)
     EXPECT_EQ(row.value("path_source", std::string{}), "computed") << row.dump();
     EXPECT_EQ(row.value("path", json()), asRowPath(pathA())) << row.dump();
     EXPECT_EQ(row.value("computed_path", json()), asRowPath(pathA())) << row.dump();
+}
+
+// === the 1 Hz loop ==============================================================================
+
+/// The real collector with its sFlow socket on an ephemeral port, as test_CollectorStopsPromptly
+/// starts it.
+class LoopCollector : public sflow::FlowLinkUsageCollector
+{
+  public:
+    LoopCollector(std::shared_ptr<TopologyAndFlowMonitor> monitor, std::shared_ptr<EventBus> bus)
+        : sflow::FlowLinkUsageCollector(std::move(monitor),
+                                        nullptr,
+                                        std::move(bus),
+                                        utils::DeploymentMode::MININET,
+                                        std::make_shared<ndtClassifier::Classifier>())
+    {
+        setReceivePortForTesting(0);
+    }
+
+    using sflow::FlowLinkUsageCollector::setControlPlaneForTesting;
+};
+
+class ObservedPathLoop : public ::testing::Test
+{
+  protected:
+    static void SetUpTestSuite()
+    {
+        LogConfig cfg;
+        cfg.level = spdlog::level::off;
+        Logger::init(cfg);
+    }
+};
+
+// The collector's own path loop, started by start() and stopped by stop(), decides the observed
+// path: a row whose samples form a full chain reads "observed" within a few passes. The samples
+// are kept younger than W while it waits.
+TEST_F(ObservedPathLoop, TheRunningPathLoopDecidesTheObservedPath)
+{
+    const Fabric f = leafSpine();
+    auto bus = std::make_shared<EventBus>();
+    auto monitor = std::make_shared<TopologyAndFlowMonitor>(
+        f.graph, std::make_shared<std::shared_mutex>(), bus, utils::MININET);
+    LoopCollector collector(monitor, bus);
+    collector.setControlPlaneForTesting("127.0.0.1:9"); // nothing is fetched from a real one
+
+    sflow::FlowKey key{};
+    key.srcIP = kH2;
+    key.dstIP = kH4;
+    key.srcPort = 40000;
+    key.dstPort = 5001;
+    key.protocol = 17;
+    sflow::FlowInfo info;
+    info.startTime = utils::getCurrentTimeMillisSystemClock();
+    info.endTime = info.startTime;
+    info.hops = hopsB(utils::getCurrentTimeMillisSteadyClock());
+    sflow::ObservedPathTestPeer::addRow(collector, key, std::move(info));
+
+    collector.start(1, 64);
+    std::string source;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        sflow::ObservedPathTestPeer::refreshHops(
+            collector, key, utils::getCurrentTimeMillisSteadyClock());
+        for (const json& row : collector.getFlowInfoJson())
+        {
+            if (row.at("src_port").get<uint16_t>() == 40000)
+            {
+                source = row.value("path_source", std::string{});
+            }
+        }
+        if (source == "observed")
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    collector.stop();
+
+    EXPECT_EQ(source, "observed") << "the path loop never decided this row's observed path";
 }
