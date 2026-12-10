@@ -1803,7 +1803,11 @@ PY
 WAIT_STUBS='
 wadd() { awk -v c="$(cat "$REPO/w.clock")" -v d="$1" '"'"'BEGIN { printf "%.6f\n", c + d }'"'"' > "$REPO/w.clock.n"; mv "$REPO/w.clock.n" "$REPO/w.clock"; }
 wpop() { local f="$REPO/$1" l; [[ -s "$f" ]] || return 1; l="$(head -1 "$f")"; (( $(wc -l < "$f") > 1 )) && sed -i 1d "$f"; echo "$l"; }
-mono_boot_read() { echo "$(cat "$REPO/w.clocktext" 2>/dev/null || cat "$REPO/w.clock") $(cat "$REPO/w.boot" 2>/dev/null || echo boot-a)"; }
+mono_boot_read() {
+    local n; n=$(( $(cat "$REPO/w.monon" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$REPO/w.monon"
+    [[ "${FX_MONO_DASH_AT:-}" == "$n" ]] && { echo "- -"; return 0; }
+    echo "$(cat "$REPO/w.clocktext" 2>/dev/null || cat "$REPO/w.clock") $(cat "$REPO/w.boot" 2>/dev/null || echo boot-a)"
+}
 eval "wait_seam_pst() $(declare -f proc_start_ticks | tail -n +2)"
 proc_start_ticks() { if [[ -f "$REPO/w.ticks" ]]; then cat "$REPO/w.ticks"; else wait_seam_pst "$@"; fi; }
 eval "wait_seam_stk() $(declare -f stop_tail_key | tail -n +2)"
@@ -1852,7 +1856,7 @@ app_stop() {
 }'
 wait_reset() {   # fresh clock at 5000, no records, a live kernel pid
     rm -f "$FIX/w.log" "$FIX/w.sleep" "$FIX/w.status" "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" \
-          "$FIX/w.clocktext" "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped"
+          "$FIX/w.clocktext" "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped" "$FIX/w.monon" "$FIX/w.pausen"
     echo 5000.000000 > "$FIX/w.clock"
     no_window te; no_window nsr; no_window sim
     echo "$$" > "$FIX/.test_run/pids/kernel.pid"
@@ -2026,6 +2030,20 @@ for how in "FX_PAUSE_ADV=4" "FX_PAUSE_RC=1"; do
           "$(wclk te tail)|$(awk '$1 == "rc" && $2 != "default"' "$FIX/w.log")"
     has   "  a pause cut short ($how): it says so"         "the pause between two reads was cut short" "$OUT"
 done
+# A clock reading around the pause that is not a number: open (read as 0, it would pass the gap test).
+# The reading just before the pause is the one the pause stub sees counted.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_PAUSE='cp "$REPO/w.monon" "$REPO/w.pausen"' wait_stop te)"
+PAUSEN="$(cat "$FIX/w.pausen" 2>/dev/null)"
+check "  premise (clock): the idle stop closes, and the reading before the pause is counted" "closed yes" \
+      "$(wclk te tail) $([[ "$PAUSEN" =~ ^[0-9]+$ ]] && echo yes || echo no)"
+for at in before after; do
+    wait_reset; wstatus 7 7; wproxy "200 0"
+    OUT="$(FX_PLANE=p4 FX_MONO_DASH_AT="$(( PAUSEN + $([[ $at == after ]] && echo 1 || echo 0) ))" wait_stop te)"
+    check "🔴 a clock reading $at the pause that is not a number: open, no rule clock read in the wait" "open|" \
+          "$(wclk te tail)|$(awk '$1 == "rc" && $2 != "default"' "$FIX/w.log")"
+    has   "  a clock reading $at the pause that is not a number: it says so" "ndt could not read its own clock" "$OUT"
+done
 # Closed needs its end: a clock reading python accepts and ndt's own check does not.
 wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_ON_RC='echo 1e4 > "$REPO/w.clocktext"' wait_stop te)"
@@ -2041,14 +2059,14 @@ has   "  replaced at the rewrite: it says so"             "the clock record of t
 check "  replaced at the rewrite: no file is left beside it" "" \
       "$(ls "$FIX/.test_run/apps/" | grep -v '\.window$\|\.window\.clock$')"
 # A rule-clock limit below 1 s never reaches curl (curl reads --max-time 0 as no limit).
-B6OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
-curl() { echo \"curl \$*\" >> '$FIX/b6.curl'; return 7; }
+LIMIT_OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
+curl() { echo \"curl \$*\" >> '$FIX/rule_clock_limit.curl'; return 7; }
 for l in 0 00 -1 1.5 x; do r=\"\$(proxy_rule_clock \$l)\"; printf '%s=%s ' \"\$l\" \"\${r//\$'\\n'/}\"; done
 proxy_rule_clock 2 >/dev/null" 2>&1)"
-check "🔴 a rule-clock limit below 1 s or not whole is no answer" "0=000 00=000 -1=000 1.5=000 x=000" "$(sed 's/ $//' <<<"$B6OUT")"
+check "🔴 a rule-clock limit below 1 s or not whole is no answer" "0=000 00=000 -1=000 1.5=000 x=000" "$(sed 's/ $//' <<<"$LIMIT_OUT")"
 check "🔴 and never reaches curl; a limit of 2 does"      "1 --max-time 2" \
-      "$(wc -l < "$FIX/b6.curl" | tr -d ' ') $(grep -o -- '--max-time [0-9]*' "$FIX/b6.curl")"
-rm -f "$FIX/b6.curl"
+      "$(wc -l < "$FIX/rule_clock_limit.curl" | tr -d ' ') $(grep -o -- '--max-time [0-9]*' "$FIX/rule_clock_limit.curl")"
+rm -f "$FIX/rule_clock_limit.curl"
 # The rule clock unusable (rule 3 of the report): open at once.
 for spec in "503 0|answered HTTP 503" "200 0 v=2|of a version ndt does not read" \
             "200 0 host=boot-b|the proxy is not on this host in this boot" \
@@ -2098,6 +2116,12 @@ OUT="$(FX_PLANE=p4 FX_ON_PAUSE='sed -i "s/^mono_seen=.*/mono_seen=5000.500000/" 
 check "🔴 a record replaced during the wait is left as it is" "pending 5000.000000 5000.500000" \
       "$(wtail te) $(wclk te mono_seen)"
 has   "  a record replaced during the wait: it says so"   "the clock record of te could not be rewritten, or changed during the wait, so it was left as it is" "$OUT"
+# The same record whose tail another stop's wait rewrote meanwhile (same mono_seen, wall pair and boot):
+# only the first key check sees it, since awk would write this stop's tail over it.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_PAUSE='sed -i -e "s/^tail=.*/tail=open/" -e "s/^mono_end=.*/mono_end=5003.000000/" "$REPO/.test_run/apps/te.window.clock"; cp "$REPO/.test_run/apps/te.window.clock" "$REPO/te.swapped"' wait_stop te)"
+check "🔴 a record whose tail was rewritten during the wait is left byte for byte" "same open" \
+      "$(cmp -s "$FIX/te.swapped" "$FIX/.test_run/apps/te.window.clock" && echo same || echo changed) $(wclk te tail)"
 wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_ON_PAUSE='rm -f "$REPO/.test_run/apps/te.window.clock"' wait_stop te)"
 check "🔴 a record removed during the wait is not recreated" "absent" \
@@ -2133,7 +2157,7 @@ check "  the real pause was never reached in this section" "" "$(cat "$FIX/w.sle
 no_window te; no_window nsr; no_window sim
 rm -f "$FIX/.test_run/pids/kernel.pid" "$FIX/rule_clock.json" "$FIX/w.clock" "$FIX/w.log" "$FIX/w.status" \
       "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" "$FIX/te.before" "$FIX/sim.before" "$FIX/w.clocktext" \
-      "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped"
+      "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped" "$FIX/w.monon" "$FIX/w.pausen"
 mk_entries 300; started_ago te 600
 
 # [Co-developed with claude code -- Adam]

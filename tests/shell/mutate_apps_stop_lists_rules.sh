@@ -4,6 +4,10 @@
 # (FIXED-ISSUES G-12), with tests/shell/test_ndt_status_residue_row.sh and, for the P4 clock
 # record a stop writes, tests/shell/test_ndt_helper_apps_window.sh. The T mutations are the wait
 # `ndt apps stop` makes on P4 before it closes a stopped app's clock record.
+# T16 removes the first key check of stop_tail_rewrite. Its case is a record whose tail another stop
+# rewrote during the wait: awk would write this stop's tail over it, and only that check sees it (the
+# check after awk compares everything but the tail). A record replaced in any other field is caught by
+# both checks, so it is no case for T16.
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -1314,12 +1318,12 @@ m=$(mutant t15 "$NDT" \
 report 'T15: wait: a stop whose channel was blind is closed' "$m" \
        '🔴 a blind stop: its tail is open'
 
-# wait: a record replaced during the wait is rewritten
+# wait: a record whose tail another stop rewrote during the wait is rewritten again
 m=$(mutant t16 "$NDT" \
     '    [[ -f "$f" && ! -L "$f" ]] && [[ "$(stop_tail_key "$f")" == "$2" ]] || return 1' \
     '    [[ -f "$f" && ! -L "$f" ]] || return 1')
-report 'T16: wait: a record replaced during the wait is rewritten' "$m" \
-       '🔴 a record replaced during the wait is left as it is'
+report 'T16: wait: a record whose tail another stop rewrote during the wait is rewritten again' "$m" \
+       '🔴 a record whose tail was rewritten during the wait is left byte for byte'
 
 # wait: the rule clock is read before the second status read
 m=$(mutant t17 "$NDT" \
@@ -1383,6 +1387,16 @@ m=$(mutant t24 "$NDT" \
     '')
 report 'T24: wait: a window is closed without its end' "$m" \
        '🔴 an end that is not ndt'\''s clock reading: open'
+
+# wait: a clock reading around the pause that is not a number is used (read as 0)
+m=$(mutant t25 "$NDT" \
+    '        if ! [[ "$pa" =~ ^[0-9]+(\.[0-9]+)?$ && "$pb" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            STOP_TAIL_WHY="ndt could not read its own clock"; break
+        fi
+' \
+    '')
+report 'T25: wait: a clock reading around the pause that is not a number is used (read as 0)' "$m" \
+       '🔴 a clock reading before the pause that is not a number: open, no rule clock read in the wait'
 
 # Not mutated: the reset of RESIDUE_LOCKS_UNREAD (and RESIDUE_PLANE) at the top of residue_report.
 # The suite runs one report per shell, so no cell can see a value left over from an earlier report.
