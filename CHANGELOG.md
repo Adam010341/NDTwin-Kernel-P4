@@ -249,7 +249,7 @@ repository.
   of an app that ended by itself, is NOT CHECKED. `ndt apps stop` also records each stop's window on
   the monotonic clock, in `.test_run/apps/<app>.window.clock`. Reports on OVS are unchanged. Not yet
   verified on a live fabric. See the user guide, section 4.5, and KNOWN-ISSUES, "On P4, `ndt` cannot
-  date some rules". (#N)
+  date some rules". (#208)
 
 #### Examples
 
