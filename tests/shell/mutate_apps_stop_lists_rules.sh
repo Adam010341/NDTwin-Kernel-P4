@@ -1220,7 +1220,7 @@ report 'T2: wait: the proxy'\''s writes in progress are not checked' "$m" \
 
 # wait: out of attempts reads as closed
 m=$(mutant t3 "$NDT" \
-    '            STOP_TAIL_WHY="$busy when the ${STOP_WAIT_BUDGET} s ran out"; break
+    '            STOP_TAIL_WHY="${busy:-ndt had not yet seen the kernel and the proxy both idle within ${STOP_WAIT_BUDGET} s}"; break
         fi' \
     '            STOP_TAIL=closed; break
         fi')

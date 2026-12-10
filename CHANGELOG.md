@@ -244,20 +244,24 @@ repository.
   fabric with nothing else on it reads `none` (exit 0). A rule the rule clock cannot date stays
   `age=UNKNOWN` (exit 5) with its reason: among them every route an app rewrote in place, every rule
   of a switch the proxy could not answer for, and any rule written through the API after an app's
-  recorded stop whose last writes `ndt` could not see finish (after `ndt apps stop`, see the next entry,
-  or the stop `ndt down` makes, until that app's next start). A window recorded by an older `ndt`, or
+  recorded stop whose last writes `ndt` did not see finish (after `ndt apps stop`, see the next entry,
+  or after the stop `ndt down` makes, until that app's next start). A window recorded by an older `ndt`, or
   of an app that ended by itself, is NOT CHECKED. `ndt apps stop` also records each stop's window on
   the monotonic clock, in `.test_run/apps/<app>.window.clock`. Reports on OVS are unchanged. Not yet
   verified on a live fabric. See the user guide, section 4.5, and KNOWN-ISSUES, "On P4, `ndt` cannot
   date some rules". (#208)
 - On P4, once `ndt apps stop` has stopped an app, it waits at most 35 s for the kernel's flow
-  dispatcher and the proxy to finish the stopped apps' writes, says whether it saw them finish, and
-  records `tail=closed` or `tail=open` in each stopped app's `.window.clock`. A rule written through the
-  API after a stop whose writes it saw finish is not listed under that app; after one it could not
-  see finish (the wait ran out, the kernel or the proxy did not answer, a channel could not look for the
-  app's processes) the rule reads `NOT CHECKED`, as before. Such a stop takes at least 10 s longer on
-  P4, also on an idle fabric; its exit code does not change, OVS output does not change, and `ndt down`
-  does not wait. Not yet verified on a live fabric. See the user guide, section 4.8, and KNOWN-ISSUES,
+  dispatcher and the proxy to finish the stopped apps' writes, says when it waits whether it saw them
+  finish, and records `tail=closed` or `tail=open` in each stopped app's `.window.clock`. A rule written
+  through the API after a stop whose writes it saw finish is not listed under that app; after one it did
+  not see finish the rule reads `NOT CHECKED`, as before: the wait ran out; the kernel or the proxy did not
+  answer, or gave an answer that could not be used (an error, an unreadable body, a proxy of another host
+  or boot, a clock that disagrees with `ndt`'s); the kernel's flow dispatcher said it was not running; the
+  kernel's process ended or changed during the wait, or no live kernel was recorded; `ndt` could not read
+  its own clock or boot id; a channel could not look for the app's processes; the app's clock record
+  changed during the wait (it is left pending); or the wait was interrupted. When the kernel answers,
+  such a stop takes at least 10 s longer on P4, also on an idle fabric; its exit code does not change,
+  OVS output does not change, and `ndt down` does not wait. Not yet verified on a live fabric. See the user guide, section 4.8, and KNOWN-ISSUES,
   "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
   (#N)
 

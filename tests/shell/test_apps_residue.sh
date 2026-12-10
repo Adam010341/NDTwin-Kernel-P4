@@ -1251,7 +1251,7 @@ rec_window nsr 4000 4300
 mk_p4 after_a
 OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" nsr te)"
 check "  premise (P4): nsr's window lists it as UNKNOWN" \
-      "1" "$(grep -c 'could not see the app'\''s last writes reach the switches' <<<"$OUT")"
+      "1" "$(grep -c 'did not see the app'\''s last writes finish' <<<"$OUT")"
 check "  premise (P4): te's window lists it as dated" "1" "$(grep -c 'installed 5m00s ago' <<<"$OUT")"
 check "🔴 P4, dated in one window and UNKNOWN in another: 1 dated, 0 undatable" \
       "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
@@ -1880,8 +1880,8 @@ wclk() { sed -n "s/^$2=//p" "$FIX/.test_run/apps/$1.window.clock" 2>/dev/null; }
 wtail() { echo "$(wclk "$1" tail) $(wclk "$1" mono_end)"; }                            # <app>
 wpauses() { sed -n 's/^pause //p' "$FIX/w.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 wcalls() { awk '{print $1}' "$FIX/w.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
-WREACHED="the stopped apps' last writes have reached the switches"
-WCOULD="could not see the stopped apps' last writes finish"
+WREACHED="the stopped app's last writes have finished"
+WCOULD="could not see the last writes of te finish"
 
 # All idle. The rule clock takes 2.5 s, so ndt's clock reads 5010.0 before it and 5012.5 after.
 # A write the proxy stamps at 5005.0, during the pause, is in the rule clock the report reads.
@@ -1933,7 +1933,7 @@ check "🔴 end to end: an API write after a closed tail is not the stopped app'
 sed -i 's/^tail=closed$/tail=pending/' "$FIX/.test_run/apps/te.window.clock"
 OUT2="$(FX_PLANE=p4 orphans_with "$P4_FREE" "$WAIT_STUBS")"
 check "  end to end, control: after a pending tail the same write reads UNKNOWN (orphans rc 5)" "5" "$(rc_of "$OUT2")"
-has   "  end to end, control: with the reason"            "could not see the app's last writes reach the switches" "$OUT2"
+has   "  end to end, control: with the reason"            "did not see the app's last writes finish" "$OUT2"
 
 # Busy, then idle: the dispatcher moved over the first pair and not over the second.
 wait_reset; wstatus 1 2 2; wproxy "200 0"
@@ -1947,7 +1947,7 @@ wait_reset; wstatus 1 2 3 4 5 6
 OUT="$(FX_PLANE=p4 wait_stop te)"
 check "🔴 dispatched moving on every pair: open"           "open 5030.000000" "$(wtail te)"
 check "🔴 dispatched moving: three pauses of 10 s"         "10 10 10" "$(wpauses)"
-has   "  dispatched moving: it says why"                  "$WCOULD (the kernel's flow dispatcher was still sending writes when the 35 s ran out): a rule written through the API after this stop reads NOT CHECKED against te until their next start" "$OUT"
+has   "  dispatched moving: it says why"                  "$WCOULD (the kernel's flow dispatcher was still sending writes when the 35 s ran out): rules written through the API after this stop read NOT CHECKED until its next start" "$OUT"
 hasnt "  dispatched moving: and not that they finished"   "$WREACHED" "$OUT"
 check "🔴 dispatched moving: the stop's exit code is unchanged (0)" "0" "$(rc_of "$OUT")"
 
@@ -2022,8 +2022,8 @@ has   "  boot id unreadable: it says so"                  "ndt could not read th
 wait_reset; wstatus 7 7; wproxy "200 0"
 OUT="$(FX_PLANE=p4 FX_BLIND=te wait_stop nsr te)"
 check "🔴 a blind stop: its tail is open"                  "open closed" "$(wclk te tail) $(wclk nsr tail)"
-has   "  a blind stop: the others' writes are said to have finished" "the last writes of nsr have reached the switches" "$OUT"
-has   "  a blind stop: and why te's are not"              "$WCOULD (not every channel could look for the processes of te): a rule written through the API after this stop reads NOT CHECKED against te until their next start" "$OUT"
+has   "  a blind stop: the others' writes are said to have finished" "the last writes of nsr have finished" "$OUT"
+has   "  a blind stop: and why te's are not"              "could not tell that te had stopped writing (not every channel could look for its processes): rules written through the API after this stop read NOT CHECKED until its next start" "$OUT"
 
 # Only this stop's own pending records are rewritten.
 old_record() {   # <app> <mono_seen> -- a pending record of an earlier stop, in this boot
