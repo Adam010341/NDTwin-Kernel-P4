@@ -205,7 +205,7 @@ repository.
   fabric on 2026-12-09 a flow that a rule moved to another spine was still drawn on its old path for
   the rest of its life, about 39 s, while the links' flow sets showed the move within a second. This
   change has not been run on a live fabric, and it has not been verified for a P4 program driven by
-  its own controller. (#N)
+  its own controller. (#209)
 
 #### P4 proxy
 
