@@ -410,6 +410,10 @@ mono_boot_read() { echo "5000.400000 boot-a"; }
 proxy_rule_clock() { printf '\n000'; }
 proxy_switch_state() { :; }
 curl() { echo "curl $*" >> "$TMPROOT/curl_guard.log"; return 7; }
+# [Co-developed with claude code -- Adam] On P4, `ndt apps stop` reads the kernel's dispatcher status
+# and pauses between two reads; neither may happen in this section, so both are logged to the guard.
+dispatch_status_read() { echo "dispatch_status_read" >> "$TMPROOT/curl_guard.log"; printf '\n000'; }
+stop_wait_pause() { echo "stop_wait_pause $*" >> "$TMPROOT/curl_guard.log"; }
 echo "apps stop all (what D1 recorded as APPS_STOP_ALL_RC=0)"
 
 rm -f "$PIDDIR"/app_*.pid

@@ -161,6 +161,8 @@ port_open() { case "$1" in 8081) [[ "${FX_PROXY_UP:-0}" == 1 ]] ;; *) [[ "${FX_K
 # read of the rule clock is counted in rule_clock.reads, so a case can show it was read. And
 # `curl` is a guard: nothing in this suite may reach a port, so every call is logged to
 # curl_guard.log and answers nothing, and the last check of the suite fails on any line there.
+# [Co-developed with claude code -- Adam] So are the kernel's dispatcher status and the pause of
+# `ndt apps stop` on P4: only section 5V answers them, with stubs of its own.
 P4_STUBS='
 mono_boot_read() {
     local k
@@ -179,6 +181,8 @@ proxy_rule_clock() {
 }
 proxy_switch_state() { cat "$REPO/switch_state.json" 2>/dev/null; }
 curl() { echo "curl $*" >> "$REPO/curl_guard.log"; return 7; }
+dispatch_status_read() { echo "dispatch_status_read" >> "$REPO/curl_guard.log"; printf "\n000"; }
+stop_wait_pause() { echo "stop_wait_pause $*" >> "$REPO/curl_guard.log"; }
 '
 STUBS="$STUBS$P4_STUBS"
 LOCKS_FREE='lock_probe() { echo free; }'
@@ -1247,7 +1251,7 @@ rec_window nsr 4000 4300
 mk_p4 after_a
 OUT="$(FX_PLANE=p4 run_residue "$P4_FREE" nsr te)"
 check "  premise (P4): nsr's window lists it as UNKNOWN" \
-      "1" "$(grep -c 'does not yet wait for an app'\''s last writes' <<<"$OUT")"
+      "1" "$(grep -c 'did not see the app'\''s last writes finish' <<<"$OUT")"
 check "  premise (P4): te's window lists it as dated" "1" "$(grep -c 'installed 5m00s ago' <<<"$OUT")"
 check "🔴 P4, dated in one window and UNKNOWN in another: 1 dated, 0 undatable" \
       "1 dated rule(s) in a window, 0 lock(s) held, 0 rule(s) that could not be dated, 0 question(s) not answerable" \
@@ -1754,6 +1758,406 @@ check "  app_stop: the record is etimes-sourced, pending, in this boot" "etimes 
       "$(clk start_src) $(clk tail) $(clk boot_id)"
 rm -f "$FIX/true_start" "$FIX/mono.k" "$FIX/mono.reads" "$FIX/ps.asks" "$FIX/rule_clock.json"
 no_window sim; no_window te
+mk_entries 300; started_ago te 600
+
+# ==========================================================================================
+section "5V. P4: 'ndt apps stop' waits for the stopped apps' last writes, then records what it saw"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# After stopping apps on P4, `ndt apps stop` reads the kernel's flow dispatcher status twice, 10 s
+# apart, then the proxy's rule clock; when both are idle it rewrites each stopped app's clock
+# record to tail=closed with mono_end = its clock read after the rule clock answered, otherwise to
+# tail=open. Nothing here waits or reaches a port: the clock is $REPO/w.clock, which only the
+# pause stub (by its argument) and the FX_*_COST of a read move; the status reads answer from
+# $REPO/w.status and the rule clock from $REPO/w.proxy, one line per read, the last one repeated;
+# every call is logged to $REPO/w.log; `sleep` is a stub that logs to $REPO/w.sleep, which must
+# stay empty (the real pause is never reached).
+cat > "$FIX/w_rc.py" <<'PY'
+import json, sys
+repo, spec = sys.argv[1], sys.argv[2].split()
+code, val = spec[0], spec[1]
+clock = float(open(repo + "/w.clock").read())
+try:
+    b = json.load(open(repo + "/rule_clock.json"))
+except Exception:
+    b = {"v": 1, "host_boot_id": "boot-a", "proxy_boot_id": "p", "boot_mono": 900.0, "switches": {}}
+b["mono_now"] = clock
+if val == "absent":
+    b.pop("api_writes_in_flight", None)
+else:
+    b["api_writes_in_flight"] = json.loads(val)
+for kv in spec[2:]:
+    k, v = kv.split("=", 1)
+    if k == "v":
+        b["v"] = json.loads(v)
+    elif k == "host":
+        b["host_boot_id"] = v
+    elif k == "mono":
+        b["mono_now"] = clock + float(v)
+# A write the proxy has not made yet is not in its answer.
+for s in b.get("switches", {}).values():
+    s["entries"] = [e for e in s.get("entries", [])
+                    if (e.get("first_at") or 0) <= clock and (e.get("content_at") or 0) <= clock]
+sys.stdout.write(json.dumps(b) + "\n" + code)
+PY
+WAIT_STUBS='
+wadd() { awk -v c="$(cat "$REPO/w.clock")" -v d="$1" '"'"'BEGIN { printf "%.6f\n", c + d }'"'"' > "$REPO/w.clock.n"; mv "$REPO/w.clock.n" "$REPO/w.clock"; }
+wpop() { local f="$REPO/$1" l; [[ -s "$f" ]] || return 1; l="$(head -1 "$f")"; (( $(wc -l < "$f") > 1 )) && sed -i 1d "$f"; echo "$l"; }
+mono_boot_read() {
+    local n; n=$(( $(cat "$REPO/w.monon" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$REPO/w.monon"
+    [[ "${FX_MONO_DASH_AT:-}" == "$n" ]] && { echo "- -"; return 0; }
+    echo "$(cat "$REPO/w.clocktext" 2>/dev/null || cat "$REPO/w.clock") $(cat "$REPO/w.boot" 2>/dev/null || echo boot-a)"
+}
+eval "wait_seam_pst() $(declare -f proc_start_ticks | tail -n +2)"
+proc_start_ticks() { if [[ -f "$REPO/w.ticks" ]]; then cat "$REPO/w.ticks"; else wait_seam_pst "$@"; fi; }
+eval "wait_seam_stk() $(declare -f stop_tail_key | tail -n +2)"
+stop_tail_key() { wait_seam_stk "$@"; [[ -n "${FX_ON_KEY:-}" ]] && eval "$FX_ON_KEY"; return 0; }
+sleep() { echo "sleep $*" >> "$REPO/w.sleep"; }
+stop_wait_pause() {
+    echo "pause $1" >> "$REPO/w.log"; wadd "${FX_PAUSE_ADV:-$1}"
+    [[ -n "${FX_ON_PAUSE:-}" ]] && eval "$FX_ON_PAUSE"
+    [[ "${FX_PAUSE_TERM:-0}" == 1 ]] && kill -TERM $$
+    return "${FX_PAUSE_RC:-0}"
+}
+dispatch_status_read() {
+    local l; l="$(wpop w.status)" || l="000 -"
+    echo "status $(cat "$REPO/w.clock")" >> "$REPO/w.log"
+    [[ -n "${FX_ON_STATUS:-}" ]] && eval "$FX_ON_STATUS"
+    wadd "${FX_STATUS_COST:-0}"
+    printf "%s\n%s" "${l#* }" "${l%% *}"
+}
+proxy_rule_clock() {
+    local l; l="$(wpop w.proxy)" || l="200 0"
+    echo "rc ${1:-default} $(cat "$REPO/w.clock")" >> "$REPO/w.log"
+    [[ -n "${FX_ON_RC:-}" ]] && eval "$FX_ON_RC"
+    python3 "$REPO/w_rc.py" "$REPO" "$l"
+    wadd "${FX_RC_COST:-0}"
+}
+'
+# app_stop stand-in: te and nsr stop (rc 0) and leave the records a verified stop leaves, read on
+# the clock above; any other app was not running (rc 2). FX_BLIND=<app>: that stop was blind.
+# FX_NOREC=<app>: that stop wrote no record (an older one may be there).
+WAIT_APPSTOP='
+app_stop() {
+    local now; now="$(date +%s)"
+    APP_SURVIVOR_BLIND=""
+    case "$1" in
+        te|nsr)
+            if [[ "${FX_NOREC:-}" != "$1" ]]; then
+                app_window_record "$1" "$(( now - 600 ))" "$now"
+                app_window_clock_record "$1" "$(( now - 600 ))" \
+                    "$(awk -v c="$(cat "$REPO/w.clock")" '"'"'BEGIN { printf "%.6f", c - 600 }'"'"')" etimes \
+                    "$(cat "$REPO/w.boot" 2>/dev/null || echo boot-a)" "$(cat "$REPO/w.clock")"
+            fi
+            [[ "${FX_BLIND:-}" == "$1" ]] && APP_SURVIVOR_BLIND="log writers: a stand-in channel that could not look"
+            info "stopped $1"; return 0 ;;
+        *) info "$1 not running"; return 2 ;;
+    esac
+}'
+wait_reset() {   # fresh clock at 5000, no records, a live kernel pid
+    rm -f "$FIX/w.log" "$FIX/w.sleep" "$FIX/w.status" "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" \
+          "$FIX/w.clocktext" "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped" "$FIX/w.monon" "$FIX/w.pausen"
+    echo 5000.000000 > "$FIX/w.clock"
+    no_window te; no_window nsr; no_window sim
+    echo "$$" > "$FIX/.test_run/pids/kernel.pid"
+    mk_p4 healthy
+}
+wstatus() {   # one line per read: N (dispatched N), stopped, none, nojson, bool, nokey
+    local x; : > "$FIX/w.status"
+    for x in "$@"; do
+        case "$x" in
+            stopped) echo '200 {"dispatcher_running": false, "counters": {"dispatched": 0}}' ;;
+            none)    echo '000 -' ;;
+            nojson)  echo '200 not json' ;;
+            bool)    echo '200 {"dispatcher_running": true, "counters": {"dispatched": true}}' ;;
+            nokey)   echo '200 {"dispatcher_running": true, "counters": {}}' ;;
+            *)       echo '200 {"dispatcher_running": true, "counters": {"dispatched": '"$x"'}}' ;;
+        esac
+    done >> "$FIX/w.status"
+}
+wproxy() { printf '%s\n' "$@" > "$FIX/w.proxy"; }   # one line per read: "<code> <in-flight> [v=|host=|mono=]"
+wait_stop() {   # <apps...> -> the stop's output + RC=
+    bash -c "source '$NDT' >/dev/null 2>&1
+$STUBS
+$P4_FREE
+$WAIT_STUBS
+$WAIT_APPSTOP
+cmd_apps stop $*
+echo \"RC=\$?\"" 2>&1
+}
+wclk() { sed -n "s/^$2=//p" "$FIX/.test_run/apps/$1.window.clock" 2>/dev/null; }      # <app> <key>
+wtail() { echo "$(wclk "$1" tail) $(wclk "$1" mono_end)"; }                            # <app>
+wpauses() { sed -n 's/^pause //p' "$FIX/w.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
+wcalls() { awk '{print $1}' "$FIX/w.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
+WREACHED="the stopped app's last writes have finished"
+WCOULD="could not see the last writes of te finish"
+
+# All idle. The rule clock takes 2.5 s, so ndt's clock reads 5010.0 before it and 5012.5 after.
+# A write the proxy stamps at 5005.0, during the pause, is in the rule clock the report reads.
+wait_reset; wstatus 7 7; wproxy "200 0"
+python3 - "$FIX/rule_clock.json" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[1]))
+b["switches"]["1"]["entries"].append({"table": "MyIngress.ipv4_lpm", "priority": 0,
+    "match": {"hdr.ipv4.dstAddr": {"type": "lpm", "value": "10.0.0.9", "prefix_len": 32}},
+    "shown": {"priority": 0, "match": {"dl_type": 2048, "nw_dst": "10.0.0.9"}, "actions": ["OUTPUT:4"]},
+    "first_at": 5005.0, "content_at": None, "writer": "api"})
+json.dump(b, open(sys.argv[1], "w"))
+PY
+OUT="$(FX_PLANE=p4 FX_RC_COST=2.5 FX_ON_PAUSE='cp "$REPO/.test_run/apps/te.window.clock" "$REPO/te.at_pause"' wait_stop te)"
+check "  premise (idle): status, the pause, status, the rule clock, then the report's rule clock" \
+      "status pause status rc rc" "$(wcalls)"
+check "🔴 idle: the second status read comes before the rule clock" "status pause status rc" \
+      "$(wcalls | cut -d' ' -f1-4)"
+check "🔴 idle: one pause, of 10 s"                         "10" "$(wpauses)"
+check "🔴 idle: the real pause is never reached (sleep log empty, pause stub called)" "|10" \
+      "$(cat "$FIX/w.sleep" 2>/dev/null)|$(wpauses)"
+has   "  idle: the wait is announced, with its bound"     "waiting at most 35 s for the kernel and the proxy to finish the stopped apps' writes" "$OUT"
+has   "🔴 idle: it says it saw the writes finish"          "$WREACHED" "$OUT"
+hasnt "  idle: and not that it could not"                   "$WCOULD" "$OUT"
+check "🔴 all idle: tail closed"                            "closed" "$(wclk te tail)"
+check "🔴 all idle: mono_end is ndt's clock read after the rule clock answered" "5012.500000" "$(wclk te mono_end)"
+check "🔴 all idle: the other six fields are byte for byte as the stop wrote them" "same 8" \
+      "$( [[ "$(grep -v '^mono_end=\|^tail=' "$FIX/te.at_pause")" == "$(grep -v '^mono_end=\|^tail=' "$FIX/.test_run/apps/te.window.clock")" ]] && echo same || echo differ) $(wc -l < "$FIX/.test_run/apps/te.window.clock" | tr -d ' ')"
+check "  premise (idle): before the wait the record was pending, ended at the stop" "pending 5000.000000" \
+      "$(sed -n 's/^tail=//p' "$FIX/te.at_pause") $(sed -n 's/^mono_end=//p' "$FIX/te.at_pause")"
+check "  idle: the wait comes before the stop's own report" "yes" \
+      "$(awk -v r="$WREACHED" 'index($0, r) {s=NR} /rules-in-window/ && !w {w=NR} END {print (s && w && s < w) ? "yes" : "no"}' <<<"$OUT")"
+has   "🔴 a write stamped during the wait is listed in the stop's own report" \
+      'match={"dl_type": 2048, "nw_dst": "10.0.0.9"} actions=["OUTPUT:4"]  installed' "$OUT"
+check "🔴 idle: the stop's exit code is unchanged (0)"     "0" "$(rc_of "$OUT")"
+# End to end: a write after the closed tail is not the app's (orphans rc 0); after a pending one it
+# reads UNKNOWN (rc 5).
+python3 - "$FIX/rule_clock.json" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[1]))
+for e in b["switches"]["1"]["entries"]:
+    if e["match"]["hdr.ipv4.dstAddr"]["value"] == "10.0.0.9":
+        e["first_at"] = 5100.0
+json.dump(b, open(sys.argv[1], "w"))
+PY
+echo 5200.000000 > "$FIX/w.clock"; rm -f "$FIX/w.proxy"
+check "🔴 end to end: an API write after a closed tail is not the stopped app's (orphans rc 0)" "0" \
+      "$(rc_of "$(FX_PLANE=p4 orphans_with "$P4_FREE" "$WAIT_STUBS")")"
+sed -i 's/^tail=closed$/tail=pending/' "$FIX/.test_run/apps/te.window.clock"
+OUT2="$(FX_PLANE=p4 orphans_with "$P4_FREE" "$WAIT_STUBS")"
+check "  end to end, control: after a pending tail the same write reads UNKNOWN (orphans rc 5)" "5" "$(rc_of "$OUT2")"
+has   "  end to end, control: with the reason"            "did not see the app's last writes finish" "$OUT2"
+
+# Busy, then idle: the dispatcher moved over the first pair and not over the second.
+wait_reset; wstatus 1 2 2; wproxy "200 0"
+OUT="$(FX_PLANE=p4 wait_stop te)"
+check "🔴 busy then idle: closed on the second attempt"   "closed 5020.000000" "$(wtail te)"
+check "  busy then idle: two pauses of 10 s"               "10 10" "$(wpauses)"
+has   "  busy then idle: it says it saw them finish"      "$WREACHED" "$OUT"
+
+# The dispatcher moves over every pair: three attempts fit in 35 s, then the tail is open.
+wait_reset; wstatus 1 2 3 4 5 6
+OUT="$(FX_PLANE=p4 wait_stop te)"
+check "🔴 dispatched moving on every pair: open"           "open 5030.000000" "$(wtail te)"
+check "🔴 dispatched moving: three pauses of 10 s"         "10 10 10" "$(wpauses)"
+has   "  dispatched moving: it says why"                  "$WCOULD (the kernel's flow dispatcher was still sending writes when the 35 s ran out): rules written through the API after this stop read NOT CHECKED until its next start" "$OUT"
+hasnt "  dispatched moving: and not that they finished"   "$WREACHED" "$OUT"
+check "🔴 dispatched moving: the stop's exit code is unchanged (0)" "0" "$(rc_of "$OUT")"
+
+# Slow status reads (4 s each): the third attempt would end after 35 s, so it is not started.
+wait_reset; wstatus 1 2 3 4 5 6
+OUT="$(FX_PLANE=p4 FX_STATUS_COST=4 wait_stop te)"
+check "🔴 an attempt that cannot finish inside the budget is not started" "10 10" "$(wpauses)"
+check "  slow reads: open"                                 "open" "$(wclk te tail)"
+
+# The proxy has a write in progress every time, and each rule clock read takes 6 s: it gets 15 s,
+# then what is left (9 s), and no third attempt fits.
+wait_reset; wstatus 7; wproxy "200 1"
+OUT="$(FX_PLANE=p4 FX_RC_COST=6 wait_stop te)"
+check "🔴 in flight 1 every time: open"                    "open 5032.000000" "$(wtail te)"
+check "🔴 the rule clock gets what is left of the budget, at most 15 s" "15 9" \
+      "$(awk '$1 == "rc" {print $2}' "$FIX/w.log" | head -2 | tr '\n' ' ' | sed 's/ $//')"
+has   "  in flight: it says why"                          "(the proxy still had 1 write(s) in progress when the 35 s ran out)" "$OUT"
+
+# An in-flight count that cannot be used: open at once, after one attempt.
+for v in absent true -1 '"0"'; do
+    wait_reset; wstatus 7; wproxy "200 $v"
+    OUT="$(FX_PLANE=p4 wait_stop te)"
+    check "🔴 in flight $v: open"                            "open|10" "$(wclk te tail)|$(wpauses)"
+    has   "  in flight $v: it says why"                     "the proxy's rule clock does not say how many writes it has in progress" "$OUT"
+done
+# The dispatcher not running, in either read.
+wait_reset; wstatus 7 stopped; wproxy "200 0"
+OUT="$(FX_PLANE=p4 wait_stop te)"
+check "🔴 dispatcher_running false in the second read: open" "open|10" "$(wclk te tail)|$(wpauses)"
+has   "  dispatcher stopped: it says so"                  "the kernel's flow dispatcher is not running" "$OUT"
+wait_reset; wstatus stopped 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 wait_stop te)"
+check "🔴 dispatcher_running false in the first read: open, no pause" "open|" "$(wclk te tail)|$(wpauses)"
+# A status that cannot be read.
+for x in none nojson bool nokey; do
+    wait_reset; wstatus "$x"; wproxy "200 0"
+    OUT="$(FX_PLANE=p4 wait_stop te)"
+    check "🔴 status $x: open, no pause"                    "open|" "$(wclk te tail)|$(wpauses)"
+done
+has   "  status unreadable: it says so"                   "the kernel's flow dispatcher status could not be read" "$OUT"
+# The kernel's port closed: open at once, nothing read.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_KERNEL_UP=0 wait_stop te)"
+check "🔴 :8000 closed: open, no pause and no read"        "open|" "$(wclk te tail)|$(wcalls)"
+has   "  :8000 closed: it says why"                       "$WCOULD (the kernel is not up (:8000 closed))" "$OUT"
+# Kernel identity: equal counts across a changed pid, or the same pid with another start time; and a pid
+# file that is missing, names a process that has ended, or holds no pid.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_STATUS='(( $(grep -c ^status "$REPO/w.log") == 2 )) && echo $$ > "$REPO/.test_run/pids/kernel.pid"' wait_stop te)"
+check "🔴 equal counts across a changed kernel pid: open" "open" "$(wclk te tail)"
+has   "  changed kernel pid: it says so"                  "the kernel's process changed or ended during the wait" "$OUT"
+wait_reset; wstatus 7 7; wproxy "200 0"; rm -f "$FIX/.test_run/pids/kernel.pid"
+OUT="$(FX_PLANE=p4 wait_stop te)"
+check "🔴 no kernel pid file: open, no pause"              "open|" "$(wclk te tail)|$(wpauses)"
+true & DEADPID=$!; wait "$DEADPID"
+for content in "$DEADPID" "not-a-pid"; do
+    wait_reset; wstatus 7 7; wproxy "200 0"; echo "$content" > "$FIX/.test_run/pids/kernel.pid"
+    OUT="$(FX_PLANE=p4 wait_stop te)"
+    check "🔴 a kernel pid file naming ${content/$DEADPID/a process that has ended}: open, no pause" "open|" \
+          "$(wclk te tail)|$(wpauses)"
+done
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_STATUS='(( $(grep -c ^status "$REPO/w.log") == 2 )) && echo 12345 > "$REPO/w.ticks"' wait_stop te)"
+check "🔴 the same kernel pid with another start time: open" "open" "$(wclk te tail)"
+has   "  another start time: it says so"                 "the kernel's process changed or ended during the wait" "$OUT"
+# The gap is measured: a pause that returns early, or fails, ends the wait open, before the rule clock.
+for how in "FX_PAUSE_ADV=4" "FX_PAUSE_RC=1"; do
+    wait_reset; wstatus 7 7; wproxy "200 0"
+    OUT="$(export "$how"; FX_PLANE=p4 wait_stop te)"
+    check "🔴 a pause cut short ($how): open, and no rule clock read in the wait" "open|" \
+          "$(wclk te tail)|$(awk '$1 == "rc" && $2 != "default"' "$FIX/w.log")"
+    has   "  a pause cut short ($how): it says so"         "the pause between two reads was cut short" "$OUT"
+done
+# A clock reading around the pause that is not a number: open (read as 0, it would pass the gap test).
+# The reading just before the pause is the one the pause stub sees counted.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_PAUSE='cp "$REPO/w.monon" "$REPO/w.pausen"' wait_stop te)"
+PAUSEN="$(cat "$FIX/w.pausen" 2>/dev/null)"
+check "  premise (clock): the idle stop closes, and the reading before the pause is counted" "closed yes" \
+      "$(wclk te tail) $([[ "$PAUSEN" =~ ^[0-9]+$ ]] && echo yes || echo no)"
+for at in before after; do
+    wait_reset; wstatus 7 7; wproxy "200 0"
+    OUT="$(FX_PLANE=p4 FX_MONO_DASH_AT="$(( PAUSEN + $([[ $at == after ]] && echo 1 || echo 0) ))" wait_stop te)"
+    check "🔴 a clock reading $at the pause that is not a number: open, no rule clock read in the wait" "open|" \
+          "$(wclk te tail)|$(awk '$1 == "rc" && $2 != "default"' "$FIX/w.log")"
+    has   "  a clock reading $at the pause that is not a number: it says so" "ndt could not read its own clock" "$OUT"
+done
+# Closed needs its end: a clock reading python accepts and ndt's own check does not.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_RC='echo 1e4 > "$REPO/w.clocktext"' wait_stop te)"
+check "🔴 an end that is not ndt's clock reading: open"   "open" "$(wclk te tail)"
+has   "  an unreadable end: it says so"                   "ndt could not read its own clock" "$OUT"
+# The record rewritten is the record checked: replaced between the key check and the rewrite.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_KEY='if [[ "$1" == */te.window.clock ]]; then n=$(( $(cat "$REPO/key.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$REPO/key.n"; (( n == 2 )) && sed -i "s/^mono_seen=.*/mono_seen=5000.500000/" "$1" && cp "$1" "$REPO/te.swapped"; fi' wait_stop te)"
+check "  premise (swap): the record was replaced at the rewrite's key check" "2" "$(cat "$FIX/key.n" 2>/dev/null)"
+check "🔴 a record replaced between the key check and the rewrite is left byte for byte" "same" \
+      "$(cmp -s "$FIX/te.swapped" "$FIX/.test_run/apps/te.window.clock" && echo same || echo changed)"
+has   "  replaced at the rewrite: it says so"             "the clock record of te could not be rewritten, or changed during the wait" "$OUT"
+check "  replaced at the rewrite: no file is left beside it" "" \
+      "$(ls "$FIX/.test_run/apps/" | grep -v '\.window$\|\.window\.clock$')"
+# A rule-clock limit below 1 s never reaches curl (curl reads --max-time 0 as no limit).
+LIMIT_OUT="$(bash -c "source '$NDT' >/dev/null 2>&1
+curl() { echo \"curl \$*\" >> '$FIX/rule_clock_limit.curl'; return 7; }
+for l in 0 00 -1 1.5 x; do r=\"\$(proxy_rule_clock \$l)\"; printf '%s=%s ' \"\$l\" \"\${r//\$'\\n'/}\"; done
+proxy_rule_clock 2 >/dev/null" 2>&1)"
+check "🔴 a rule-clock limit below 1 s or not whole is no answer" "0=000 00=000 -1=000 1.5=000 x=000" "$(sed 's/ $//' <<<"$LIMIT_OUT")"
+check "🔴 and never reaches curl; a limit of 2 does"      "1 --max-time 2" \
+      "$(wc -l < "$FIX/rule_clock_limit.curl" | tr -d ' ') $(grep -o -- '--max-time [0-9]*' "$FIX/rule_clock_limit.curl")"
+rm -f "$FIX/rule_clock_limit.curl"
+# The rule clock unusable (rule 3 of the report): open at once.
+for spec in "503 0|answered HTTP 503" "200 0 v=2|of a version ndt does not read" \
+            "200 0 host=boot-b|the proxy is not on this host in this boot" \
+            "200 0 mono=+5|the proxy's clock does not agree with ndt's" \
+            "200 0 mono=-5|the proxy's clock does not agree with ndt's"; do
+    wait_reset; wstatus 7 7; wproxy "${spec%%|*}"
+    OUT="$(FX_PLANE=p4 wait_stop te)"
+    check "🔴 rule clock ${spec%%|*}: open"                 "open" "$(wclk te tail)"
+    has   "  rule clock ${spec%%|*}: it says why"           "${spec#*|}" "$OUT"
+done
+wait_reset; wstatus 7 7; wproxy "200 0 host=boot-b"
+OUT="$(FX_PLANE=p4 wait_stop te)"
+check "🔴 rule clock from another boot: open"              "open" "$(wclk te tail)"
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_RC='echo - > "$REPO/w.boot"' wait_stop te)"
+check "🔴 ndt's boot id unreadable at the rule clock: open" "open" "$(wclk te tail)"
+has   "  boot id unreadable: it says so"                  "ndt could not read this host's boot id" "$OUT"
+# A blind stop: te's channel could not look, nsr's could. The wait saw both idle.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_BLIND=te wait_stop nsr te)"
+check "🔴 a blind stop: its tail is open"                  "open closed" "$(wclk te tail) $(wclk nsr tail)"
+has   "  a blind stop: the others' writes are said to have finished" "the last writes of nsr have finished" "$OUT"
+has   "  a blind stop: and why te's are not"              "could not tell that te had stopped writing (not every channel could look for its processes): rules written through the API after this stop read NOT CHECKED until its next start" "$OUT"
+
+# Only this stop's own pending records are rewritten.
+old_record() {   # <app> <mono_seen> -- a pending record of an earlier stop, in this boot
+    local now; now="$(date +%s)"
+    mkdir -p "$FIX/.test_run/apps"
+    printf 'start=%s\nend=%s\nby=fixture\n' "$(( now - 900 ))" "$(( now - 800 ))" > "$FIX/.test_run/apps/$1.window"
+    printf 'wall_start=%s\nwall_end=%s\nstart_src=etimes\nmono_start=%s\nmono_seen=%s\nmono_end=%s\ntail=pending\nboot_id=boot-a\n' \
+        "$(( now - 900 ))" "$(( now - 800 ))" 4000.000000 "$2" "$2" > "$FIX/.test_run/apps/$1.window.clock"
+}
+wait_reset; old_record sim 4100.000000; cp "$FIX/.test_run/apps/sim.window.clock" "$FIX/sim.before"
+wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 wait_stop te sim)"
+check "  premise (te sim): te's record is closed"          "closed" "$(wclk te tail)"
+check "🔴 an app that was not running keeps its old pending record" "same" \
+      "$(cmp -s "$FIX/sim.before" "$FIX/.test_run/apps/sim.window.clock" && echo same || echo changed)"
+wait_reset; old_record te 4990.000000; cp "$FIX/.test_run/apps/te.window.clock" "$FIX/te.before"
+wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_NOREC=te wait_stop te nsr)"
+check "  premise (older record): nsr's record is closed"   "closed" "$(wclk nsr tail)"
+check "🔴 an older pending record of an app whose stop wrote none is left as it is" "same" \
+      "$(cmp -s "$FIX/te.before" "$FIX/.test_run/apps/te.window.clock" && echo same || echo changed)"
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_PAUSE='sed -i "s/^mono_seen=.*/mono_seen=5000.500000/" "$REPO/.test_run/apps/te.window.clock"' wait_stop te)"
+check "🔴 a record replaced during the wait is left as it is" "pending 5000.000000 5000.500000" \
+      "$(wtail te) $(wclk te mono_seen)"
+has   "  a record replaced during the wait: it says so"   "the clock record of te could not be rewritten, or changed during the wait, so it was left as it is" "$OUT"
+# The same record whose tail another stop's wait rewrote meanwhile (same mono_seen, wall pair and boot):
+# only the first key check sees it, since awk would write this stop's tail over it.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_PAUSE='sed -i -e "s/^tail=.*/tail=open/" -e "s/^mono_end=.*/mono_end=5003.000000/" "$REPO/.test_run/apps/te.window.clock"; cp "$REPO/.test_run/apps/te.window.clock" "$REPO/te.swapped"' wait_stop te)"
+check "🔴 a record whose tail was rewritten during the wait is left byte for byte" "same open" \
+      "$(cmp -s "$FIX/te.swapped" "$FIX/.test_run/apps/te.window.clock" && echo same || echo changed) $(wclk te tail)"
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_ON_PAUSE='rm -f "$REPO/.test_run/apps/te.window.clock"' wait_stop te)"
+check "🔴 a record removed during the wait is not recreated" "absent" \
+      "$([[ -e "$FIX/.test_run/apps/te.window.clock" ]] && echo there || echo absent)"
+check "  and no file is left beside it"                    "" \
+      "$(ls "$FIX/.test_run/apps/" | grep -v '\.window$\|\.window\.clock$')"
+# Interrupted: TERM during the pause leaves the record as the stop wrote it.
+wait_reset; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 FX_PAUSE_TERM=1 wait_stop te nsr)"
+check "  premise (TERM): the stop ended in the pause"     "status pause" "$(wcalls)"
+check "🔴 TERM during the pause: every record stays pending" "pending 5000.000000 pending 5000.000000" \
+      "$(wtail te) $(wtail nsr)"
+
+# Off P4, and when nothing was stopped: no wait, no line, the record as the stop wrote it.
+for plane in ovs none; do
+    wait_reset; wstatus 7 7; wproxy "200 0"
+    OUT="$(FX_PLANE=$plane wait_stop te)"
+    check "🔴 $plane: no wait (no read, no pause, no line)" "|no" \
+          "$(wcalls)|$(grep -q 'waiting at most\|last writes' <<<"$OUT" && echo yes || echo no)"
+    check "  $plane: the record stays pending"             "pending 5000.000000" "$(wtail te)"
+done
+wait_reset; old_record sim 4100.000000; wstatus 7 7; wproxy "200 0"
+OUT="$(FX_PLANE=p4 wait_stop sim)"
+check "🔴 nothing stopped: no wait"                         "0|no|2" \
+      "$(grep -c '^status\|^pause' "$FIX/w.log" 2>/dev/null || true)|$(grep -q 'waiting at most' <<<"$OUT" && echo yes || echo no)|$(rc_of "$OUT")"
+# The numbers the help gives are the constants.
+HELPTXT="$(bash "$NDT" help 2>&1 | tr '\n' ' ' | tr -s ' ')"
+check "  the constants: 35 s in all, 10 s between reads, 3 s per status read" "35 10 3" \
+      "$(bash -c "source '$NDT' >/dev/null 2>&1; echo \$STOP_WAIT_BUDGET \$STOP_WAIT_GAP \$DISPATCH_STATUS_MAX_TIME")"
+has   "  the help gives the bound"                         "it waits at most 35 s" "$HELPTXT"
+has   "  and the gap"                                      "takes at least 10 s longer" "$HELPTXT"
+check "  the real pause was never reached in this section" "" "$(cat "$FIX/w.sleep" 2>/dev/null)"
+no_window te; no_window nsr; no_window sim
+rm -f "$FIX/.test_run/pids/kernel.pid" "$FIX/rule_clock.json" "$FIX/w.clock" "$FIX/w.log" "$FIX/w.status" \
+      "$FIX/w.proxy" "$FIX/w.boot" "$FIX/te.at_pause" "$FIX/te.before" "$FIX/sim.before" "$FIX/w.clocktext" \
+      "$FIX/w.ticks" "$FIX/key.n" "$FIX/te.swapped" "$FIX/w.monon" "$FIX/w.pausen"
 mk_entries 300; started_ago te 600
 
 # [Co-developed with claude code -- Adam]

@@ -677,8 +677,9 @@ the app runs, because it hands the lock to another client while the app still be
 record of the last stop `ndt` made, although the app ran again since, started and stopped by the lab
 helper's own commands. On OVS, and on P4 when the record is from an earlier boot, rules from that later
 run fall outside the old window and are not listed. On P4 in the same boot, the rules that run wrote
-through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean) while `ndt` does not yet wait for an app's last
-writes to reach the switches.
+through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean) when that stop's record
+says `ndt` did not see the app's last writes finish, and are not listed when it saw them finish (the
+entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it" applies then).
 
 **When.** Only for an app that ran without a pidfile after `ndt apps stop` wrote its record: the lab
 helper's own `sim-start` and `sim-stop`, or `energy-start` and `energy-stop`. On P4 and on OVS alike;
@@ -877,6 +878,49 @@ on a live fabric.
 
 Failure direction: optimistic.
 
+### (P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it
+
+**What you see.** `ndt apps stop` printed `the stopped apps' last writes have finished` (or, when only
+some apps' writes were seen to finish, `the last writes of <apps> have finished`, naming this one), and a
+rule the stopped app asked for still reached a switch afterwards. `ndt apps orphans` and
+`ndt status --check` do not list that rule under the app's window: it is not counted against the app,
+and the `rules-in-window` row can read `none`.
+
+**When.** On P4, in these cases, each of which leaves the late write out of the stopped app's window:
+
+- the app sent a request that the kernel had received but not yet read, because the kernel was busy
+  with slow requests (a switch power-on is one);
+- the kernel received the write after `ndt`'s first look at its flow dispatcher and had not finished it
+  at the second, 10 seconds later, and the proxy had not started handling it when `ndt` read its count of
+  writes in progress;
+- the proxy had accepted the write but not yet started it when `ndt` read its count of writes in
+  progress;
+- the kernel's intent translator was in the middle of one of the app's requests. A kernel started by
+  the `ndt` stack always has `--no-ai`, which turns the intent translator off, so this applies only to a
+  kernel started some other way.
+
+Not yet verified on a live fabric.
+
+**Why.** `ndt` reads the kernel's count of finished flow writes twice, 10 seconds apart, and the
+proxy's count of writes in progress, and takes the same count and 0 as "nothing more is coming". A
+request that the kernel or the proxy has received and not yet started is in neither count, and the
+intent translator and the kernel's relay of `POST /ndt/p4/table_entry` write to the proxy without going
+through the flow dispatcher. Neither the kernel nor the proxy reports such requests, so nothing bounds
+how late they can land. After a closed window, a rule the app wrote that someone rewrites later is no
+longer listed under the app either: what is on the switch is then the later write.
+
+**What `ndt` does see.** A write whose outcome the proxy does not know (it may have landed) still
+reads `age=UNKNOWN` under every window, as before. The recorded window ends when the wait ended, so a rule written
+through the API during the wait is listed under the stopped app, whether the window was closed or left
+open. A stop that could not see the writes finish says
+so, and then later writes read `NOT CHECKED` under the app's window ("On P4, `ndt` cannot date some
+rules", under Limitations).
+
+**What to do.** Stop an app whose last rules matter while nothing slow is under way on the fabric (no
+switch power-on), and read the switch tables themselves when it matters which rules an app left.
+
+Failure direction: optimistic.
+
 ## Limitations
 
 These are not defects. They are limits of the measurement or of the environment that are easy to
@@ -946,12 +990,19 @@ its reason, and the `rules-in-window` row prints `NOT CHECKED`, which is not "cl
   package or a writer `ndt` does not know wrote;
 - a rule rewritten in place inside an app's window. Every route an app sets for a host is one: it
   replaces the host's bring-up entry, whose first write is the bring-up's;
-- a rule written through the API after an app's recorded stop. `ndt` does not yet wait for an app's
-  last writes to reach the switches when it stops it, so a write landing after the stop may still be
-  the app's. After
-  `ndt apps stop`, and after the stop that `ndt down` makes, any rule written through the API reads
-  `NOT CHECKED` under that app's window until the app's next start, on a busy fabric and an idle one
-  alike.
+- a rule written through the API after an app's recorded stop whose last writes `ndt` did not see
+  finish, since a write landing after the stop may still be the app's. On P4, `ndt apps stop` waits at
+  most 35 seconds for the kernel's flow dispatcher and the proxy to finish writing. When the wait runs
+  out (a busy fabric); the kernel or the proxy does not answer, or gives an answer that cannot be used
+  (an error, a body `ndt` cannot read, a proxy of another host or boot, a clock that disagrees with
+  `ndt`'s); the kernel's flow dispatcher says it is not running; the kernel's process ends or changes
+  during the wait, or no live kernel is recorded; `ndt` cannot read its own clock or boot id; a channel
+  could not look for the app's processes; the app's clock record changes during the wait, which leaves
+  it pending; or the wait is interrupted; and after the stop that `ndt down` makes, which does not wait,
+  any rule written through the API reads `NOT CHECKED` under that app's window until the app's next
+  start. Not yet verified on a live fabric. When the
+  stop did see the writes finish, a later rule is not listed under that app, and the entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it"
+  (under P4 and bmv2) lists what that cannot see.
 
 An app's whole window is `NOT CHECKED` (one unanswered question, no rule attributed to it) when `ndt`
 did not record it on the clock the proxy dates rules by: a record written by an older `ndt`, an app

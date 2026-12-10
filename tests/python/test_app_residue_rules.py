@@ -936,10 +936,10 @@ class P4PerEntry(P4Base):
         self.assertIn("installed", out[0][1])
 
     def test_7e_a_write_after_a_pending_tail_is_unknown(self):
-        """Nothing waited for the app's writes to drain: a later api write may be the app's."""
+        """Nothing saw the app's last writes finish: a later api write may be the app's."""
         out = self.one(p4entry(4600.0, "api"), win=REC)
         self.assert_all_unknown(out, 1)
-        self.assertIn("does not yet wait for an app's last writes to reach the switches", out[0][1])
+        self.assertIn("ndt did not see the app's last writes finish", out[0][1])
 
     def test_7e_a_rewrite_after_a_pending_tail_is_unknown(self):
         self.assert_all_unknown(self.one(p4entry(3000.0, "api", content_at=4600.0), win=REC), 1)

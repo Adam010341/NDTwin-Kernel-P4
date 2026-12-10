@@ -10774,9 +10774,11 @@ app_window_read() {
 #   mono_start=              CLOCK_MONOTONIC read BEFORE that etimes, minus etimes, minus 1 s
 #   mono_seen=               CLOCK_MONOTONIC read after the stop was verified
 #   mono_end=                the window's right edge on that clock (mono_seen)
-#   tail=                    pending: nothing waited for the app's writes to drain, so a write
-#                            landing after mono_end may still be the app's (read as open);
-#                            open | closed are read too
+#   tail=                    pending: as app_stop writes it, nothing has looked yet whether the
+#                            app's last writes finished, so a write landing after mono_end may
+#                            still be the app's (read as open). `ndt apps stop` on P4 then
+#                            rewrites mono_end and tail (stop_tail_close): closed when it saw the
+#                            kernel and the proxy finish writing, open when it could not
 #   boot_id=                 the boot all of the above belong to, `-` when it could not be read
 #
 # Never in .test_run/pids/: the pidfile readers walk that directory. Removed by app_start with
@@ -13174,8 +13176,9 @@ http_get_flow_entries() {
     curl -sf --max-time 10 http://localhost:8000/ndt/get_switch_openflow_table_entries 2>/dev/null
 }
 
-# proxy_rule_clock -- the P4 proxy's GET /p4/rule_clock: its body, a newline, and the HTTP status
-# (000 when nothing answered).
+# proxy_rule_clock [max-time] -- the P4 proxy's GET /p4/rule_clock: its body, a newline, and the HTTP
+# status (000 when nothing answered). The time limit is PROXY_RULE_CLOCK_MAX_TIME unless a shorter
+# one is given (stop_tail_wait gives what is left of its own).
 #
 # [Co-developed with claude code -- Adam]
 # Its own time limit, because the route reads every switch's tables at the request: up to 3 s
@@ -13184,7 +13187,11 @@ http_get_flow_entries() {
 # A request that runs out of time is no answer, and the report then dates no P4 rule.
 PROXY_RULE_CLOCK_MAX_TIME=15
 proxy_rule_clock() {
-    curl -s --max-time "$PROXY_RULE_CLOCK_MAX_TIME" -w '\n%{http_code}' \
+    local lim="${1:-$PROXY_RULE_CLOCK_MAX_TIME}"
+    # [Co-developed with claude code -- Adam] curl reads --max-time 0 as no limit at all: a limit
+    # that is not a whole number of at least 1 s is no answer, and curl is not called.
+    [[ "$lim" =~ ^[0-9]+$ ]] && (( 10#$lim >= 1 )) || { printf '\n000'; return 0; }
+    curl -s --max-time "$lim" -w '\n%{http_code}' \
         http://localhost:8081/p4/rule_clock 2>/dev/null
 }
 
@@ -13218,6 +13225,294 @@ print("%.6f %s" % (m, b))' 2>/dev/null || echo "- -"
 mono_start_of() {
     [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ && "$2" =~ ^[0-9]+$ ]] || return 1
     awk -v m="$1" -v e="$2" 'BEGIN { printf "%.6f\n", m - e - 1 }'
+}
+
+# --- `ndt apps stop` on P4: did the stopped apps' last writes finish? ----------------------------
+#
+# [Co-developed with claude code -- Adam]
+# An app's last flow requests can still be on their way when its process is gone: queued in the
+# kernel's flow dispatcher (one queue per switch, one job at a time, each a POST with a 5 s limit)
+# or inside one of the proxy's write handlers. So a stop's clock record says `tail=pending` until
+# something has looked. cmd_apps stop looks once for all the apps it stopped, on P4 only, and
+# before its own report:
+#
+#   kernel idle   two reads of GET :8000/ndt/get_flow_dispatch_status, STOP_WAIT_GAP apart, both
+#                 200 JSON with dispatcher_running true and the same integer counters.dispatched,
+#                 and the pid in .test_run/pids/kernel.pid alive and the same before the first
+#                 read and after every later one. `dispatched` counts finished jobs, and the gap is
+#                 twice a job's limit, so an equal count means no job was queued or in progress at
+#                 the first read. The body carries nothing that changes when the kernel restarts
+#                 (its counters start again at 0): the pid is what does.
+#   proxy idle    right after that second read, GET /p4/rule_clock answers 200, version 1, this
+#                 host's boot, a clock reading inside ndt's two readings around it (+-1 s), and
+#                 api_writes_in_flight 0. A write handler returns, and has stamped its rule, before
+#                 the proxy reads that count.
+#   both          tail=closed, and mono_end is ndt's clock read AFTER the rule clock answered.
+#   otherwise     another attempt, whose first read is this attempt's second, while a whole one
+#                 still fits in STOP_WAIT_BUDGET; then tail=open. An answer that cannot be used
+#                 (the kernel's port closed, a status or rule clock that cannot be read, another
+#                 kernel) is tail=open at once.
+#
+# Nothing is written before that evidence is in, so an interrupted wait leaves every record
+# pending, and only mono_end and tail change, in records this stop wrote (stop_tail_close).
+# 🔴 What this cannot see is listed in KNOWN-ISSUES: a request the kernel or the proxy has received
+# and not yet started, and the intent translator's writes. `ndt down` does not wait.
+STOP_WAIT_BUDGET=35          # seconds: the whole wait
+STOP_WAIT_GAP=10             # seconds between two reads of the dispatcher's status
+DISPATCH_STATUS_MAX_TIME=3   # seconds: one read of the dispatcher's status
+
+# dispatch_status_read -- the kernel's GET /ndt/get_flow_dispatch_status: its body, a newline, and
+# the HTTP status (000 when nothing answered).
+dispatch_status_read() {
+    curl -s --max-time "$DISPATCH_STATUS_MAX_TIME" -w '\n%{http_code}' \
+        http://localhost:8000/ndt/get_flow_dispatch_status 2>/dev/null
+}
+
+# stop_wait_pause <seconds> -- the pause between two reads of the dispatcher's status.
+stop_wait_pause() { sleep "$1"; }
+
+# kernel_pid_now -- "<pid> <start time>" of the process .test_run/pids/kernel.pid names, while it is
+# alive, or rc 1.
+#
+# [Co-developed with claude code -- Adam]
+# The file holds the pid of stack.sh's supervisor of the kernel, which does not restart its child:
+# while that process lives, so does the kernel it started. Its start time (field 22 of
+# /proc/<pid>/stat, proc_start_ticks) goes with the pid, so a number used again by another process
+# is not the same kernel.
+kernel_pid_now() {
+    local f="$REPO/.test_run/pids/kernel.pid" p t
+    [[ -f "$f" && ! -L "$f" ]] || return 1
+    p="$(head -1 "$f" 2>/dev/null)"
+    pid_alive "$p" || return 1
+    t="$(proc_start_ticks "$p")" || return 1
+    echo "$p $t"
+}
+
+# stop_tail_status -- one read of the dispatcher's status: "ok <counters.dispatched>", or
+# "no <why>" for an answer that cannot be used.
+stop_tail_status() {
+    local r code
+    r="$(dispatch_status_read)"
+    if [[ "$r" == *$'\n'* ]]; then code="${r##*$'\n'}"; r="${r%$'\n'*}"; else code=000; r=""; fi
+    printf '%s' "$r" | python3 -c '
+import json, sys
+code = sys.argv[1]
+if code in ("", "000"):
+    sys.exit(print("no the kernel did not answer for its flow dispatcher"))
+if code != "200":
+    sys.exit(print("no the kernel answered HTTP %s for its flow dispatcher" % code))
+try:
+    b = json.loads(sys.stdin.read())
+except ValueError:
+    b = None
+if not isinstance(b, dict) or not isinstance(b.get("counters"), dict):
+    sys.exit(print("no the kernel'"'"'s flow dispatcher status could not be read"))
+if b.get("dispatcher_running") is False:
+    sys.exit(print("no the kernel'"'"'s flow dispatcher is not running"))
+n = b["counters"].get("dispatched")
+if b.get("dispatcher_running") is not True or isinstance(n, bool) or not isinstance(n, int) or n < 0:
+    sys.exit(print("no the kernel'"'"'s flow dispatcher status could not be read"))
+print("ok %d" % n)' "$code" 2>/dev/null || echo "no the kernel's flow dispatcher status could not be read"
+}
+
+# stop_tail_proxy <http-code> <m0> <m1> <boot now> <boot of the records> -- the rule clock's body on
+# stdin: "ok <api_writes_in_flight>", or "no <why>" for an answer that cannot be used.
+stop_tail_proxy() {
+    python3 -c '
+import json, sys
+code, m0, m1, boot, rboot = sys.argv[1:6]
+def num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+if code in ("", "000"):
+    sys.exit(print("no the proxy'"'"'s rule clock gave no answer"))
+if code != "200":
+    sys.exit(print("no the proxy'"'"'s rule clock answered HTTP %s" % code))
+try:
+    b = json.loads(sys.stdin.read())
+except ValueError:
+    b = None
+if not isinstance(b, dict):
+    sys.exit(print("no the proxy'"'"'s rule clock could not be read"))
+v = b.get("v")
+if isinstance(v, bool) or v != 1:
+    sys.exit(print("no the proxy'"'"'s rule clock is of a version ndt does not read"))
+if boot in ("", "-") or boot != rboot:
+    sys.exit(print("no ndt could not read this host'"'"'s boot id"))
+if b.get("host_boot_id") != boot:
+    sys.exit(print("no the proxy is not on this host in this boot"))
+try:
+    m0, m1 = float(m0), float(m1)
+except ValueError:
+    sys.exit(print("no ndt could not read its own clock"))
+mono = b.get("mono_now")
+if not num(mono) or not (m0 - 1 <= mono <= m1 + 1):
+    sys.exit(print("no the proxy'"'"'s clock does not agree with ndt'"'"'s"))
+n = b.get("api_writes_in_flight")
+if not num(n) or isinstance(n, float) or n < 0:
+    sys.exit(print("no the proxy'"'"'s rule clock does not say how many writes it has in progress"))
+print("ok %d" % n)' "$@" 2>/dev/null || echo "no the proxy's rule clock could not be read"
+}
+
+# stop_tail_left <t0> -- whole seconds left of STOP_WAIT_BUDGET since <t0> (ndt's clock), or -1.
+stop_tail_left() {
+    local now; now="$(mono_boot_read)"; now="${now%% *}"
+    [[ "$now" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo -1; return 0; }
+    awk -v t="$1" -v n="$now" -v b="$STOP_WAIT_BUDGET" 'BEGIN { l = t + b - n; print (l < 0) ? -1 : int(l) }'
+}
+
+# stop_tail_wait <boot of the records> -- the wait described above. Sets STOP_TAIL (closed|open),
+# STOP_TAIL_END (the mono_end to record; empty: keep the record's own) and STOP_TAIL_WHY (open).
+stop_tail_wait() {
+    local rboot="$1" t0 left lim pid0 pid c0 c1 r code m0 m1 mb p pa pb attempt=0 busy=""
+    STOP_TAIL=open; STOP_TAIL_END=""; STOP_TAIL_WHY=""
+    t0="$(mono_boot_read)"; t0="${t0%% *}"
+    if ! [[ "$t0" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then STOP_TAIL_WHY="ndt could not read its own clock"; return 0; fi
+    if ! port_open 8000; then STOP_TAIL_WHY="the kernel is not up (:8000 closed)"; return 0; fi
+    if ! pid0="$(kernel_pid_now)"; then
+        STOP_TAIL_WHY="no live kernel is named in .test_run/pids/kernel.pid"; return 0
+    fi
+    c0="$(stop_tail_status)"
+    [[ "$c0" == ok\ * ]] || { STOP_TAIL_WHY="${c0#no }"; return 0; }
+    while :; do
+        # A whole attempt must fit: the pause, one status read, and a second for the rule clock.
+        left="$(stop_tail_left "$t0")"
+        if (( attempt >= STOP_WAIT_BUDGET / STOP_WAIT_GAP || left < STOP_WAIT_GAP + DISPATCH_STATUS_MAX_TIME + 1 )); then
+            STOP_TAIL_WHY="${busy:-ndt had not yet seen the kernel and the proxy both idle within ${STOP_WAIT_BUDGET} s}"; break
+        fi
+        attempt=$(( attempt + 1 ))
+        # [Co-developed with claude code -- Adam] The gap is measured on ndt's own clock, not assumed:
+        # a pause that fails or returns early leaves a pair of reads whose equal counts prove nothing.
+        pa="$(mono_boot_read)"; pa="${pa%% *}"
+        stop_wait_pause "$STOP_WAIT_GAP" || { STOP_TAIL_WHY="the pause between two reads was cut short"; break; }
+        pb="$(mono_boot_read)"; pb="${pb%% *}"
+        if ! [[ "$pa" =~ ^[0-9]+(\.[0-9]+)?$ && "$pb" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            STOP_TAIL_WHY="ndt could not read its own clock"; break
+        fi
+        awk -v a="$pa" -v b="$pb" -v g="$STOP_WAIT_GAP" 'BEGIN { exit !(b - a >= g) }' \
+            || { STOP_TAIL_WHY="the pause between two reads was cut short"; break; }
+        c1="$(stop_tail_status)"
+        [[ "$c1" == ok\ * ]] || { STOP_TAIL_WHY="${c1#no }"; break; }
+        pid="$(kernel_pid_now)" && [[ "$pid" == "$pid0" ]] \
+            || { STOP_TAIL_WHY="the kernel's process changed or ended during the wait"; break; }
+        if [[ "$c1" != "$c0" ]]; then
+            busy="the kernel's flow dispatcher was still sending writes when the ${STOP_WAIT_BUDGET} s ran out"; c0="$c1"; continue
+        fi
+        # The kernel was idle over this pair: the proxy, right after the second read.
+        left="$(stop_tail_left "$t0")"
+        lim=$(( left < PROXY_RULE_CLOCK_MAX_TIME ? left : PROXY_RULE_CLOCK_MAX_TIME ))
+        (( lim >= 1 )) || { STOP_TAIL_WHY="${busy:-ndt had not yet seen the kernel and the proxy both idle within ${STOP_WAIT_BUDGET} s}"; break; }
+        m0="$(mono_boot_read)"; m0="${m0%% *}"
+        r="$(proxy_rule_clock "$lim")"
+        read -r m1 mb <<<"$(mono_boot_read)"
+        if [[ "$r" == *$'\n'* ]]; then code="${r##*$'\n'}"; r="${r%$'\n'*}"; else code=000; r=""; fi
+        [[ "$m1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && STOP_TAIL_END="$m1"
+        p="$(printf '%s' "$r" | stop_tail_proxy "$code" "$m0" "$m1" "$mb" "$rboot")"
+        [[ "$p" == ok\ * ]] || { STOP_TAIL_WHY="${p#no }"; break; }
+        if [[ "$p" == "ok 0" ]]; then
+            # [Co-developed with claude code -- Adam] Closed needs its end: this attempt's m1.
+            [[ "$m1" =~ ^[0-9]+(\.[0-9]+)?$ && "$STOP_TAIL_END" == "$m1" ]] \
+                || { STOP_TAIL_WHY="ndt could not read its own clock"; break; }
+            STOP_TAIL=closed; STOP_TAIL_WHY=""; return 0
+        fi
+        busy="the proxy still had ${p#ok } write(s) in progress when the ${STOP_WAIT_BUDGET} s ran out"; c0="$c1"
+    done
+    if [[ -z "$STOP_TAIL_END" ]]; then
+        STOP_TAIL_END="$(mono_boot_read)"; STOP_TAIL_END="${STOP_TAIL_END%% *}"
+        [[ "$STOP_TAIL_END" =~ ^[0-9]+(\.[0-9]+)?$ ]] || STOP_TAIL_END=""
+    fi
+    return 0
+}
+
+# stop_tail_key <clock record> -- "<tail> <mono_seen> <wall_start> <wall_end> <boot_id>" as
+# app_window_clock_read reads them, `-` for a key it does not hold.
+stop_tail_key() {
+    local k v t="" s="" ws="" we="" b=""
+    while IFS='=' read -r k v; do
+        case "$k" in
+            tail) t="$v" ;; mono_seen) s="$v" ;; wall_start) ws="$v" ;; wall_end) we="$v" ;; boot_id) b="$v" ;;
+        esac
+    done <"$1"
+    echo "${t:--} ${s:--} ${ws:--} ${we:--} ${b:--}"
+}
+
+# stop_tail_rewrite <name> <its key> <mono_end|""> <tail> -- the record with this mono_end (empty:
+# its own) and tail, through a file beside it and a rename. Only while it is still the record
+# stop_tail_close chose (the same key): a record removed or replaced meanwhile is left as it is,
+# never recreated.
+stop_tail_rewrite() {
+    local f tmp
+    f="$(app_windowclockfile "$1")"
+    [[ -f "$f" && ! -L "$f" ]] && [[ "$(stop_tail_key "$f")" == "$2" ]] || return 1
+    tmp="$(mktemp "$f.XXXXXX" 2>/dev/null)" || return 1
+    # [Co-developed with claude code -- Adam] awk reads the file again, so what it wrote is checked
+    # too: the key chosen with only the tail changed, and the end handed in. A record replaced
+    # between the two reads is left as it is.
+    if awk -v end="$3" -v tail="$4" '
+        /^mono_end=/ && end != "" { print "mono_end=" end; next }
+        /^tail=/                  { print "tail=" tail; next }
+                                  { print }' "$f" >"$tmp" 2>/dev/null \
+        && [[ "$(stop_tail_key "$tmp")" == "$4 ${2#* }" ]] \
+        && { [[ -z "$3" ]] || [[ "$(sed -n 's/^mono_end=//p' "$tmp" | tail -1)" == "$3" ]]; } \
+        && mv -f "$tmp" "$f" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$tmp"; return 1
+}
+
+# stop_tail_close (<name> <ndt's clock before the stop loop> <blind 0|1>)... -- cmd_apps stop's
+# wait, for the apps whose app_stop returned 0. Never changes the stop's exit code.
+#
+# [Co-developed with claude code -- Adam]
+# A record is rewritten only when it is this stop's own: tail=pending, mono_seen not earlier than
+# ndt's clock before the loop, this boot, and the wall pair of the app's `.window`. No such record,
+# or a plane that is not P4: nothing is waited for and nothing is printed. An app whose stop was
+# blind (a channel could not look for its processes) gets tail=open whatever the wait saw.
+stop_tail_close() {
+    local boot name pre bl key t seen ws we b w why its
+    local -a cand=() closed=() open=() kept=()
+    local -A ckey=() cblind=()
+    boot="$(mono_boot_read)"; boot="${boot#* }"
+    while (( $# >= 3 )); do
+        name="$1"; pre="$2"; bl="$3"; shift 3
+        w="$(app_windowclockfile "$name")"
+        [[ -f "$w" && ! -L "$w" ]] || continue
+        key="$(stop_tail_key "$w")"
+        read -r t seen ws we b <<<"$key"
+        [[ "$t" == pending && "$seen" =~ ^[0-9]+(\.[0-9]+)?$ && "$pre" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
+        awk -v s="$seen" -v p="$pre" 'BEGIN { exit !(s >= p) }' || continue
+        [[ "$boot" != - && "$b" == "$boot" ]] || continue
+        w="$(app_window_read "$name")" && [[ "$w" == "$ws $we" ]] || continue
+        cand+=("$name"); ckey["$name"]="$key"; cblind["$name"]="$bl"
+    done
+    (( ${#cand[@]} > 0 )) || return 0
+    [[ "$(live_dataplane_kind)" == p4 ]] || return 0
+    info "waiting at most ${STOP_WAIT_BUDGET} s for the kernel and the proxy to finish the stopped apps' writes"
+    stop_tail_wait "$boot"
+    for name in "${cand[@]}"; do
+        t="$STOP_TAIL"; [[ "${cblind[$name]}" == 1 ]] && t=open
+        if ! stop_tail_rewrite "$name" "${ckey[$name]}" "$STOP_TAIL_END" "$t"; then kept+=("$name")
+        elif [[ "$t" == closed ]]; then closed+=("$name")
+        else open+=("$name"); fi
+    done
+    if (( ${#open[@]} == 0 && ${#closed[@]} == 1 )); then
+        ok "the stopped app's last writes have finished"
+    elif (( ${#open[@]} == 0 && ${#closed[@]} > 1 )); then
+        ok "the stopped apps' last writes have finished"
+    elif (( ${#closed[@]} > 0 )); then
+        ok "the last writes of ${closed[*]} have finished"
+    fi
+    if (( ${#open[@]} > 0 )); then
+        its=their; (( ${#open[@]} == 1 )) && its=its
+        if [[ "$STOP_TAIL" == closed ]]; then
+            # [Co-developed with claude code -- Adam] The wait saw the writes finish; what is not known
+            # is whether these apps were gone.
+            warn "could not tell that ${open[*]} had stopped writing (not every channel could look for $its processes): rules written through the API after this stop read NOT CHECKED until $its next start"
+        else
+            warn "could not see the last writes of ${open[*]} finish ($STOP_TAIL_WHY): rules written through the API after this stop read NOT CHECKED until $its next start"
+        fi
+    fi
+    (( ${#kept[@]} == 0 )) || warn "the clock record of ${kept[*]} could not be rewritten, or changed during the wait, so it was left as it is; a rule written after this stop reads NOT CHECKED, as before"
+    return 0
 }
 
 # flow_table_rows -- flow-entries JSON on stdin, how many rows the WHOLE table holds, or
@@ -13661,8 +13956,8 @@ def _p4_entry_key(d, en):
     return _p4_key("entry", d, en["table"], en.get("priority"), en["match"])
 
 
-P4_TAIL_WHY = ("written after this window closed, and ndt does not yet wait for an app's last"
-               " writes to reach the switches when it stops the app")
+P4_TAIL_WHY = ("written after this window closed, and ndt did not see the app's last writes"
+               " finish")
 
 
 def p4_entry_verdict(en, win, boot):
@@ -15024,19 +15319,29 @@ cmd_apps() {
             # etimes it is combined with (mono_start_of says why).
             RESIDUE_WINDOW_MONO=()
             local awm awe
+            # [Co-developed with claude code -- Adam] wpre: that clock, kept per app for
+            # stop_tail_close; wtail: each app app_stop stopped, its clock and whether a channel was blind.
+            local -A wpre=()
+            local -a wtail=()
             for a in $targets; do
-                awm="$(mono_boot_read)"; awm="${awm%% *}"
+                awm="$(mono_boot_read)"; awm="${awm%% *}"; wpre["$a"]="$awm"
                 awin="$(app_started_at "$a")" && [[ -n "$awin" ]] && RESIDUE_WINDOW["$a"]="$awin"
                 awe="$(app_started_etimes "$a")" && awe="$(mono_start_of "$awm" "$awe")" && RESIDUE_WINDOW_MONO["$a"]="$awe"
             done
             for a in $targets; do
                 app_stop "$a"; arc=$?
                 case "$arc" in
-                    0) n_stopped=$(( n_stopped + 1 )) ;;
+                    0) n_stopped=$(( n_stopped + 1 ))
+                       wtail+=( "$a" "${wpre[$a]}" "$([[ -n "$APP_SURVIVOR_BLIND" ]] && echo 1 || echo 0)" ) ;;
                     2) n_noop=$(( n_noop + 1 )) ;;
                     *) n_fail=$(( n_fail + 1 )) ;;
                 esac
             done
+            # [Co-developed with claude code -- Adam]
+            # On P4, did the stopped apps' last writes finish? Asked once for all of them, after the
+            # loop and before the report, so the report's window covers the wait. Its answer goes
+            # into each app's clock record and never into this command's exit code.
+            (( n_stopped > 0 )) && stop_tail_close "${wtail[@]}"
             # G-12. Printed for EVERY outcome of the loop above, including the "nothing
             # was running" one -- which is the shape the defect was measured in: the app had
             # already been killed by pid, `stop` found nothing to stop, and the rule and the
@@ -16614,6 +16919,12 @@ usage: ndt <command>
                     (a bare 'ndt apps' that is not on a terminal is the same)
                   ndt apps stop: exit 0 at least one was running and is now
                     stopped; 1 one could not be stopped; 2 none of them was running.
+                    On P4, once it has stopped an app, it waits at most ${STOP_WAIT_BUDGET} s
+                    for the kernel and the proxy to finish the stopped apps' writes,
+                    and when it waits it says whether it saw them finish. When the
+                    kernel's flow dispatcher status can be read, such a stop takes at
+                    least ${STOP_WAIT_GAP} s longer, also on an idle fabric. The exit
+                    code does not change. Not yet verified on a live fabric.
                     A program that only has the file of nsr, viz or te open (an
                     editor, a pager) is not the app, for any command. One that is
                     itself a Python or shell program cannot be told apart.
@@ -16691,10 +17002,19 @@ usage: ndt <command>
                     the outcome of its last write is unknown, or an app package or
                     a writer ndt does not know wrote it; it was rewritten in place
                     inside the window (every route an app sets for a host is); it
-                    is an API write after an app's recorded stop: ndt does not yet
-                    wait for an app's last writes to reach the switches, so
-                    after a stop (also the one 'ndt down' does) any later API write
-                    reads NOT CHECKED against that app until its next start. A
+                    is an API write after an app's recorded stop whose last writes
+                    ndt did not see finish (the wait ran out; the kernel or the
+                    proxy did not answer, or gave an answer that could not be used:
+                    an error, a body ndt cannot read, a proxy of another host or
+                    boot, a clock that disagrees with ndt's; the kernel's flow
+                    dispatcher said it was not running; the kernel's process ended
+                    or changed during the wait, or no live kernel was recorded; ndt
+                    could not read its own clock or boot id; a channel could not
+                    look for the app's processes; the clock record changed during
+                    the wait and was left pending; the wait was interrupted), or
+                    after the stop 'ndt down' makes, which does not wait: any later
+                    API write reads NOT CHECKED against that app until its next
+                    start. A
                     window ndt did not record on its own clock is NOT CHECKED, one
                     question and no rule attributed: written by an older ndt, an app
                     that ended by itself or was stopped by the lab helper's own

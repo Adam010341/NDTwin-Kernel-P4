@@ -773,10 +773,17 @@ OVS. A rule is listed as `age=UNKNOWN`, and the row reads `NOT CHECKED`, when:
   a writer `ndt` does not know wrote it;
 - it was rewritten in place inside the window. Every route an app sets for a host is such a rule: it
   replaces the host's bring-up entry;
-- it was written through the API after an app's recorded stop. `ndt` does not yet wait for an app's
-  last writes to reach the switches when it stops the app, so after `ndt apps stop`, and after the stop
-  that `ndt down` makes, a rule anyone writes through the API reads `NOT CHECKED` under that app's window
-  until the app's next start.
+- it was written through the API after an app's recorded stop whose last writes `ndt` did not see
+  finish: the wait of `ndt apps stop` (4.8) ran out; the kernel or the proxy did not answer, or gave an answer that
+  could not be used (an error, a body `ndt` cannot read, a proxy of another host or boot, a clock that
+  disagrees with `ndt`'s); the kernel's flow dispatcher said it was not running; the kernel's process
+  ended or changed during the wait, or no live kernel was recorded; `ndt` could not read its own clock or
+  boot id; a channel could not look for the app's processes; the app's clock record changed during the
+  wait, which leaves it pending; or the wait was interrupted; or after the stop that `ndt down` makes, which does not wait.
+  Then a rule anyone writes through the API reads `NOT CHECKED` under that app's window until the app's
+  next start. When `ndt apps stop` did see the writes finish, a later rule is not listed under that
+  app; what that cannot see is in KNOWN-ISSUES, "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
+  This has not yet been verified on a live fabric.
 
 An app's window is itself `NOT CHECKED` (one unanswered question, and no rule is attributed to it) when
 `ndt` did not record it on the clock the proxy uses: a record written by an older `ndt`, an app that
@@ -984,7 +991,23 @@ picker, answered `3 9`, started `nsr`, said `no app is numbered '9'` and exited 
 fabric: `energy` and `sim`, an app found alive some other way, and a number that names no app placed
 before a good one in the picker's reply.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
-was nothing to stop. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
+was nothing to stop. On P4, once it has stopped an app, `ndt apps stop` waits at most 35 seconds for the
+kernel and the proxy to finish the stopped apps' writes, before its report. It reads the kernel's flow
+dispatcher status (`GET /ndt/get_flow_dispatch_status`) twice, 10 seconds apart, and then the proxy's
+rule clock; when the dispatcher's count of finished writes stayed the same and the proxy has no write in
+progress, it prints `the stopped apps' last writes have finished` (`the stopped app's` for one app), or,
+when only some apps' writes were seen to finish, `the last writes of <apps> have finished`. Otherwise it
+tries again while a whole attempt still fits in the 35 seconds, and then prints `could not see the last
+writes of <apps> finish (<why>)`. It prints the same at once, without trying again, when an answer of the
+kernel or the proxy cannot be used (no answer, an error, a body it cannot read, another kernel, host or
+boot, a clock that disagrees with `ndt`'s), or when the pause between two reads was cut short. For an app one of whose channels could not look for
+its processes it prints `could not tell that <apps> had stopped writing`. It records which in the app's
+clock record (`.test_run/apps/<app>.window.clock`, `tail=closed` or `tail=open`), and the reports above
+read it (4.5); interrupting the wait leaves the records as they were. The recorded window ends when the
+wait ended, so a rule written through the API during the wait is listed under the stopped app, whether the
+window was closed or left open. When the kernel's flow dispatcher status can be read, such a stop takes at
+least 10 seconds longer on P4, also on an idle fabric. The exit code does not change, and
+`ndt down` does not wait. Not yet verified on a live fabric. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
 app and is neither counted nor stopped (one that is itself a Python or shell program is not told apart). If
 `TE_PY` or `NTG_PY` names an interpreter whose file is not called `python...` or `pypy...`, `ndt` recognises
 the app by its log, which it writes to when `ndt apps` started it.
