@@ -196,7 +196,10 @@ repository.
   flow's last such chain while the flow keeps sending, or the path computed from the forwarding
   tables as before. The new `path_source` says which (`observed`, `observed_held`, `computed` or
   `none`), the new `computed_path` always carries the computed path, and `path_unconfirmed_at` now
-  describes `computed_path`. Flows under about 100 packets/s mostly keep their computed path. On a live
+  describes `computed_path`. A held path ends when the flow has not been sampled for 3 s, when another chain is seen, or
+  when one of its links is down or no longer in the topology. With link telemetry, flows under
+  about 100 packets/s mostly keep their computed path; where samples name both ports (OVS,
+  cooperative telemetry) a small flow is observed more often, which has not been measured. On a live
   fabric on 2026-12-09 a flow that a rule moved to another spine was still drawn on its old path for
   the rest of its life, about 39 s, while the links' flow sets showed the move within a second. This
   change has not been run on a live fabric, and it has not been verified for a P4 program driven by
