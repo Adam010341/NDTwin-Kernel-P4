@@ -190,13 +190,13 @@ each_mutation() {
         'test_route_flow_writes_the_network_and_its_length'
 
     "$m" "9. an install writes /32 whatever the prefix" "$TOPO" \
-        '                lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port),' \
-        '                lambda: client.insert_ipv4_route(address, 32, next_hop_mac, out_port),' \
+        '                lambda: client.insert_ipv4_route(address, prefix_len, next_hop_mac, out_port,' \
+        '                lambda: client.insert_ipv4_route(address, 32, next_hop_mac, out_port,' \
         'test_add_delete_and_modify_of_a_prefix'
 
     "$m" "10. a modify writes /32 whatever the prefix" "$TOPO" \
-        'lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port),' \
-        'lambda: client.modify_ipv4_route(address, 32, next_hop_mac, out_port),' \
+        'lambda: client.modify_ipv4_route(address, prefix_len, next_hop_mac, out_port,' \
+        'lambda: client.modify_ipv4_route(address, 32, next_hop_mac, out_port,' \
         'test_modify_moves_the_prefix_and_its_record'
 
     "$m" "11. a delete removes the /32 of the network address" "$TOPO" \

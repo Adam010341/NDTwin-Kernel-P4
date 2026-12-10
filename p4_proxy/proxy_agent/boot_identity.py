@@ -60,6 +60,12 @@ BOOT_ID: str = uuid.uuid4().hex
 #: boundary -- a monotonic value from another process means nothing here.
 BOOT_AT: float = time.time()
 
+#: CLOCK_MONOTONIC at import. [Co-developed with claude code -- Adam] For GET /p4/rule_clock,
+#: whose times are CLOCK_MONOTONIC readings: on Linux that clock is one per host boot, shared by
+#: every process on the host, so a reader on the same host and boot (the route's `host_boot_id`)
+#: can compare it with its own readings. Rule stamps taken before this instant cannot exist.
+BOOT_MONO: float = time.monotonic()
+
 
 def new_table_generation() -> str:
     """

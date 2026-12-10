@@ -112,6 +112,16 @@ repository.
   `--role-ipv4-route`, giving `next_id=`, `next_table=` and `next_match_field=`, and the twin
   computes flow paths through them. NDTwin only reads such tables; a route it cannot follow is
   left out and counted in `flow_stats.unrendered_entries`. See the P4 app guide, section 5. (#140)
+- **`GET /p4/rule_clock`**: for every table entry on every switch, when the proxy first wrote it
+  (what `duration_sec` counts from), when a later write last landed on it, or may have landed, and
+  who wrote the content (`api`, `control_plane`, `package`, or null when that write's outcome is
+  unknown), with the host's boot id and how many API writes are in flight. On NDTwin's P4 pipeline
+  an app's route for a host replaces the host's bring-up entry in place and keeps its first age, so
+  `duration_sec` alone cannot show that an app changed it. The existing routes answer as before,
+  except that a rule-clock read refreshes `rules_total` on `GET /p4/switch_state` and takes one of
+  the four read slots per switch that `GET /p4/table_entry` also uses. Nothing `ndt` prints
+  changes. Not yet run on a live fabric. See the API reference, "When each rule was last
+  written". (#205)
 
 #### `ndt` commands
 

@@ -172,11 +172,11 @@ class InMemoryFiveTupleClient:
         self.rule_install_times = RuleInstallTimes()
         self.rules = {}      # (sorted key items, P4 priority) -> output port
 
-    def insert_5tuple_rule(self, keys, priority, mac, port):
+    def insert_5tuple_rule(self, keys, priority, mac, port, *, writer):
         self.rules[(tuple(sorted(keys.items())), priority)] = port
         return True
 
-    def modify_5tuple_rule(self, keys, priority, mac, port):
+    def modify_5tuple_rule(self, keys, priority, mac, port, *, writer):
         # What the switch answers: NOT_FOUND (False) unless the P4 priority is the stored one.
         key = (tuple(sorted(keys.items())), priority)
         if key not in self.rules:
@@ -260,7 +260,7 @@ class AFiveTupleRuleIsReadBackAtTheInstalledPriorityTest(unittest.TestCase):
             with self.subTest(priority=priority):
                 self.client.rules.clear()
                 self.client.insert_5tuple_rule({"hdr.ipv4.dstAddr": "10.0.0.1"},
-                                               tm.p4_priority(priority), None, 1)
+                                               tm.p4_priority(priority), None, 1, writer="api")
                 self.assertEqual(self.shown_priorities(), [priority])
 
     def test_a_destination_only_route_is_not_shifted(self):

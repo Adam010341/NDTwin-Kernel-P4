@@ -154,7 +154,7 @@ class FakeClient:
         self.multicast_groups.append((group_id, list(replicas or []), op))
         return self.multicast_ok
 
-    def write_table_entry(self, spec, op="insert"):
+    def write_table_entry(self, spec, op="insert", *, writer):
         self.events.append("table_entry")
         self.written.append((spec, op))
         if self.entry_errors:
@@ -1555,7 +1555,7 @@ class StartupRefusedSwitchGetsNoRoutesTest(unittest.TestCase):
                 self.routes = []
                 self.route_binding = bound("ndtwin")
 
-            def insert_ipv4_route(self, dst_ip, prefix_len, mac, port):
+            def insert_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
                 self.routes.append(dst_ip)
                 return True
 

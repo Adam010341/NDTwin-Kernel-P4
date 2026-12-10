@@ -680,7 +680,7 @@ class AFakeSwitch:
         self.key = key
         self.calls = []
 
-    def write_table_entry(self, spec, op):
+    def write_table_entry(self, spec, op, *, writer):
         self.calls.append((op, spec))
         if self.error is not None:
             raise self.error
@@ -735,7 +735,7 @@ class TheOrderOfTheWriteTest(TempDirCase):
         # A default entry's insert goes out as a modify (write_table_entry says so in `written`),
         # and the fold's default rule and the replay both read `op` as what happened.
         class Substituting(AFakeSwitch):
-            def write_table_entry(self, spec, op):
+            def write_table_entry(self, spec, op, *, writer):
                 return {"op": "modify", "entry_key": self.key}
         journals = self.journals()
         journals.write_and_journal(lambda: Substituting(), 1, {"table": "t"}, "insert")
@@ -858,7 +858,7 @@ class TheLockTest(TempDirCase):
         a_started = threading.Event()
 
         class Switch:
-            def write_table_entry(self, spec, op):
+            def write_table_entry(self, spec, op, *, writer):
                 log.append(f"write {spec['id']}")
                 if spec["id"] == "B":
                     b_arrived.set()
@@ -1486,7 +1486,7 @@ class ABlockingSwitch(AFakeSwitch):
         self.entered = threading.Event()
         self.release = threading.Event()
 
-    def write_table_entry(self, spec, op):
+    def write_table_entry(self, spec, op, *, writer):
         self.calls.append((op, spec))
         self.entered.set()
         self.release.wait(5)
@@ -1575,9 +1575,9 @@ class The503ComesBeforeAnyRefusalTest(TempDirCase):
         calls = []
         original = client.write_table_entry
 
-        def spy(spec, op="insert", source=None):
+        def spy(spec, op="insert", source=None, *, writer):
             calls.append(op)
-            return original(spec, op, source)
+            return original(spec, op, source, writer=writer)
         client.write_table_entry = spy
         return client, stub, calls
 
@@ -1818,10 +1818,10 @@ class TheWriterKeepsTheTwoApartTest(unittest.TestCase):
         client = a_client()
         table = "MyIngress.ipv4_lpm"
         client.write_table_entry({"table": table, "match": {}, "default_action": True,
-                                  **self.ACTION}, "insert")
-        client.write_table_entry({"table": table, "match": {}, **self.ACTION}, "insert")
+                                  **self.ACTION}, "insert", writer="api")
+        client.write_table_entry({"table": table, "match": {}, **self.ACTION}, "insert", writer="api")
         self.assertIsNotNone(client.rule_install_times.age_seconds(1, table, 0, {}, True))
-        client.write_table_entry({"table": table, "match": {}}, "delete")
+        client.write_table_entry({"table": table, "match": {}}, "delete", writer="api")
         self.assertIsNone(client.rule_install_times.age_seconds(1, table, 0, {}, False),
                           "the catch-all is gone")
         self.assertIsNotNone(client.rule_install_times.age_seconds(1, table, 0, {}, True),
@@ -1831,16 +1831,16 @@ class TheWriterKeepsTheTwoApartTest(unittest.TestCase):
         client = a_client()
         table = "MyIngress.ipv4_lpm"
         client.write_table_entry({"table": table, "match": {}, "default_action": True,
-                                  **self.ACTION}, "insert")
-        client.write_table_entry({"table": table, "match": {}, **self.ACTION}, "insert")
+                                  **self.ACTION}, "insert", writer="api")
+        client.write_table_entry({"table": table, "match": {}, **self.ACTION}, "insert", writer="api")
         client.write_table_entry({"table": table, "match": {}, "default_action": True},
-                                 "delete")
+                                 "delete", writer="api")
         self.assertIsNone(client.rule_install_times.age_seconds(1, table, 0, {}, True))
         self.assertIsNotNone(client.rule_install_times.age_seconds(1, table, 0, {}, False))
 
     def test_what_the_writer_returns_is_the_key_the_install_times_use(self):
         client = a_client()
-        written = client.write_table_entry(dict(AN_LPM_ENTRY, dpid=None), "insert")
+        written = client.write_table_entry(dict(AN_LPM_ENTRY, dpid=None), "insert", writer="api")
         self.assertEqual(written["entry_key"][:3], ("1", "MyIngress.ipv4_lpm", 0))
 
     def test_a_spec_that_does_not_build_has_no_key_and_raises_nothing(self):
@@ -1850,7 +1850,7 @@ class TheWriterKeepsTheTwoApartTest(unittest.TestCase):
         client = a_client()
         spec = {k: v for k, v in AN_LPM_ENTRY.items() if k != "dpid"}
         self.assertEqual(client.table_entry_key(spec),
-                         client.write_table_entry(spec, "insert")["entry_key"])
+                         client.write_table_entry(spec, "insert", writer="api")["entry_key"])
 
     def test_and_so_does_a_ternary_spec_with_its_priority(self):
         # The priority is part of the key on both paths.
@@ -1860,7 +1860,7 @@ class TheWriterKeepsTheTwoApartTest(unittest.TestCase):
                 "action_name": "MyIngress.ipv4_forward",
                 "action_params": {"dstAddr": "08:00:00:00:01:11", "port": 1}}
         key = client.table_entry_key(spec)
-        self.assertEqual(key, client.write_table_entry(spec, "insert")["entry_key"])
+        self.assertEqual(key, client.write_table_entry(spec, "insert", writer="api")["entry_key"])
         self.assertEqual(key[2], 10)
 
     def test_and_so_does_a_default_entry_spec(self):
@@ -1868,7 +1868,7 @@ class TheWriterKeepsTheTwoApartTest(unittest.TestCase):
         spec = {"table": "MyIngress.ipv4_lpm", "match": {}, "default_action": True,
                 **self.ACTION}
         self.assertEqual(client.table_entry_key(spec),
-                         client.write_table_entry(spec, "insert")["entry_key"])
+                         client.write_table_entry(spec, "insert", writer="api")["entry_key"])
         self.assertEqual(client.table_entry_key(spec)[2], "default")
 
 

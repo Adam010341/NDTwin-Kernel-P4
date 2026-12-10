@@ -19,7 +19,7 @@ client = P4RuntimeClient(
     1, f'localhost:{grpc_port(1)}',
     os.path.join(P4_PROXY, 'p4_src', 'build', 'ndtwin_switch.p4info.txt'))
 try:
-    client.modify_ipv4_route("10.0.0.2", 32, "00:00:00:00:00:02", 1000)
+    client.modify_ipv4_route("10.0.0.2", 32, "00:00:00:00:00:02", 1000, writer="api")
     print("Success")
 except Exception as e:
     print("Exception:", e)

@@ -258,7 +258,7 @@ class AFiveTupleRowIsRenderedAtTheOpenFlowPriorityTest(unittest.TestCase):
         clock = FakeClock()
         times = RuleInstallTimes(monotonic=clock, wall=FakeClock(1_700_000_000.0))
         entry = a_ternary_rule(priority=101)
-        times.record(1, entry["table"], entry["priority"], entry["match"])
+        times.record(1, entry["table"], entry["priority"], entry["match"], writer="api")
         clock.advance(9)
         flow = self.flows([entry], install_times=times)[0]
         self.assertEqual((flow["priority"], flow["duration_sec"]), (100, 9))
@@ -404,7 +404,7 @@ class DurationComesFromTheProxysOwnRecordTest(unittest.TestCase):
         return rf.render_flow_stats(1, entries, install_times=self.times)["1"]
 
     def record(self, entry, dpid=1):
-        self.times.record(dpid, entry["table"], entry["priority"], entry["match"])
+        self.times.record(dpid, entry["table"], entry["priority"], entry["match"], writer="api")
 
     def test_a_rule_this_proxy_installed_reports_how_long_ago(self):
         entry = an_lpm_route()

@@ -652,7 +652,7 @@ class FailoverTest(WatchdogTestBase):
         def __init__(self):
             self.routes = {}
 
-        def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port):
+        def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port, *, writer):
             self.routes[dst_ip] = port
             return True
 
@@ -1060,7 +1060,7 @@ class RestRouteChangesUpdateInstalledRoutesTest(WatchdogTestBase):
             self.deleted = []
             self.modified = []
 
-        def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port):
+        def insert_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port, *, writer):
             self.inserted.append((dst_ip, port))
             return self.insert_result
 
@@ -1068,7 +1068,7 @@ class RestRouteChangesUpdateInstalledRoutesTest(WatchdogTestBase):
             self.deleted.append(dst_ip)
             return self.delete_result
 
-        def modify_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port):
+        def modify_ipv4_route(self, dst_ip, prefix_len, next_hop_mac, port, *, writer):
             self.modified.append((dst_ip, port))
             return self.modify_result
 

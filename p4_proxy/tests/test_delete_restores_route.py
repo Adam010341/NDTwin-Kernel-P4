@@ -65,7 +65,7 @@ class RecordingClient:
         self.verdict = verdict
         self.calls = []
 
-    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port):
+    def insert_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
         self.calls.append(("lpm_insert", dst_ip, prefix_len, port))
         return self.verdict
 
@@ -73,15 +73,15 @@ class RecordingClient:
         self.calls.append(("lpm_delete", dst_ip, prefix_len))
         return self.verdict
 
-    def modify_ipv4_route(self, dst_ip, prefix_len, mac, port):
+    def modify_ipv4_route(self, dst_ip, prefix_len, mac, port, *, writer):
         self.calls.append(("lpm_modify", dst_ip, prefix_len, port))
         return self.verdict
 
-    def insert_5tuple_rule(self, keys, priority, mac, port):
+    def insert_5tuple_rule(self, keys, priority, mac, port, *, writer):
         self.calls.append(("5t_insert", dict(keys), priority, port))
         return self.verdict
 
-    def modify_5tuple_rule(self, keys, priority, mac, port):
+    def modify_5tuple_rule(self, keys, priority, mac, port, *, writer):
         self.calls.append(("5t_modify", dict(keys), priority, port))
         return self.verdict
 
