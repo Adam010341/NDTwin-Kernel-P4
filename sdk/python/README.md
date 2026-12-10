@@ -78,8 +78,10 @@ app called `k.plan_routes_off(4, "MyIngress.ipv4_lpm")` and wrote the plan with 
 It planned s1's route to h4 and s2's route to h2 over s3, as above. Four ping streams running
 through a 10 s link cut and a power cycle of s4 lost no packet; the same run without the move lost
 about a quarter of the packets of the two streams that cross s4. After the app wrote `plan.old`
-back, the tables read the same as before. `move_routes_off` itself has not been run on a live
-fabric.
+back, the tables read the same as before. `move_routes_off` itself was run on a live fabric on
+2026-12-10, twice, on a bmv2 fabric running the `basic` program: with four ping streams running,
+`k.move_routes_off(4, "MyIngress.ipv4_lpm")` moved routes on s1 and s2, `k.power_off(4)` then
+turned s4 off, and no stream lost a packet.
 
 ## Moving the routes off a switch
 
@@ -612,7 +614,7 @@ declared link and no netem. A link left declared down by an app killed with `kil
 by the next run of the app's `k.link_down` (`Refused`, naming `k.restore_link`), and the loop under
 "What a killed app or a restarted kernel leaves behind" below then withdrew it with
 `k.restore_link` and removed both netems. None of this has been run on an OVS fabric; see "P4 and
-OVS fabrics" below for what is not measured on bmv2. The refusal for a link whose two switches
+OVS fabrics" below for what was measured on bmv2. The refusal for a link whose two switches
 have another link between them has not been run against a kernel that holds such a topology: what
 the kernel keeps of two cables was read from its code.
 
@@ -749,8 +751,11 @@ its deployment mode, and a Mininet fabric, OVS (`ndt up`) or bmv2 (`ndt up p4`),
 interfaces `<bridge>-eth<port>` from its topology file. A cut was measured on the OVS fabric
 (§2b: LLDP stops crossing the link and the controller reports it down). On bmv2, runs of
 2026-11-29 showed the netem on both ends and the link declared down in the twin. Cuts of 10 s were
-run; whether bmv2 stops forwarding on the cut interfaces as OVS does was not told apart from the
-effect of a switch power-off, and what the P4 proxy reports for a longer cut was not run. Outside
+run then. On 2026-12-10 (`ndt up p4 4`, twice) both of s1's links to other switches were cut
+through §2b for 30 s with no power-off: the two ping streams that crossed them lost about 46 % of
+their packets over the 60 s run, the two that did not lost none, a §1 report for a cut link was on
+record by 25 s, the links read `declared` down for the whole cut, and both read
+up as soon as §2c withdrew them, with no netem left. Outside
 Mininet nothing is cut (`on_wire` `False`).
 The kernel does not check the lock (`k.lock`) on these routes.
 
