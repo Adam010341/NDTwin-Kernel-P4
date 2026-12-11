@@ -455,7 +455,7 @@ repository.
   note that it had not been run; what it did not cover is still said to be not run.
   `doc/KNOWN-ISSUES.md` F-18 adds a power-off made 95 seconds after `ndt up` returned, measured on
   2026-12-11 and 2026-12-12: the switch's links to other switches read down after 11.1 seconds with
-  `"declared"`, and its link to its host after 51.3 seconds with `"switch-unreachable"`. (#N)
+  `"declared"`, and its link to its host after 51.3 seconds with `"switch-unreachable"`. (#214)
 
 ### Fixed
 
