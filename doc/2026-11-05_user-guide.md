@@ -783,7 +783,12 @@ OVS. A rule is listed as `age=UNKNOWN`, and the row reads `NOT CHECKED`, when:
   Then a rule anyone writes through the API reads `NOT CHECKED` under that app's window until the app's
   next start. When `ndt apps stop` did see the writes finish, a later rule is not listed under that
   app; what that cannot see is in KNOWN-ISSUES, "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
-  This has not yet been verified on a live fabric.
+  On a live fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each, with `te`), a route written
+  through the API after a stop that saw the writes finish was not listed under `te`, and one written
+  after a stop that could not see them finish (a loop of writes through the kernel ran across it)
+  was listed as `age=UNKNOWN (P4: written after this window closed, and ndt did not see the app's
+  last writes finish)`, and `ndt apps orphans` exited 5. Not verified on a live fabric: the stop
+  that `ndt down` makes, and that a new start of the app ends this.
 
 An app's window is itself `NOT CHECKED` (one unanswered question, and no rule is attributed to it) when
 `ndt` did not record it on the clock the proxy uses: a record written by an older `ndt`, an app that
@@ -795,8 +800,16 @@ compared with the proxy's times: no rule written through the API is listed under
 proxy cannot date (no write time, an unknown outcome, an app package's) still reads `age=UNKNOWN` there. The report may also print `P4:` notes where the kernel's table
 differs from the proxy's read or is stale; they are not counted. On P4 these reports read every
 switch's tables through the proxy, so one can take up to 15 seconds when the proxy is slow to answer.
-With no app window, nothing is asked and the row is `none`, as on OVS. This has not yet been verified
-on a live fabric.
+With no app window, nothing is asked and the row is `none`, as on OVS. On a live fabric on 2026-12-11
+(bmv2, `ndt up p4 4`, once each): a route written through the API inside `te`'s window was listed
+with its age (`installed 55s ago` in an `ndt apps orphans` run 54 s after the window closed, which
+exited 4), and no bring-up route was listed; and a host route written back unchanged through the
+kernel (`POST /ndt/modify_flow_entry`) while `nsr` and `te` ran was listed under both windows as
+`age=UNKNOWN (P4: rewritten in place inside this window; its first write does not date what it holds
+now)`, `ndt apps orphans` counted it once (`1 rule(s) that could not be dated`) and exited 5, and
+`ndt status --check` read `NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable`.
+The other cases of this section, among them a fabric with nothing written in an app's window reading
+`none`, have not been verified on a live fabric.
 
 A pidfile in `.test_run/pids/` whose process is gone is marked STALE; `ndt down` removes it.
 For the stack's own files (kernel, proxy, Ryu), a live pid that started after the pidfile was written is a recycled number and is stale at once, without asking the process group.
@@ -1009,7 +1022,18 @@ read it (4.5); interrupting the wait leaves the records as they were. The record
 wait ended, so a rule written through the API during the wait is listed under the stopped app, whether the
 window was closed or left open. When the kernel's flow dispatcher status can be read, such a stop takes at
 least 10 seconds longer on P4, also on an idle fabric. The exit code does not change, and
-`ndt down` does not wait. Not yet verified on a live fabric. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
+`ndt down` does not wait. On a live fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each, with `te`):
+on an idle fabric `ndt apps stop te` waited 10.3 s, printed `the stopped app's last writes have
+finished`, recorded `tail=closed` and exited 0; with a loop of writes through the kernel running
+across the stop it printed `could not see the last writes of te finish (the kernel's flow dispatcher
+was still sending writes when the 35 s ran out)`; with a delete held by a stopped switch,
+`could not see the last writes of te finish (the proxy still had 1 write(s) in progress when the 35 s
+ran out)`; with the kernel's process ended during the wait, `could not see the last writes of te
+finish (the kernel did not answer for its flow dispatcher)`; each of these three recorded `tail=open`
+and exited 0; and Ctrl-C during the wait ended it with exit 130 and left the clock record
+`tail=pending`, with no temporary file beside it. Not verified on a live fabric: that a rule written
+through the API during the wait is listed under the stopped app, that `ndt down` does not wait, and
+the stop of `energy` and `sim`. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
 app and is neither counted nor stopped (one that is itself a Python or shell program is not told apart). If
 `TE_PY` or `NTG_PY` names an interpreter whose file is not called `python...` or `pypy...`, `ndt` recognises
 the app by its log, which it writes to when `ndt apps` started it.
@@ -1063,7 +1087,7 @@ network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothin
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper
 started an app, because it runs as root and `/proc/<pid>/fd` is unreadable); 4 processes clean but a
 rule or lock is still there; 5 processes clean and the rules-in-window could not be checked (on P4,
-the cases section 4.5 lists; not yet verified on a live fabric). The
+the cases section 4.5 lists; section 4.5 says which were run on a live fabric). The
 process answer wins whenever it is non-zero. Do not read this rc as a gate: read the report through
 `tools/test_workflow/orphans_verdict.sh`
 (`ndt apps orphans > r.log 2>&1; bash tools/test_workflow/orphans_verdict.sh r.log $?`), which prints

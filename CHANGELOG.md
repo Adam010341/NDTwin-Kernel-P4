@@ -208,9 +208,16 @@ repository.
   switches mostly keep their computed path; where samples name both ports (OVS, cooperative
   telemetry) a small flow is observed more often, which has not been measured. On a live
   fabric on 2026-12-09 a flow that a rule moved to another spine was still drawn on its old path for
-  the rest of its life, about 39 s, while the links' flow sets showed the move within a second. This
-  change has not been run on a live fabric, and it has not been verified for a P4 program driven by
-  its own controller. (#209)
+  the rest of its life, about 39 s, while the links' flow sets showed the move within a second. Run
+  on a live fabric on 2026-12-11 (bmv2, `ndt up p4 --app` with the tutorials' `basic` exercise, link
+  telemetry, once): a UDP flow of 1,586 packets/s moved to the other spine by `k.move_routes_off`
+  read the new route as `observed` in every poll from 3.09 s after the move and in none before its
+  first packet there, while `computed_path` followed 11.4 s after the move; a flow that was not moved
+  read `observed` in 73 of 73 polls; an 8-second netem loss on the moved flow's new link kept its
+  chain as `observed_held`; and a failure declared on a link both flows crossed turned them from
+  `observed` to `computed` 1.4 s later, and back 1.1 s after the recovery. It has not been verified
+  on a live fabric with cooperative telemetry, on OVS, for a link that is neither enabled nor up,
+  or for a P4 program driven by its own controller. (#209)
 
 #### P4 proxy
 
@@ -271,9 +278,17 @@ repository.
   recorded stop whose last writes `ndt` did not see finish (after `ndt apps stop`, see the next entry,
   or after the stop `ndt down` makes, until that app's next start). A window recorded by an older `ndt`, or
   of an app that ended by itself, is NOT CHECKED. `ndt apps stop` also records each stop's window on
-  the monotonic clock, in `.test_run/apps/<app>.window.clock`. Reports on OVS are unchanged. Not yet
-  verified on a live fabric. See the user guide, section 4.5, and KNOWN-ISSUES, "On P4, `ndt` cannot
-  date some rules". (#208)
+  the monotonic clock, in `.test_run/apps/<app>.window.clock`. Reports on OVS are unchanged. Run on a
+  live fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each): a route written through the API just
+  before `ndt apps stop te` was listed with its age, by the stop and by a later `ndt apps orphans`
+  (exit 4), and no bring-up route was listed; a host route written back through the kernel while
+  `nsr` and `te` ran was listed under both windows as rewritten in place, counted once, and made
+  `ndt status --check` read `NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable`;
+  and a route written through the API after a stop that did not see the last writes finish read
+  `age=UNKNOWN` (exit 5). Not verified on a live fabric: a fabric with nothing written in an app's
+  window reading `none`, `ndt apps <app>` removing the clock record, the stop `ndt down` makes, and
+  the other cases. See the user guide, section 4.5, and KNOWN-ISSUES, "On P4, `ndt` cannot date
+  some rules". (#208)
 - On P4, once `ndt apps stop` has stopped an app, it waits at most 35 s for the kernel's flow
   dispatcher and the proxy to finish the stopped apps' writes, says when it waits whether it saw them
   finish, and records `tail=closed` or `tail=open` in each stopped app's `.window.clock`. A rule written
@@ -285,8 +300,16 @@ repository.
   its own clock or boot id; a channel could not look for the app's processes; the app's clock record
   changed during the wait (it is left pending); or the wait was interrupted. When the kernel's flow
   dispatcher status can be read, such a stop takes at least 10 s longer on P4, also on an idle fabric;
-  its exit code does not change, OVS output does not change, and `ndt down` does not wait. Not yet
-  verified on a live fabric. See the user guide, section 4.8, and KNOWN-ISSUES,
+  its exit code does not change, OVS output does not change, and `ndt down` does not wait. Run on a
+  live fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each, with `te`): on an idle fabric the stop
+  waited 10.3 s, printed `the stopped app's last writes have finished` and recorded `tail=closed`,
+  and a route written through the API after it was not listed under `te`; it recorded `tail=open`
+  and printed why when a loop of writes through the kernel ran across the stop, when a delete was
+  held by a stopped switch, and when the kernel's process was ended during the wait; Ctrl-C during
+  the wait left the clock record `tail=pending`; and each stop that ran to its end exited 0. Not
+  verified on a live fabric: a rule written through the API during the wait being listed under the
+  stopped app, `ndt down` not waiting, and the stop of `energy` and `sim`. See the user guide,
+  section 4.8, and KNOWN-ISSUES,
   "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
   (#210)
 
@@ -398,6 +421,10 @@ repository.
   and `te` apps, showed, in place of the notes that it had not been run; what it did not cover is
   still said to be not run. F-18 no longer says that a powered-off switch's links to other switches
   read `"declared"` whatever the polls: in one of three runs they read `"switch-unreachable"`. (#211)
+- The user guide's sections 4.5 and 4.8, the API reference's section on `path`, `path_source` and
+  `computed_path`, `doc/FIXED-ISSUES.md` G-13, `doc/KNOWN-ISSUES.md` and the entries for #208, #209
+  and #210 now state what a live run on 2026-12-11 on bmv2 showed, in place of the notes that they
+  had not been run; what it did not cover is still said to be not run. (#N)
 
 ### Fixed
 
