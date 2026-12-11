@@ -799,6 +799,27 @@ m=$(mutant md13 "$NDT" \
 report 'MD13: check calls the CPU answer a made-up constant again' "$m" \
        'the CPU line says the endpoint answers -1'
 
+# --- what the help says was run on a live fabric -------------------------------------------------
+
+# [Co-developed with claude code -- Adam]
+# ML1 and ML2 put back the note each help passage carried before the user guide recorded live runs
+# of what it describes; each must turn the cell that says the note is gone red.
+m=$(mutant ml1 "$NDT" \
+    '                    code does not change. Run on a live fabric with te, not with
+                    energy or sim (user guide, section 4.8).' \
+    '                    code does not change. Not yet verified on a live fabric.')
+report 'ML1: the apps stop help says its wait was not run live again' "$m" \
+       '🔴 apps stop: the help no longer says its wait was not run live'
+
+m=$(mutant ml2 "$NDT" \
+    '                    or has no boot id. With no app window nothing is asked. The user
+                    guide, section 4.5, says which of these were run on a live
+                    fabric.' \
+    '                    or has no boot id. With no app window nothing is asked. Not yet
+                    verified on a live fabric.')
+report 'ML2: the window dating help says none of it was run live again' "$m" \
+       '🔴 window dating: the help no longer says none of it was run live'
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then

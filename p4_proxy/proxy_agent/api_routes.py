@@ -2437,7 +2437,8 @@ async def rule_clock():
     never on the event loop, after taking one of the switch's read slots (shared with
     GET /p4/table_entry). A switch with no client, whose slots stayed taken for TABLE_READ_WAIT_S
     ("switch busy"), or whose read failed answers `read_ok: false` with `read_error`; the others
-    still answer. 503 when the proxy has no topology yet. Not yet run on a live fabric.
+    still answer. 503 when the proxy has no topology yet. Run on a live fabric on 2026-12-10
+    for the cases doc/2026-01-02_ndt_api.md lists; the others only in unit tests.
     """
     if topology is None:
         raise HTTPException(status_code=503, detail="proxy has no topology yet")

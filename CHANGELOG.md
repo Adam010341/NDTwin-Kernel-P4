@@ -326,6 +326,11 @@ repository.
   section 4.8, and KNOWN-ISSUES,
   "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
   (#210)
+- `ndt help` no longer says the wait of `ndt apps stop` and the dating of rules against an app's
+  window were not verified on a live fabric: the first says it was run with `te`, not with `energy`
+  or `sim`, and points at the user guide, section 4.8; the second points at section 4.5 for which
+  cases were run. The description of `GET /p4/rule_clock` now points at the API document for the
+  cases run on a live fabric. (#N)
 
 #### Examples
 

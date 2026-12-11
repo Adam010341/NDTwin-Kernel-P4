@@ -16924,7 +16924,8 @@ usage: ndt <command>
                     and when it waits it says whether it saw them finish. When the
                     kernel's flow dispatcher status can be read, such a stop takes at
                     least ${STOP_WAIT_GAP} s longer, also on an idle fabric. The exit
-                    code does not change. Not yet verified on a live fabric.
+                    code does not change. Run on a live fabric with te, not with
+                    energy or sim (user guide, section 4.8).
                     A program that only has the file of nsr, viz or te open (an
                     editor, a pager) is not the app, for any command. One that is
                     itself a Python or shell program cannot be told apart.
@@ -17020,8 +17021,9 @@ usage: ndt <command>
                     that ended by itself or was stopped by the lab helper's own
                     command after ndt started it, a start read from a file time, or
                     a clock record that does not match the window, cannot be read,
-                    or has no boot id. With no app window nothing is asked. Not yet
-                    verified on a live fabric.
+                    or has no boot id. With no app window nothing is asked. The user
+                    guide, section 4.5, says which of these were run on a live
+                    fabric.
                   ndt apps trim [names|all]  -- bound a running app's log
                     (viz wrote 875 MB in 1h54m; the app keeps running)
   ntg [cli|custom_command]  which prompt the topology hands control to
