@@ -297,6 +297,10 @@ report "M12: the rc 3 gloss is reworded and no longer says nothing was measured"
 M=$(manual_mutant m13 'every port in the table of `tools/test_workflow/ports.sh`; `ndt help` prints'$'\x1f''every port in the table of `tools/test_workflow/ports.sh` (9 rules, 27 ports); `ndt help` prints')
 report "M13: the guide types the port table's size again" "$TEST" "$M" "case 15 the guide does not type the port table's size or its port list"
 
+# --- M13b: the same size typed in the help's own form -----------------------------------------------
+M=$(manual_mutant m13b 'every port in the table of `tools/test_workflow/ports.sh`; `ndt help` prints'$'\x1f''every port in the table of `tools/test_workflow/ports.sh` (9 rule(s), 27 port(s)); `ndt help` prints')
+report "M13b: the guide types the port table's size in the help's own form" "$TEST" "$M" "case 15 the guide does not type the port table's size or its port list"
+
 # --- M14: a bare ifconfig grant comes back ------------------------------------------------------------
 M=$(manual_mutant m14 'NOPASSWD: /usr/sbin/ifconfig s[0-9]*-eth[0-9]* up, '$'\x1f''NOPASSWD: /usr/sbin/ifconfig, /usr/sbin/ifconfig s[0-9]*-eth[0-9]* up, ')
 report "M14: the guide grants a bare ifconfig again" "$TEST" "$M" "case 16 no sudoers entry in the guide grants sed, exportfs, a bare tc or a bare ifconfig"

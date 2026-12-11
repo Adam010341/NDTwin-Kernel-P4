@@ -181,8 +181,10 @@ check "case 13 the restore criterion reads orphans_verdict.sh's VERDICT, not a r
 # from the file itself, so that they cannot go stale. A copy typed into the guide is the same
 # artefact one edit later (the help says so, under `down --deep`), and nothing guards it. The guide
 # therefore points at the help; this case fails if a typed count or the typed list comes back.
+# The guide also quotes `ndt` lines that count rules of other kinds ("1 rule(s) that could not be
+# dated"), so only the port table's own form, a rule count followed by a port count, is refused.
 check "case 15 the guide does not type the port table's size or its port list" \
-      0 "$(grep -cE '[0-9]+ rules?,? [0-9]+ ports?|[0-9]+ rule\(s\)|8000/8080/8081' "$MANUAL")"
+      0 "$(grep -cE '[0-9]+ rules?,? [0-9]+ ports?|[0-9]+ rule\(s\),? [0-9]+ port\(s\)|8000/8080/8081' "$MANUAL")"
 
 # --- case 16: the guide's sudoers lines never grant a root-equivalent program unrestricted -------------
 # `sed` (its `e` command, or -i on any file), `exportfs` (any directory, no_root_squash), a bare `tc`
