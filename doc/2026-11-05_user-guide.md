@@ -803,7 +803,7 @@ switch's tables through the proxy, so one can take up to 15 seconds when the pro
 With no app window, nothing is asked and the row is `none`, as on OVS. On a live fabric on 2026-12-11
 (bmv2, `ndt up p4 4`, once each): a route written through the API inside `te`'s window was listed
 with its age (`installed 55s ago` in an `ndt apps orphans` run 54 s after the window closed, which
-exited 4), and no bring-up route was listed; and a host route written back unchanged through the
+exited 4), and no bring-up route (all written before the window opened) was listed; and a host route written back unchanged through the
 kernel (`POST /ndt/modify_flow_entry`) while `nsr` and `te` ran was listed under both windows as
 `age=UNKNOWN (P4: rewritten in place inside this window; its first write does not date what it holds
 now)`, `ndt apps orphans` counted it once (`1 rule(s) that could not be dated`) and exited 5, and

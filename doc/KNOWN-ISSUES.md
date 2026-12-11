@@ -1005,8 +1005,10 @@ its reason, and the `rules-in-window` row prints `NOT CHECKED`, which is not "cl
   start. Of these, the wait running out while the kernel's flow dispatcher was still sending writes
   or while the proxy still had a write in progress, the kernel's process ending during the wait
   (`ndt` said the kernel did not answer), and the wait interrupted with Ctrl-C were run on a live
-  fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each; the user guide, section 4.8, gives what was
-  printed); the others, and the stop `ndt down` makes, have not been verified on a live fabric.
+  fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each): the stop recorded `tail=open` for the first
+  three and left `tail=pending` after Ctrl-C (the user guide, section 4.8, gives what it printed),
+  and a route written through the API after the first read `NOT CHECKED`; the others, and the stop
+  `ndt down` makes, have not been verified on a live fabric.
   When the stop did see the writes finish, a later rule is not listed under that app, and the entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it"
   (under P4 and bmv2) lists what that cannot see.
 
