@@ -813,8 +813,7 @@ report 'ML1: the apps stop help says its wait was not run live again' "$m" \
 
 m=$(mutant ml2 "$NDT" \
     '                    or has no boot id. With no app window nothing is asked. The user
-                    guide, section 4.5, says which of these were run on a live
-                    fabric.' \
+                    guide, section 4.5, says what was run on a live fabric.' \
     '                    or has no boot id. With no app window nothing is asked. Not yet
                     verified on a live fabric.')
 report 'ML2: the window dating help says none of it was run live again' "$m" \

@@ -17022,8 +17022,7 @@ usage: ndt <command>
                     command after ndt started it, a start read from a file time, or
                     a clock record that does not match the window, cannot be read,
                     or has no boot id. With no app window nothing is asked. The user
-                    guide, section 4.5, says which of these were run on a live
-                    fabric.
+                    guide, section 4.5, says what was run on a live fabric.
                   ndt apps trim [names|all]  -- bound a running app's log
                     (viz wrote 875 MB in 1h54m; the app keeps running)
   ntg [cli|custom_command]  which prompt the topology hands control to

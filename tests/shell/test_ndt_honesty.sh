@@ -1678,8 +1678,8 @@ has   "  apps stop: the sentences before the note are unchanged" \
       "such a stop takes at least 10 s longer, also on an idle fabric. The exit code does not change. Run on" "$HELP_FLAT"
 hasnt "🔴 window dating: the help no longer says none of it was run live" \
       "With no app window nothing is asked. Not yet verified on a live fabric." "$HELP_FLAT"
-has   "🔴 window dating: it points at section 4.5 for which cases ran live" \
-      "The user guide, section 4.5, says which of these were run on a live fabric." "$HELP_FLAT"
+has   "🔴 window dating: it points at section 4.5 for what ran live" \
+      "The user guide, section 4.5, says what was run on a live fabric." "$HELP_FLAT"
 has   "  window dating: the sentence before the note is unchanged" \
       "or has no boot id. With no app window nothing is asked. The user guide" "$HELP_FLAT"
 
