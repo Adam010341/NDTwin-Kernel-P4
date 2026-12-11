@@ -1663,6 +1663,26 @@ has   "  'ndt up' warns about it in its own words"       "'ndt up' warns about o
 check "  (text check) the words it quotes are the ones 'ndt up' prints" "1" \
       "$(grep -cF 'warn "hand-run: pid $pid  ${e#* }"' "$NDT")"
 
+section "9D. the help points at the user guide for what was run on a live fabric"
+# [Co-developed with claude code -- Adam] Two help passages ended with "Not yet verified on a live
+# fabric" after the user guide recorded live runs of what they describe: the wait of 'ndt apps
+# stop' (with te, not with energy or sim; section 4.8) and the dating of rules against an app's
+# window (some cases; section 4.5 says which). Each passage now points at its section. Read
+# flattened, as the help wraps; the sentence before each note is pinned so the rest stays as it was.
+HELP_FLAT="$(tr -s ' \n' '  ' <<<"$HELP")"
+hasnt "🔴 apps stop: the help no longer says its wait was not run live" \
+      "The exit code does not change. Not yet verified on a live fabric." "$HELP_FLAT"
+has   "🔴 apps stop: it says the wait ran live with te, not energy or sim, and points at 4.8" \
+      "Run on a live fabric with te, not with energy or sim (user guide, section 4.8)." "$HELP_FLAT"
+has   "  apps stop: the sentences before the note are unchanged" \
+      "such a stop takes at least 10 s longer, also on an idle fabric. The exit code does not change. Run on" "$HELP_FLAT"
+hasnt "🔴 window dating: the help no longer says none of it was run live" \
+      "With no app window nothing is asked. Not yet verified on a live fabric." "$HELP_FLAT"
+has   "🔴 window dating: it points at section 4.5 for what ran live" \
+      "The user guide, section 4.5, says what was run on a live fabric." "$HELP_FLAT"
+has   "  window dating: the sentence before the note is unchanged" \
+      "or has no boot id. With no app window nothing is asked. The user guide" "$HELP_FLAT"
+
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"
 # --- done ---------------------------------------------------------------------------------
