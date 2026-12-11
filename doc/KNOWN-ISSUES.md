@@ -485,7 +485,10 @@ its edges keep `is_up` `true` for a while. Which edges, and for how long, depend
   the kernel recorded the switch reachable again (`recording it reachable and leaving admin_state
   off`); the first topology poll to count one switch fewer came 9.64 and 9.76 seconds after the
   power-off. As the code reads, the two-poll count began only with that poll. Whether the host
-  edges went down was not read in those runs.
+  edges went down was not read in those runs. The later case was measured on a live fabric on
+  2026-12-11 and on 2026-12-12 (bmv2, `ndt up p4 4`, the graph read once a second, the power-off
+  95 seconds after `ndt up` returned and the switch left off 75 seconds, once each day): its edges
+  to its host read down 51.3 seconds after the power-off with `"switch-unreachable"` both times.
 - Its edges to other switches on a P4 fabric where every switch runs NDTwin's own pipeline and the
   control plane is not `external` (every `ndt up p4 <n>` fabric): the P4 proxy's link watchdog
   reports them down once no LLDP beacon has crossed them for 15 seconds. The switches send a beacon
@@ -494,9 +497,12 @@ its edges keep `is_up` `true` for a while. Which edges, and for how long, depend
   above gives `"switch-unreachable"`; once the watchdog has reported, the edges read `"declared"`
   (a declaration wins over the two-poll rule), so the reason can change only from
   `"switch-unreachable"` to `"declared"`. By the same reading, the two-poll rule can come first only
-  while the polls are 5 seconds apart, in the first 90 seconds after the kernel starts; a power-off
-  later than that has not been measured. Measured on a live fabric (bmv2, `ndt up p4 4`, the graph
-  read once a second, each power-off made within 1.2 seconds after `ndt up` returned), five runs:
+  while the polls are 5 seconds apart, in the first 90 seconds after the kernel starts. A power-off
+  later than that was measured on a live fabric on 2026-12-11 and on 2026-12-12 (bmv2,
+  `ndt up p4 4`, the graph read once a second, the power-off 95 seconds after `ndt up` returned,
+  once each day): the switch's edges to other switches read down 11.1 seconds after it with
+  `"declared"` both times. Measured on a live fabric (bmv2, `ndt up p4 4`, the graph read once a
+  second, each power-off made within 1.2 seconds after `ndt up` returned), five runs:
   all of the switch's edges to other switches read down 12 seconds after the power-off with
   `"declared"` in two runs on 2026-12-10, 16 seconds after it with `"switch-unreachable"` in a third
   that day, and 11.1 seconds after it with `"declared"` in two runs on 2026-12-11. A switch that
