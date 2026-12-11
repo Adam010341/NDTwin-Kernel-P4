@@ -790,8 +790,9 @@ OVS. A rule is listed as `age=UNKNOWN`, and the row reads `NOT CHECKED`, when:
   last writes finish)`, and `ndt apps orphans` exited 5. In a second run the same evening, after
   `ndt down` had stopped `te` (it printed no wait line and left `te`'s clock record `tail=pending`)
   and `ndt up p4 4` had brought the fabric up again in the same boot, a route written through the
-  API was listed under `te` with that same reason, and `ndt apps orphans` exited 5; starting `te`
-  again with `ndt apps te` removed its clock record.
+  API was listed under `te` with that same reason, and `ndt apps orphans` exited 5. Before that,
+  starting `te` again with `ndt apps te` had removed the record its earlier stop left. That a new
+  start ends this has not been verified on a live fabric.
 
 An app's window is itself `NOT CHECKED` (one unanswered question, and no rule is attributed to it) when
 `ndt` did not record it on the clock the proxy uses: a record written by an older `ndt`, an app that
@@ -812,10 +813,10 @@ route written back unchanged through the kernel (`POST /ndt/modify_flow_entry`) 
 its first write does not date what it holds now)`, `ndt apps orphans` counted it once (`1 rule(s)
 that could not be dated`) and exited 5, and `ndt status --check` read `NOT CHECKED: 1 rule(s) could
 not be dated, 0 question(s) unanswerable`. A second run the same evening gave the same outcomes,
-and also showed a fabric with `te` running and nothing written through the API: `ndt apps orphans`
-said `no flow entry arrived during that window` and exited 0, and `ndt status --check` read
-`rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held`. The other cases of this
-section have not been verified on a live fabric.
+with times of its own, and also showed a fabric with `te` running and nothing written through the
+API: `ndt apps orphans` said `no flow entry arrived during that window` and exited 0, and
+`ndt status --check` read `rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held`.
+The other cases of this section have not been verified on a live fabric.
 
 A pidfile in `.test_run/pids/` whose process is gone is marked STALE; `ndt down` removes it.
 For the stack's own files (kernel, proxy, Ryu), a live pid that started after the pidfile was written is a recycled number and is stale at once, without asking the process group.
@@ -1038,11 +1039,12 @@ ran out)`; with the kernel's process ended during the wait, `could not see the l
 finish (the kernel did not answer for its flow dispatcher)`; each of these three recorded `tail=open`
 and exited 0; and Ctrl-C during the wait ended it with exit 130 and left the clock record
 `tail=pending`, with no temporary file beside it. A second run the same evening gave the same
-outcomes, and also showed: a route added through the API about 0.5 s after the stop had seen `te`
-stopped, and 9.8 s before its wait ended, was listed under `te` with its age (`installed 9s ago` in
-the stop's own report, `installed 52s ago` in a later `ndt apps orphans`); and `ndt down`, stopping
-`te`, printed no wait line and left `te`'s clock record `tail=pending`. Not verified on a live
-fabric: the stop of `energy` and `sim`. For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
+outcomes, with times of its own, and also showed: a route added through the API about 0.5 s
+after the stop had seen `te` stopped, and 9.8 s before its wait ended, was listed under `te` with
+its age (`installed 9s ago` in the stop's own report, `installed 52s ago` in a later
+`ndt apps orphans`); and `ndt down`, stopping `te`, printed no wait line and left `te`'s clock
+record `tail=pending`. Not verified on a live fabric: the stop of `energy` and `sim`.
+For `nsr`, `viz` and `te`, an editor or a pager that has the app's file open is not the
 app and is neither counted nor stopped (one that is itself a Python or shell program is not told apart). If
 `TE_PY` or `NTG_PY` names an interpreter whose file is not called `python...` or `pypy...`, `ndt` recognises
 the app by its log, which it writes to when `ndt apps` started it.

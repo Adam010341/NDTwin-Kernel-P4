@@ -478,14 +478,14 @@ its edges keep `is_up` `true` for a while. Which edges, and for how long, depend
   the first 90 seconds after the kernel starts and about 30 seconds apart after that, so these go
   down about 5 to 10 seconds after the power-off early on and about 30 to 60 seconds after it later,
   with `down_reason` `"switch-unreachable"`. A switch powered on again before the second of those
-  polls never shows them down. An exception was seen in the two runs of 2026-12-11 on P4 (bmv2,
-  `ndt up p4 4`, the power-off within 1.2 seconds after `ndt up` returned): the P4 proxy, which
-  announces its switches to the kernel again every 10 seconds after it starts until the kernel
-  acknowledges them, did so 0.38 and 0.49 seconds after the power-off, and the kernel recorded the
-  switch reachable again (`recording it reachable and leaving admin_state off`); the first topology
-  poll to count one switch fewer came 9.64 and 9.76 seconds after the power-off. As the code reads,
-  the two-poll count began only with that poll. When the host edges went down was not read in those
-  runs.
+  polls never shows them down. An exception to that timing was seen in the two runs of 2026-12-11
+  on P4 (bmv2, `ndt up p4 4`, the power-off within 1.2 seconds after `ndt up` returned): the P4
+  proxy, which announces its switches to the kernel again every 10 seconds after it starts until the
+  kernel acknowledges them, at most 30 times, did so 0.38 and 0.49 seconds after the power-off, and
+  the kernel recorded the switch reachable again (`recording it reachable and leaving admin_state
+  off`); the first topology poll to count one switch fewer came 9.64 and 9.76 seconds after the
+  power-off. As the code reads, the two-poll count began only with that poll. Whether the host
+  edges went down was not read in those runs.
 - Its edges to other switches on a P4 fabric where every switch runs NDTwin's own pipeline and the
   control plane is not `external` (every `ndt up p4 <n>` fabric): the P4 proxy's link watchdog
   reports them down once no LLDP beacon has crossed them for 15 seconds. The switches send a beacon

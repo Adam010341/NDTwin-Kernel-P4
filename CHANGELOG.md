@@ -318,11 +318,12 @@ repository.
   and printed why when a loop of writes through the kernel ran across the stop, when a delete was
   held by a stopped switch, and when the kernel's process was ended during the wait; Ctrl-C during
   the wait left the clock record `tail=pending`; and each stop that ran to its end exited 0. A
-  second run the same evening gave the same outcomes, and also showed: a route added through the API
-  about 0.5 s after the stop had seen `te` stopped, and 9.8 s before its wait ended, was listed
-  under `te` with its age (`installed 52s ago` in a later `ndt apps orphans`); and `ndt down`,
-  stopping `te`, printed no wait line and left its clock record `tail=pending`. Not verified on a
-  live fabric: the stop of `energy` and `sim`. See the user guide, section 4.8, and KNOWN-ISSUES,
+  second run the same evening gave the same outcomes, with times of its own, and also showed: a
+  route added through the API about 0.5 s after the stop had seen `te` stopped, and 9.8 s before
+  its wait ended, was listed under `te` with its age (`installed 52s ago` in a later
+  `ndt apps orphans`); and `ndt down`, stopping `te`, printed no wait line and left its clock record
+  `tail=pending`. Not verified on a live fabric: the stop of `energy` and `sim`. See the user guide,
+  section 4.8, and KNOWN-ISSUES,
   "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it".
   (#210)
 
