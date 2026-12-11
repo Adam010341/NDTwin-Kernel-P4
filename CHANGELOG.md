@@ -120,8 +120,13 @@ repository.
   `duration_sec` alone cannot show that an app changed it. The existing routes answer as before,
   except that a rule-clock read refreshes `rules_total` on `GET /p4/switch_state` and takes one of
   the four read slots per switch that `GET /p4/table_entry` also uses. Nothing `ndt` prints
-  changes. Not yet run on a live fabric. See the API reference, "When each rule was last
-  written". (#205)
+  changes. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4` and the tutorials' `basic`
+  package, once): the route dated each of the 40 bring-up routes with writer `control_plane`, a
+  host route written back unchanged through the kernel (`POST /ndt/modify_flow_entry`) with writer
+  `api`, a new `content_at` and the same `first_at`, and each of the package's 16 entries with
+  writer `package`; `GET /stats/flow/1` read the same before and after a rule-clock read; and
+  `api_writes_in_flight` read 1 during a delete held by a stopped switch and 0 after it. The rest
+  was not run on a live fabric. See the API reference, "When each rule was last written". (#205)
 
 #### `ndt` commands
 
@@ -387,6 +392,12 @@ repository.
   the code or estimated. F-19 no longer lists the htb shaper of a package's shaped link as a case:
   on a converted exercise the edge cannot read above the shaped rate, and a live run did not show
   the case. (#206)
+- The user guide's sections 4.8 and 4.9, the API reference's section on `GET /p4/rule_clock`,
+  `doc/KNOWN-ISSUES.md` F-18 and F-19, and the entries for #176, #184, #186, #189, #196 to #199,
+  #202, #203, #205 and #207 now state what a later live run on 2026-12-10 on bmv2, with the `nsr`
+  and `te` apps, showed, in place of the notes that it had not been run; what it did not cover is
+  still said to be not run. F-18 no longer says that a powered-off switch's links to other switches
+  read `"declared"` whatever the polls: in one of three runs they read `"switch-unreachable"`. (#211)
 
 ### Fixed
 
@@ -652,7 +663,12 @@ repository.
   when any selected app did not start, says `no app is numbered '9'` for a number that names no
   app and counts it as not started, takes such a word as it was typed, and when more than one
   was selected and some did not start ends with the same closing line as the named form. Run on
-  a live fabric on 2026-12-05 for the reply `3 9`; the other cases were not. (#176)
+  a live fabric on 2026-12-05 for the reply `3 9`, and on 2026-12-10 (bmv2, `ndt up p4 4`; `9 3`
+  once, `0` and `n*` in each of three runs) for the replies `9 3`, `0` and `n*`: `9 3` said `no app is numbered '9' (the list runs
+  from 1 to 5)`, started `nsr`, ended with `1 of 2 app(s) did not start: 9` and exited 1; `0` said
+  `no app is numbered '0' (the list runs from 1 to 5)` and exited 1; and `n*`, with a file named
+  `nsr` in the current directory, said `unknown app: n* (known: energy sim nsr viz te)`, did not
+  start `nsr` and exited 1. (#176)
 - Four `ndt` messages no longer carry labels of internal records: `ndt check`'s note on a sample
   rate with no reference measurement, the refusal of `ndt up` while an `ndt down` is still
   running, the half-stack note of `ndt apps orphans`, and the note on another checkout's
@@ -663,8 +679,11 @@ repository.
   reported as `80 rule(s) that could not be dated`, and `tools/test_workflow/orphans_verdict.sh`
   repeated the 80; `ndt status --check` prints the same count when it cannot answer whether a
   rule sits in an app window. All of them now give the number of distinct rules. Each window
-  still lists what it listed, and the verdicts and exit codes are unchanged. The fix was not run
-  on a live fabric. (#184)
+  still lists what it listed, and the verdicts and exit codes are unchanged. Run on a live fabric
+  on 2026-12-10 (bmv2, `ndt up p4 4`, once, before `ndt` dated P4 rules from the proxy's rule
+  clock): after `nsr` and `te` had run and been stopped, each of their two windows listed the same
+  40 rules, `ndt apps orphans` gave `40 rule(s) that could not be dated`, and `ndt status --check`
+  gave `NOT CHECKED: 40 rule(s) could not be dated`. (#184)
 - `ndt apps orphans`, `ndt apps stop` and `ndt status --check` no longer count a rule once for
   every app window that covers its install time. With two apps whose windows overlapped, one
   rule installed inside both was reported as `2 dated rule(s) in a window` (`ndt status --check`
@@ -691,8 +710,11 @@ repository.
   other rule, which makes `ndt apps orphans` exit 4 and `ndt status --check` report it. No such
   priority has been seen from a kernel.
   `tools/test_workflow/orphans_verdict.sh` keeps its rule: it reports the question as a `NOTE`
-  and its verdict word does not change. Seen with the test fixtures; not run on a live fabric,
-  and whether a kernel serves such a body is not known. (#186)
+  and its verdict word does not change. Seen with the test fixtures. On a live fabric on
+  2026-12-10 (bmv2, `ndt up p4 4`, once, before `ndt` dated P4 rules from the proxy's rule clock),
+  a table that was read printed no `was not valid JSON` line and counted no question; a table that
+  could not be read was not run on a live fabric, and whether a kernel serves such a body is not
+  known. (#186)
 - The `NOT CHECKED: N rule(s) could not be dated, ...` row of `ndt status --check` said things that
   could be false. Under every such row it printed `this is not 'the network is clean'; it is 'this
   plane cannot answer'.` and `on P4 that is permanent: its flow stats carry no install time.`. So
@@ -709,8 +731,11 @@ repository.
   command that lists what was not checked. When every lock probe answered it still says `the
   locks WERE checked: N held`; when some did not, including when the kernel port closed during
   the report, it says `N of 3 lock(s) could NOT be checked` instead. The first line of the row,
-  the counts, the problem list and every exit code are unchanged. Seen with the test fixtures;
-  not run on a live fabric. (#189)
+  the counts, the problem list and every exit code are unchanged. Seen with the test fixtures.
+  On a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, once, before `ndt` dated P4 rules from the
+  proxy's rule clock), with 40 rules that could not be dated, the row printed the two P4 lines and
+  `the locks WERE checked: 0 held.`, and neither old line. The Open vSwitch case and a lock probe
+  that got no answer were not run on a live fabric. (#189)
 - A process that ends while `ndt` looks at it is no longer reported as a running app, when `ndt`
   found it by its command line, by the port it listens on, or as a program started by hand from
   `examples/`. `ndt` first finds such a process and then asks which checkout it belongs to. A
@@ -724,14 +749,22 @@ repository.
   moment counted as the app, when the process was found by its command line or is a program started
   by hand. A process that is alive but belongs to another user, so that `ndt` cannot see which
   checkout it is from, is still counted, with the reason. This was found by reading the code and was
-  not seen on a live fabric; the fix was not run on one either. (#196)
+  not seen on a live fabric. On a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, once), `ndt apps
+  orphans` run after `nsr` and `te` had been stopped reported `no untracked app processes`; a
+  process that ends while `ndt` looks at it was not produced there. (#196)
 - An editor or pager that has `Traffic-engineering-App.py` or the file of `nsr` or `viz` open was counted as
   the app when it was started in the checkout, and `ndt down` ended it; it is no longer taken for the app by
   any command. For these three apps `ndt` now also looks at which program has the file as an argument: it
   has to be a Python or shell interpreter, or the file itself, or it has to write to the app's log. The log
   is for an app that `ndt apps` started with an interpreter whose file has another name (`TE_PY`, `NTG_PY`).
   An editor that is itself a Python or shell program cannot be told apart and is still counted. This was
-  found by reading the code and was not seen on a live fabric; the fix was not run on one either. (#197)
+  found by reading the code and was not seen on a live fabric. On a live fabric on 2026-12-10 (bmv2,
+  `ndt up p4 4`, once each): `less` on `Traffic-engineering-App.py`, started in the checkout, was not
+  counted by `ndt apps orphans` (`no untracked app processes`) and was still running, with the same
+  pid, after `ndt apps stop te` and after `ndt down`, both exit 0; and `te` started with `TE_PY` naming a
+  link to the virtual environment's Python called `tepy` ran under that name, `ndt apps orphans`
+  reported `no untracked app processes`, and `ndt apps stop te` stopped it (exit 0). An editor or pager
+  on the file of `nsr` or `viz` was not run on a live fabric. (#197)
 - `ndt apps stop`, and `ndt down` when it stops an app, signal only processes they can show to be the
   app's (`nsr`, `viz`, `te`). `ndt` writes down the number of the process group it starts an app in, and
   the system can give that number to another program's group once the app's has ended. `ndt` could then
@@ -750,8 +783,13 @@ repository.
   writing `app_viz.log.gz`, is no longer taken for the app by any command. This was found by reading the
   code and was not seen on a live fabric. On 2026-12-10, with no fabric up, `ndt down --deep` with a
   listener of the user's own on `:9000` did what it is documented to do: it said the listener was not
-  started by this stack, killed it and exited 0. No reused process ID was produced there, and none of this
-  entry was run on a live fabric. (#198)
+  started by this stack, killed it and exited 0. Later that day it did the same over a live fabric (bmv2,
+  `ndt up p4 4`, once): it took the fabric down, then said `killing` for that listener only, and exited
+  0; the sweep runs after the fabric is down, so this does not show that it would spare the fabric's own
+  listeners. In the same run, with `nsr` running, setting the system clock about 30 seconds ahead changed
+  nothing `ndt` said of it: `ndt apps status` still showed it running, `ndt apps nsr` said it was
+  already running, and `ndt apps stop nsr` stopped it (exit 0). No reused process ID was produced in
+  these runs, and the rest of this entry was not run on a live fabric. (#198)
 - `ndt down` no longer passes over what an app left running after it ended, and it exits 1 whenever it
   found an app's processes and did not stop them. It looked for an app by its pidfile and its command
   line only. When the visualiser's launcher had ended and its Java programs had not, it neither stopped
@@ -761,8 +799,11 @@ repository.
   named and not signalled. When an app could not be stopped, any of the five, `ndt down` said so and its
   exit code did not count it; it is 1 now, also for what an ended app left. An app that had already exited
   counts as stopped. When nothing was left behind and every lookup could be made, its output and exit
-  status are unchanged. This was found by reading the code and was not seen on a live fabric; the fix was
-  not run on one either. (#199)
+  status are unchanged. This was found by reading the code and was not seen on a live fabric. On a live
+  fabric on 2026-12-10 (bmv2, `ndt up p4 4`, once), `ndt down` with `nsr` and `te` running stopped both
+  under `[0/3] apps`, printed no `could NOT stop` or `NOT stopped` line and exited 0, the case where
+  nothing was left behind; an app that had ended and left processes running was not run on a live
+  fabric. (#199)
 - `ndt apps stop` could say `process group <number>: empty` while a process of the app was still running in
   that group. It happened when the app started another process at the moment it was told to end. `ndt` then
   did not end that process by force after the wait, as it does with others, and the stop failed with `STILL
@@ -795,8 +836,12 @@ repository.
   `ndt down` or `ndt apps stop` will not find it unless it writes to the app's log again. `ndt down` names
   in the same way a process that an app it found running had started in a group shared with other programs,
   which it already counted without naming. `ndt apps stop` is unchanged. Nothing more is signalled than
-  before. This was found by reading the code and was not seen on a live fabric; the fix was not run on one
-  either. (#202)
+  before. This was found by reading the code and was not seen on a live fabric. On a live fabric on
+  2026-12-10 (bmv2, `ndt up p4 4`, once), with `te` running and a process of the user's own that held
+  `te`'s log open until `te` ended, then closed it and kept running, `ndt down` printed `could NOT stop
+  te -- rerun 'ndt apps stop te' to see why` and `pid <pid>, which ndt found as te's, is still running and
+  was NOT stopped: ...`, left that process running and exited 1. A process the app started in a group
+  shared with other programs was not run on a live fabric. (#202)
 - `ndt apps stop` could fail over a process that was on its way out. A process found writing to the app's log
   that, when the stop came to it, no longer held the log open for writing was called NOT stopped at once, and
   the stop exited 1, even when the process ended a moment later; `ndt down` counted it as well while it was
@@ -804,8 +849,13 @@ repository.
   app started in a group shared with other programs. One that ends meanwhile is neither named nor counted, and
   does not make the stop fail; one that writes to the app's log again by then is stopped like any other
   process that writes to it, which can take about 6 seconds more. A stop, or an `ndt down`, that meets such a
-  process prints nothing while it waits. This was found by reading the code and was not seen on a live fabric;
-  the change was not run on one either. (#203)
+  process prints nothing while it waits. This was found by reading the code and was not seen on a live fabric.
+  On a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, once each, before `ndt apps stop` waited for the
+  stopped apps' writes on P4), with a process that held `te`'s log open until `te` ended and then closed it:
+  when that process ended within the wait, `ndt apps stop te` named nothing and exited 0; when it kept
+  running, the stop said `te: pid <pid> was NOT stopped: it was found because it was writing to
+  .../app_te.log, and it no longer is`, ended about 5.1 seconds after the process had closed the log, and
+  exited 1. A process that writes to the log again during the wait was not run on a live fabric. (#203)
 
 #### P4 proxy
 
@@ -837,8 +887,13 @@ repository.
   the switch's client after taking that route's lock, so one that waited through a readopt goes
   through the new client. What a delete answers is unchanged, but a delete answered with a gRPC
   error other than `NOT_FOUND` now reads the tables before it answers, except on a table's default
-  entry. Not yet run on a live fabric. See the API reference, "When each rule was last written".
-  (#207)
+  entry. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, once) for one case only: a delete
+  whose read-back failed. With s1's switch process stopped through the delete of a /24 route, the
+  delete answered `502` after about 10 s; once the switch ran again the rule clock read s1
+  `complete: false` with the entry still there and its `first_at` kept, and the same delete sent
+  again answered `200`, after which s1 read `complete: true` and the entry was gone. The other cases
+  of this entry were not run on a live fabric. See the API reference, "When each rule was last
+  written". (#207)
 
 #### `ndt up p4 --app` pre-flight
 

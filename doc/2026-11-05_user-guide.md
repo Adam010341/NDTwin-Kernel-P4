@@ -987,9 +987,11 @@ place in the list only there), and a number in its reply that names no app is sa
 started, and does not stop the others. Run on a live fabric on 2026-12-05 (bmv2, `ndt up p4 4`):
 `ndt apps nsr te` and `ndt apps te nsr` with `nsr` unable to start each exited 1, started `te` and
 ended with `1 of 2 app(s) did not start: nsr`; `ndt apps viz` without a display exited 1; and the
-picker, answered `3 9`, started `nsr`, said `no app is numbered '9'` and exited 1. Not run on a live
-fabric: `energy` and `sim`, an app found alive some other way, and a number that names no app placed
-before a good one in the picker's reply.
+picker, answered `3 9`, started `nsr`, said `no app is numbered '9'` and exited 1. On 2026-12-10
+(bmv2, `ndt up p4 4`, once each): with `te` started by hand from the checkout, `ndt apps te` said
+`te is already running as pid(s) <pid>, but its pidfile does not name it`, started no second `te`
+and exited 1; and the picker, answered `9 3`, said `no app is numbered '9'`, started `nsr`, ended
+with `1 of 2 app(s) did not start: 9` and exited 1. Not run on a live fabric: `energy` and `sim`.
 `ndt apps stop` exits 0 when it stopped something, 1 when an app could not be stopped, and 2 when there
 was nothing to stop. On P4, once it has stopped an app, `ndt apps stop` waits at most 35 seconds for the
 kernel and the proxy to finish the stopped apps' writes, before its report. It reads the kernel's flow
@@ -1045,7 +1047,17 @@ processes of its group that `/proc` does show were still there after TERM and KI
 messages, only `could NOT stop <app> -- rerun 'ndt apps stop <app>' to see why`, the one about a group
 that no file records, and the one above about a process it found and did not stop, and it ends with rc 1
 (4.9). The tests for all the rules above, about which processes and groups are signalled and when a group
-counts as empty, use stand-in processes only; none of these rules has been verified on a live fabric.
+counts as empty, use stand-in processes only. Some were run on a live fabric on 2026-12-10 (bmv2,
+`ndt up p4 4`, once each, with `te`, and with `ndt` as it was before the P4 wait described above):
+`less` on `te`'s file, started in the checkout, was not counted and was still running after
+`ndt apps stop te` and `ndt down`, both rc 0; `te` started through a `TE_PY` called `tepy` was
+started, not reported as untracked, and stopped (rc 0); and a process that held `te`'s log open
+until `te` ended and then closed it was not named when it ended within the wait (rc 0), and when it
+kept running was named `NOT stopped` by `ndt apps stop te` (rc 1) and by `ndt down` (`pid <pid>,
+which ndt found as te's, is still running and was NOT stopped`, rc 1). The other rules, among them a
+recorded group that is no longer the app's, a process the app started in a group shared with other
+programs, an app of another user, a log renamed under a process, and a group that is not empty while
+`/proc` hides who is in it, have not been verified on a live fabric.
 Both `stop` and `orphans` list the flow rules and locks an app may have left on the
 network, and delete none of them. `ndt apps orphans` has its own codes: 0 nothing; 1 untracked app
 processes are running; 2 a liveness channel could not look (the ordinary answer when the lab helper
@@ -1106,8 +1118,11 @@ looks for such processes by the app's log and by the process group it recorded w
 and stops them as `ndt apps stop` does (`viz has ended, but what it started is still running (pid ...) --
 stopping it`). Those that are not shown to be the app's are named and not signalled, with what to do about
 them (4.8), and `ndt down` ends with rc 1. It ends with rc 1 too when it could not stop an app or what an app left.
-The tests for this use stand-in processes only; it has not been verified on a live fabric or with the
-visualiser itself.
+The tests for this use stand-in processes only, and an app that ended and left processes running has not
+been verified on a live fabric, nor has the visualiser. On a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`,
+once each), `ndt down` with `nsr` and `te` running stopped both under `[0/3] apps` and exited 0, and with
+`te` running and a process found writing to its log that closed it and kept running, it printed
+`could NOT stop te -- rerun 'ndt apps stop te' to see why`, named that process and ended with rc 1.
 
 `ndt clean` checks bmv2 processes, host/switch processes, the `topo` session, the switch manifest and
 every port in the table of `tools/test_workflow/ports.sh`; `ndt help` prints that table's size and port
