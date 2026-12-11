@@ -450,6 +450,12 @@ repository.
   which rule gives which `down_reason` for a powered-off switch's links to other switches, that the
   reason can change only from `"switch-unreachable"` to `"declared"`, and the five measurements so
   far, all made within the kernel's first 90 seconds. (#212)
+- The API reference's section on `/ndt/get_sflow_stats` and the entry for #204 now state what a live
+  run on 2026-12-12 on bmv2, with ONOS's `fabric.p4` and one MPLS label, showed, in place of the
+  note that it had not been run; what it did not cover is still said to be not run.
+  `doc/KNOWN-ISSUES.md` F-18 adds a power-off made 95 seconds after `ndt up` returned, measured on
+  2026-12-11 and 2026-12-12: the switch's links to other switches read down after 11.1 seconds with
+  `"declared"`, and its link to its host after 51.3 seconds with `"switch-unreachable"`. (#214)
 
 ### Fixed
 
@@ -652,8 +658,21 @@ repository.
   measured on a bmv2 fabric on 2026-12-09, a stream was missing from the `flow_set` of the link
   where a P4 program had put a label on it, in both directions, for as long as the labels were
   used. A stack cut by the capture keeps the L2 key. So does a stack with no bottom label within 8
-  labels. So does a stack whose payload does not start like an IPv4 or IPv6 header as above. This
-  fix has not been run on a live fabric. (#204)
+  labels. So does a stack whose payload does not start like an IPv4 or IPv6 header as above. Run on
+  a live fabric on 2026-12-12 (bmv2, ONOS's `fabric.p4` brought up with `ndt up p4 --app`, link
+  telemetry, once): a program written with the Python SDK put one MPLS label on an IPv4 UDP stream
+  over a leaf-to-spine hop while the spine forwarded it by the label alone, first from `h2` to `h4`
+  and then from `h4` to `h2`. In both directions the stream was in the labelled hop's `flow_set` in
+  15 of 15 polls (one every 0.5 s), and `/ndt/get_sflow_stats` gained no row of ethertype `0x8847`
+  or `0x8848`; a capture on the labelled hop held 193 and 189 frames of the stream with a label and
+  none without, and one on the hop after the spine held 193 and 189 without. In the control, without
+  labels while the spine had no route to the hosts, the stream was in the first hop's `flow_set` in
+  15 of 15 polls and in the next hop's in none. The fabric carried much less than the 50 Mbit/s
+  offered: in the two labelled runs the stream's receiver counted 19.6 and 18.2 Mbit/s over about
+  30 s, and pings sent beside it lost between 3.9 % and 89 %. Not verified on a live
+  fabric: cooperative telemetry, more than one label, IPv6 behind labels, TCP, a stack or IPv4
+  header cut by the capture, a payload that is not IP, the flow's `path`, OVS, and a hardware sFlow
+  agent. (#204)
 
 #### `ndt`
 
