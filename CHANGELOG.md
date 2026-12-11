@@ -444,7 +444,7 @@ repository.
   waits. What they did not cover is still said to be not run. `doc/KNOWN-ISSUES.md` F-18 now says
   which rule gives which `down_reason` for a powered-off switch's links to other switches, that the
   reason can change only from `"switch-unreachable"` to `"declared"`, and the five measurements so
-  far, all made within the kernel's first 90 seconds. (#N)
+  far, all made within the kernel's first 90 seconds. (#212)
 
 ### Fixed
 
