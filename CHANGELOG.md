@@ -330,7 +330,7 @@ repository.
   window were not verified on a live fabric: the first says it was run with `te`, not with `energy`
   or `sim`, and points at the user guide, section 4.8; the second points at section 4.5 for which
   cases were run. The description of `GET /p4/rule_clock` now points at the API document for the
-  cases run on a live fabric. (#N)
+  cases run on a live fabric. (#213)
 
 #### Examples
 
