@@ -141,7 +141,8 @@ from the cached table as it was last polled, and the window's end is fixed when 
 only. On P4 rules are dated from the proxy's own read of the switches (`GET /p4/rule_clock`, not the
 kernel's cached copy), and an app's window starts at the monotonic clock minus the app's `ps etimes`
 and one second; the cases it cannot date are listed under Limitations, "On P4, `ndt` cannot date some
-rules". The P4 dating has not yet been verified on a live fabric. None yet that makes the window exact
+rules". The P4 dating was run on a live fabric on 2026-12-11 for the cases the user guide, section
+4.5, names; the others have not been verified on one. None yet that makes the window exact
 on OVS.
 
 Failure direction: optimistic.
@@ -477,17 +478,30 @@ its edges keep `is_up` `true` for a while. Which edges, and for how long, depend
   the first 90 seconds after the kernel starts and about 30 seconds apart after that, so these go
   down about 5 to 10 seconds after the power-off early on and about 30 to 60 seconds after it later,
   with `down_reason` `"switch-unreachable"`. A switch powered on again before the second of those
-  polls never shows them down.
+  polls never shows them down. An exception to that timing was seen in the two runs of 2026-12-11
+  on P4 (bmv2, `ndt up p4 4`, the power-off within 1.2 seconds after `ndt up` returned): the P4
+  proxy, which announces its switches to the kernel again every 10 seconds after it starts until the
+  kernel acknowledges them, at most 30 times, did so 0.38 and 0.49 seconds after the power-off, and
+  the kernel recorded the switch reachable again (`recording it reachable and leaving admin_state
+  off`); the first topology poll to count one switch fewer came 9.64 and 9.76 seconds after the
+  power-off. As the code reads, the two-poll count began only with that poll. Whether the host
+  edges went down was not read in those runs.
 - Its edges to other switches on a P4 fabric where every switch runs NDTwin's own pipeline and the
   control plane is not `external` (every `ndt up p4 <n>` fabric): the P4 proxy's link watchdog
   reports them down once no LLDP beacon has crossed them for 15 seconds. The switches send a beacon
   every 5 seconds and the watchdog looks every 5 seconds, so that is about 10 to 20 seconds after
-  the power-off. When the edges go down, their `down_reason` can read `"declared"` or
-  `"switch-unreachable"`. Measured on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, the graph
-  read once a second, three runs): all of the switch's edges to other switches read down 12 seconds
-  after the power-off with `"declared"` in two runs, and 16 seconds after it with
-  `"switch-unreachable"` in the third. A switch that stays off until they read `"declared"` shows
-  them down even if it is powered on before the second poll.
+  the power-off. As the code reads, the watchdog's report gives `"declared"`, and the two-poll rule
+  above gives `"switch-unreachable"`; once the watchdog has reported, the edges read `"declared"`
+  (a declaration wins over the two-poll rule), so the reason can change only from
+  `"switch-unreachable"` to `"declared"`. By the same reading, the two-poll rule can come first only
+  while the polls are 5 seconds apart, in the first 90 seconds after the kernel starts; a power-off
+  later than that has not been measured. Measured on a live fabric (bmv2, `ndt up p4 4`, the graph
+  read once a second, each power-off made within 1.2 seconds after `ndt up` returned), five runs:
+  all of the switch's edges to other switches read down 12 seconds after the power-off with
+  `"declared"` in two runs on 2026-12-10, 16 seconds after it with `"switch-unreachable"` in a third
+  that day, and 11.1 seconds after it with `"declared"` in two runs on 2026-12-11. A switch that
+  stays off until they read `"declared"` shows them down even if it is powered on before the second
+  poll.
 - Its edges to other switches on a P4 fabric where some switch runs a package's own program, or the
   control plane is `external`: the same two-poll rule as its host edges.
 - Its edges to other switches on OVS: the two-poll rule, but the controller's own link report may
@@ -1001,8 +1015,16 @@ its reason, and the `rules-in-window` row prints `NOT CHECKED`, which is not "cl
   could not look for the app's processes; the app's clock record changes during the wait, which leaves
   it pending; or the wait is interrupted; and after the stop that `ndt down` makes, which does not wait,
   any rule written through the API reads `NOT CHECKED` under that app's window until the app's next
-  start. Not yet verified on a live fabric. When the
-  stop did see the writes finish, a later rule is not listed under that app, and the entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it"
+  start. Of these, the wait running out while the kernel's flow dispatcher was still sending writes
+  or while the proxy still had a write in progress, the kernel's process ending during the wait
+  (`ndt` said the kernel did not answer), and the wait interrupted with Ctrl-C were run on a live
+  fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each): the stop recorded `tail=open` for the first
+  three and left `tail=pending` after Ctrl-C (the user guide, section 4.8, gives what it printed),
+  and a route written through the API after the first read `NOT CHECKED`. In a second run the same
+  evening, `ndt down` stopped the app without a wait and left its clock record `tail=pending`, and a
+  route written through the API after `ndt up p4 4` in the same boot read `NOT CHECKED`. The others
+  have not been verified on a live fabric.
+  When the stop did see the writes finish, a later rule is not listed under that app, and the entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it"
   (under P4 and bmv2) lists what that cannot see.
 
 An app's whole window is `NOT CHECKED` (one unanswered question, no rule attributed to it) when `ndt`
@@ -1012,6 +1034,11 @@ read from a file's time, or a clock record that does not match the window, canno
 boot id (an app the helper started and stopped by itself is the entry "Its window is the old one",
 under Apps run by `ndt`). To find what an app left behind in these cases, read the switch tables themselves. The user
 guide describes this in section 4.5 (`doc/2026-11-05_user-guide.md`, the paragraph on the
-`rules-in-window` row). None of this has been verified on a live fabric yet; the tests use a stand-in
-rule clock. These are the documented limits of `ndt`'s dating on P4, kept here as a limitation and
+`rules-in-window` row). On a live fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each), a host route
+written back through the kernel while two apps ran read `age=UNKNOWN (P4: rewritten in place inside
+this window; its first write does not date what it holds now)` under both windows, and a route
+written through the API after a stop that did not see the last writes finish read `age=UNKNOWN (P4:
+written after this window closed, and ndt did not see the app's last writes finish)`; `ndt apps
+orphans` exited 5 both times. The other cases have not been verified on a live fabric; their tests
+use a stand-in rule clock. These are the documented limits of `ndt`'s dating on P4, kept here as a limitation and
 not as an open defect.
