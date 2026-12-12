@@ -176,10 +176,10 @@
 #     1  NOT CLEAN (an untracked process, a blind process channel, a dated rule, or a held lock)
 #     2  UNUSABLE  (no report, or a report this cannot parse and that does not say why -- never to
 #                  be read as a pass)
-#     3  NOT CHECKED (the kernel was UP and the network half was asked, and not one of its
-#                  questions came back -- zeros that mean "nobody got an answer", not "nothing is
-#                  there". Added 2026-09-11; also never a pass. Since 2026-12-07 also: nothing
-#                  was found, and N rule(s) could not be dated)
+#     3  NOT CHECKED (nothing was found, and the network half did not answer for all of it:
+#                  either the kernel was UP and not one of its questions came back -- zeros that
+#                  mean "nobody got an answer", not "nothing is there" (added 2026-09-11) -- or
+#                  N rule(s) could not be dated (2026-12-07). Never a pass)
 #
 # The report also carries a third field from 2026-09-11: `stack=whole-up|whole-down|HALF|
 # not-reported`, read from the `stack:` line `ndt apps orphans` prints. HALF is rc 1 -- see the
@@ -381,9 +381,10 @@ grep -F -- 'who owns these could NOT be established' <<<"$REPORT" \
 # [Co-developed with claude code -- Adam] The count keeps its NOTE line; since 2026-12-07 it also
 # decides the verdict (NOT CHECKED below), which is why the line no longer says it is not a FAIL.
 if (( N_UNDATED > 0 )); then
-    echo "NOTE: $N_UNDATED rule(s) could not be dated -- a rule this tool could not place: on a P4"
-    echo "      fabric every route an app rewrote in place among others, on OVS a row with no usable"
-    echo "      duration. The report lists each with its reason. With nothing found: NOT CHECKED."
+    echo "NOTE: $N_UNDATED rule(s) could not be dated. The report lists each with its reason (on P4,"
+    echo "      for example, a route an app rewrote in place; on OVS, a row with no usable duration)."
+    echo "      With nothing else found the verdict is NOT CHECKED (rc 3); a dated rule or a held lock"
+    echo "      makes it NOT CLEAN (rc 1)."
 fi
 # Printed by residue_report on its own line, deliberately outside the tally: apps that have no
 # channel at all to be asked on (energy has no disk log, ever). Carried through for the same
@@ -456,7 +457,7 @@ if (( ${#REASONS[@]} == 0 )); then
     # network half did not answer for it. Not CLEAN; not NOT CLEAN either, since nothing was
     # found to delete. One line, so that `| tail -1` callers read the whole verdict.
     if (( N_UNDATED > 0 )); then
-        echo "VERDICT: NOT CHECKED -- $N_UNDATED rule(s) could not be dated (each is listed above with its reason); no dated rule and no held lock was found, and the process half is clean"
+        echo "VERDICT: NOT CHECKED -- $N_UNDATED rule(s) could not be dated (the report of 'ndt apps orphans' lists each with its reason); no dated rule and no held lock was found, and the process half is clean"
         exit 3
     fi
     echo "VERDICT: CLEAN"

@@ -14223,8 +14223,10 @@ RESIDUE_P4_CLOCK=""
 # remedies (`ndt apps stop <name>` versus a hand-written delete_flow_entry).
 # 🔴 An UNDATABLE rule is 5, not 4. "I found a rule I cannot place" is a failure to check, not
 # a finding -- and on P4 every app's route for a host is one (rewritten in place: rule 7c of
-# p4_entry_verdict), so calling it residue would make the verb red over every app that set a route
-# and teach everyone to ignore it. [Co-developed with claude code -- Adam]
+# p4_entry_verdict), so calling it residue would make this rc 4 over every app that set a route,
+# naming a remedy (delete the rule) that does not apply. [Co-developed with claude code -- Adam]
+# `ndt status --check` does count it, since 2026-12-07, but as its own problem line
+# (status_residue_row), not as residue: this rc stays 5.
 # 🔴 RESIDUE_UNKNOWABLE is NOT here, and that is deliberate rather than an oversight: a
 # question with no channel to ask it on cannot be answered by anyone at any time, so folding it
 # in would make every verb red on every machine forever. What it must not do is disappear --
@@ -16829,10 +16831,12 @@ usage: ndt <command>
                   --check also prints a 'rules-in-window' row: rules left inside an
                   app's window and locks still held. what could not be checked is
                   printed as NOT CHECKED and never as clean. (G-12)
-                  a rule it found and could not date is a problem too, beside its NOT
-                  CHECKED row (on P4 the cases 'apps orphans' lists below; on OVS a
-                  rule with no usable duration); a question it could not answer, with
-                  no such rule, is not. Not yet verified on a live fabric.
+                  a rule it found and could not date is a problem too, printed beside
+                  its NOT CHECKED row (on P4 the cases 'apps orphans' lists below; on
+                  OVS a rule with no usable duration): rc 1 while there is a baseline,
+                  rc 3 without one, as for a rule found (next paragraph). a question
+                  it could not answer, with no such rule, is not a problem. Not yet
+                  verified on a live fabric.
                   🔴 that row was called 'residue' until 2026-09-12. One word named
                   two findings: this one, and the line 'clean' prints as
                   'XX residue: <proc> holding :<port>', which is a PROCESS and which
@@ -16993,10 +16997,11 @@ usage: ndt <command>
                     true and unreachable at the same time. The stderr says so when
                     it happens ("and the network is not clean either (rules-in-window rc
                     would be 4)"), and the fix for a gate is to read the report:
-                    tools/test_workflow/orphans_verdict.sh. (2026-09-11) That reader
-                    answers NOT CHECKED (rc 3), never CLEAN, when a rule could not be
-                    dated and nothing was found, and NOT CLEAN when a rule or a lock
-                    was. Not yet verified on a live fabric.
+                    tools/test_workflow/orphans_verdict.sh. (2026-09-11) That script
+                    prints NOT CHECKED and exits 3 (its own code, not one of the codes
+                    above), never CLEAN, when a rule could not be dated and nothing was
+                    found; NOT CLEAN (its code 1) when a dated rule or a held lock was
+                    found too. Not yet verified on a live fabric.
                   stop and orphans also LIST what an app left on the NETWORK --
                     flow rules and held locks -- and delete none of it. suspected
                     by time only: a rule has no owner and its cookie is 0. G-12.

@@ -683,6 +683,11 @@ has   "  network=0/0/40"                                  "network=0/0/40" "$OUT
 has   "  and the 40 are noted"                            "NOTE: 40 rule(s) could not be dated" "$OUT"
 has   "  and the note says where each one's reason is"   "each with its reason" "$OUT"
 hasnt "  and the note no longer calls it not a FAIL"      "A NOTE and not a FAIL" "$(grep -A2 'rule(s) could not be dated' <<<"$OUT")"
+# [Co-developed with claude code -- Adam] The rules are in the report this script reads, not in
+# its own output: the verdict and the note say where, and the note gives both codes.
+has   "  the verdict says the report lists them"          "(the report of 'ndt apps orphans' lists each with its reason)" "$OUT"
+hasnt "  🔴 and not that this output lists them"           "listed above" "$OUT"
+has   "  the note gives the rc of NOT CHECKED"            "the verdict is NOT CHECKED (rc 3)" "$OUT"
 OUT="$(verdict "$FIX/ovs_undated" 5)"
 check "  🔴 OVS, a row with no usable duration: rc 3"     "3"  "$(rc_of "$OUT")"
 has   "  VERDICT: NOT CHECKED on OVS too"                 "VERDICT: NOT CHECKED -- 1 rule(s) could not be dated" "$OUT"
