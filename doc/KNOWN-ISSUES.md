@@ -700,7 +700,8 @@ the app runs, because it hands the lock to another client while the app still be
 record of the last stop `ndt` made, although the app ran again since, started and stopped by the lab
 helper's own commands. On OVS, and on P4 when the record is from an earlier boot, rules from that later
 run fall outside the old window and are not listed. On P4 in the same boot, the rules that run wrote
-through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean) when that stop's record
+through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean, each such rule is a
+`ndt status --check` problem, and `orphans_verdict.sh` prints `VERDICT: NOT CHECKED`) when that stop's record
 says `ndt` did not see the app's last writes finish, and are not listed when it saw them finish (the
 entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it" applies then).
 
@@ -936,7 +937,8 @@ longer listed under the app either: what is on the switch is then the later writ
 reads `age=UNKNOWN` under every window, as before. The recorded window ends when the wait ended, so a rule written
 through the API during the wait is listed under the stopped app, whether the window was closed or left
 open. A stop that could not see the writes finish says
-so, and then later writes read `NOT CHECKED` under the app's window ("On P4, `ndt` cannot date some
+so, and then later writes read `NOT CHECKED` under the app's window, each a `ndt status --check`
+problem with a `NOT CHECKED` verdict from `orphans_verdict.sh` ("On P4, `ndt` cannot date some
 rules", under Limitations).
 
 **What to do.** Stop an app whose last rules matter while nothing slow is under way on the fabric (no
@@ -999,9 +1001,10 @@ On a P4 fabric whose switches run NDTwin's own pipeline, `ndt apps stop`, `ndt a
 `ndt status --check` date rules from the proxy's `GET /p4/rule_clock` (`p4_rule_lines` in
 `tools/test_workflow/ndt`). Some rules cannot be dated that way. Each is listed with `age=UNKNOWN` and
 its reason, the `rules-in-window` row prints `NOT CHECKED`, which is not "clean", `ndt status --check`
-lists the rule as a problem (rc 1 while a baseline exists), and `tools/test_workflow/orphans_verdict.sh`
-answers `NOT CHECKED` (rc 3) when nothing else was found (that problem and that verdict are not yet
-verified on a live fabric):
+lists the rule as a problem (rc 1 while the record of the last `ndt up` exists, 3 without it), and
+`tools/test_workflow/orphans_verdict.sh` prints `VERDICT: NOT CHECKED` and exits 3 when nothing else
+was found. The same two hold on OVS for a rule the switch reports with no usable duration. That problem
+and that verdict are not yet verified on a live fabric. The rules `ndt` cannot date on P4:
 
 - every rule, when the rule clock does not answer, answers anything but 200, cannot be read or is of a
   version `ndt` does not read, or when `ndt` and the proxy are not on the same host in the same boot,
@@ -1043,13 +1046,16 @@ did not record it on the clock the proxy dates rules by: a record written by an 
 that ended by itself or was stopped by the lab helper's own command after `ndt` started it, a start
 read from a file's time, or a clock record that does not match the window, cannot be read, or has no
 boot id (an app the helper started and stopped by itself is the entry "Its window is the old one",
-under Apps run by `ndt`). To find what an app left behind in these cases, read the switch tables themselves. The user
+under Apps run by `ndt`). Such a window is a question `ndt` could not answer, not a rule it could not
+date: by itself it is not a `--check` problem and leaves the verdict of `orphans_verdict.sh` as it was.
+To find what an app left behind in these cases, read the switch tables themselves. The user
 guide describes this in section 4.5 (`doc/2026-11-05_user-guide.md`, the paragraph on the
 `rules-in-window` row). On a live fabric on 2026-12-11 (bmv2, `ndt up p4 4`, once each), a host route
 written back through the kernel while two apps ran read `age=UNKNOWN (P4: rewritten in place inside
 this window; its first write does not date what it holds now)` under both windows, and a route
 written through the API after a stop that did not see the last writes finish read `age=UNKNOWN (P4:
 written after this window closed, and ndt did not see the app's last writes finish)`; `ndt apps
-orphans` exited 5 both times. The other cases have not been verified on a live fabric; their tests
+orphans` exited 5 both times (those runs were before a rule that could not be dated became a
+`--check` problem and a `NOT CHECKED` verdict). The other cases have not been verified on a live fabric; their tests
 use a stand-in rule clock. These are the documented limits of `ndt`'s dating on P4, kept here as a limitation and
 not as an open defect.

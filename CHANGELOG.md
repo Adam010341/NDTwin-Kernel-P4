@@ -332,12 +332,15 @@ repository.
   cases were run. The description of `GET /p4/rule_clock` now points at the API document for the
   cases run on a live fabric. (#213)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
-  `ndt status --check`: rc 1 while a baseline exists, on every data plane, with the line
+  `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
+  without it, with the line
   `rules-in-window: N rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason`
   under the `NOT CHECKED` row. On P4 that is every case `ndt help` lists for `age=UNKNOWN`, such as
   a route an app rewrote in place; on OVS it is a rule the switch reports with no usable duration.
-  `tools/test_workflow/orphans_verdict.sh` answers `VERDICT: NOT CHECKED` (rc 3) for such a report
-  instead of `CLEAN`; a dated rule or a held lock beside it still makes it `NOT CLEAN`. A question that
+  `tools/test_workflow/orphans_verdict.sh` prints `VERDICT: NOT CHECKED -- N rule(s) could not be
+  dated ...` and exits 3 (its own code) for such a report instead of `CLEAN`; a dated rule or a held
+  lock beside it still makes it `NOT CLEAN` (exit 1). After an app set a host route on P4, a lab is
+  therefore not restored by the user guide's criterion (section 4.10) until `ndt down`. A question that
   could not be answered, with no such rule (a lost window, a lock probe with no answer, an unreadable
   table), stays as before in both. The exit codes of `ndt apps orphans` do not change. Not yet
   verified on a live fabric. See the user guide, sections 4.5 and 4.8. (#N)
