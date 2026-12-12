@@ -361,7 +361,7 @@ repository.
   questions they were. Before, a held lock beside an unread
   table or unanswered lock probes read as if everything had been asked. Its first two lines, the
   list of problems and every exit code are unchanged. Seen with the test fixtures; not yet verified
-  on a live fabric. (#N)
+  on a live fabric. (#217)
 
 #### Examples
 
