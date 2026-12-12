@@ -748,9 +748,13 @@ pipeline on P4, OVSDB on OVS), not from a setting; if no sample rate can be read
 
 3 is never "checked and matched". `--check` also prints a `rules-in-window` row: flow rules installed
 inside an app's time window and locks still held. `none` means it asked and found none; `N rule(s)
-inside an app window, M lock(s) HELD` is a problem; `NOT CHECKED: ...` means it could not ask, or
-found rules it could not date (kernel down, flow table unreadable, or on P4 the cases below), and is
-**not** "clean". Rules found are an rc 1 only while a baseline exists; without one the problem is listed under
+inside an app window, M lock(s) HELD` is a problem; `NOT CHECKED: N rule(s) could not be dated, M
+question(s) unanswerable` means it could not ask (kernel down, flow table unreadable, a lock probe with
+no answer, a lost window), or found rules it could not date (on P4 the cases below; on OVS a rule the
+switch reports with no usable duration), and is **not** "clean". A rule it could not date (N above 0)
+is a problem too, listed as `rules-in-window: N rule(s) could not be dated -- 'ndt apps orphans' lists
+each with its reason`; a question it could not answer, with no such rule, is not. Not yet verified on a
+live fabric. Rules found, and rules it could not date, are an rc 1 only while a baseline exists; without one the problem is listed under
 "everything else this report could still check" and the rc stays 3, as does an unfinished `ndt up` (the `run` row above). `ndt` deletes none of these rules.
 
 On a P4 fabric whose switches run NDTwin's own pipeline, `ndt status --check`, `ndt apps orphans` and
@@ -1102,7 +1106,10 @@ the cases section 4.5 lists; section 4.5 says which were run on a live fabric). 
 process answer wins whenever it is non-zero. Do not read this rc as a gate: read the report through
 `tools/test_workflow/orphans_verdict.sh`
 (`ndt apps orphans > r.log 2>&1; bash tools/test_workflow/orphans_verdict.sh r.log $?`), which prints
-`VERDICT: CLEAN`, `NOT CLEAN`, `NOT CHECKED` or `UNUSABLE`.
+`VERDICT: CLEAN`, `NOT CLEAN`, `NOT CHECKED` or `UNUSABLE`. A report holding a rule that could not be
+dated (`N rule(s) that could not be dated` above 0 in its tally) is `NOT CHECKED` (rc 3), not `CLEAN`,
+when nothing else was found, and `NOT CLEAN` when a dated rule or a held lock is there too. Not yet
+verified on a live fabric.
 
 A program you start by hand from this checkout's `examples/` (for instance
 `python examples/p4_energy_saving/energy_saving_sdk.py`) is not one of the five apps above, and
