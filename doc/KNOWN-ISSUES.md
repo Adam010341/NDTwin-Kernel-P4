@@ -1006,7 +1006,7 @@ rule or a held lock is found too, has an `also NOT CHECKED:` line below its coun
 lists the rule as a problem (rc 1 while the record of the last `ndt up` exists, 3 without it), and
 `tools/test_workflow/orphans_verdict.sh` prints `VERDICT: NOT CHECKED` and exits 3 when nothing else
 was found. The same two hold on OVS for a rule the switch reports with no usable duration. That problem,
-that verdict and the lines below the red row are not yet verified on a live fabric. The rules `ndt` cannot date on P4:
+that verdict and the lines the red row now prints below its counts are not yet verified on a live fabric. The rules `ndt` cannot date on P4:
 
 - every rule, when the rule clock does not answer, answers anything but 200, cannot be read or is of a
   version `ndt` does not read, or when `ndt` and the proxy are not on the same host in the same boot,
