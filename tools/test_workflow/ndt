@@ -16831,12 +16831,13 @@ usage: ndt <command>
                   --check also prints a 'rules-in-window' row: rules left inside an
                   app's window and locks still held. what could not be checked is
                   printed as NOT CHECKED and never as clean. (G-12)
-                  a rule it found and could not date is a problem too, printed beside
-                  its NOT CHECKED row (on P4 the cases 'apps orphans' lists below; on
-                  OVS a rule with no usable duration): rc 1 while there is a baseline,
-                  rc 3 without one, as for a rule found (next paragraph). a question
-                  it could not answer, with no such rule, is not a problem. Not yet
-                  verified on a live fabric.
+                  a rule it found and could not date is a problem too, listed with the
+                  other problems at the end of the report (the row reads NOT CHECKED,
+                  or is the red one when a dated rule or a held lock is found too; on
+                  P4 the cases 'apps orphans' lists below, on OVS a rule with no usable
+                  duration): rc 1 while there is a baseline, rc 3 without one, as for a
+                  rule found (next paragraph). a question it could not answer, with no
+                  such rule, is not a problem. Not yet verified on a live fabric.
                   🔴 that row was called 'residue' until 2026-09-12. One word named
                   two findings: this one, and the line 'clean' prints as
                   'XX residue: <proc> holding :<port>', which is a PROCESS and which

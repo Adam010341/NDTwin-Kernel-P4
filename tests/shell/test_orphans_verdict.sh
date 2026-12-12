@@ -270,6 +270,23 @@ rules-in-window (nothing below is deleted)
 EOF
 
 # [Co-developed with claude code -- Adam]
+# A held lock AND a rule that could not be dated: the lock is a finding, so NOT CLEAN.
+mk lock_and_undated <<'EOF'
+  ok  no untracked app processes
+
+rules-in-window (nothing below is deleted)
+    lock  routing_lock free
+  XX    lock  graph_lock HELD -- held_by_lease=4, frees itself in 30s (TTL)
+    lock  power_lock free
+    te     window 2026-12-12 10:00:00 -> now (600s)
+  XX      rule  dpid=2 table=0 pri=96 match={"in_port": 1} actions=["OUTPUT:2"]  age=UNKNOWN (no usable duration_sec -- it can be placed neither inside nor outside the window)
+  XX      1 rule(s) listed: 0 dated inside the window,
+  XX      1 with age=UNKNOWN. the dated ones are SUSPECTED by time only -- a
+    NOT deleted, and nothing here deletes them.
+    tally: 0 dated rule(s) in a window, 1 lock(s) held, 1 rule(s) that could not be dated, 0 question(s) not answerable
+EOF
+
+# [Co-developed with claude code -- Adam]
 # A dated rule in a window AND a rule that could not be dated: something IS there, so the finding
 # outranks the NOT CHECKED that the undated rule alone would give.
 mk dated_and_undated <<'EOF'
@@ -696,6 +713,11 @@ OUT="$(verdict "$FIX/dated_and_undated" 4)"
 check "  🔴 a dated rule beside an undated one: NOT CLEAN, rc 1" "1" "$(rc_of "$OUT")"
 has   "  naming the dated rule"                           "VERDICT: NOT CLEAN -- 1 dated rule(s) in a window" "$OUT"
 hasnt "  and not NOT CHECKED"                             "VERDICT: NOT CHECKED" "$OUT"
+OUT="$(verdict "$FIX/lock_and_undated" 4)"
+check "  🔴 a held lock beside an undated rule: NOT CLEAN, rc 1" "1" "$(rc_of "$OUT")"
+has   "  naming the held lock"                            "VERDICT: NOT CLEAN -- 1 lock(s) held" "$OUT"
+hasnt "  and not NOT CHECKED (lock + undated)"            "VERDICT: NOT CHECKED" "$OUT"
+has   "  the undated rule is still noted"                 "NOTE: 1 rule(s) could not be dated" "$OUT"
 
 # =================================================================================================
 section "🔴 KERNEL DOWN 1/3 -- after 'ndt down' the network half cannot be checked, and says so"

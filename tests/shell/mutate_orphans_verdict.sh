@@ -10,9 +10,10 @@
 # probes answering `NOT CHECKED (http 500)` read `VERDICT: CLEAN` rc 0, and the 78 green cells of
 # that suite had nothing to say about it.
 #
-# The eight mutations below are the eight ways this reader can lie while looking healthy. Six
-# attack the 2026-09-11 floor (`NOT CHECKED`, rc 3) and its two boundaries; two attack behaviour
-# that predates it, so the gate protects the whole reader and not only the newest cell:
+# The mutations below are the ways this reader can lie while looking healthy. Of the first eight, six
+# attack the 2026-09-11 floor (`NOT CHECKED`, rc 3) and its two boundaries and two attack behaviour
+# that predates it, so the gate protects the whole reader and not only the newest cell; M9-M12 attack the
+# stack half, and M13-M15 the undated rule (listed below). [Co-developed with claude code -- Adam]
 #
 #   M1  the floor never fires                       -> ALL-BLIND 1/4
 #   M2  the floor fires on PARTIAL blindness        -> ALL-BLIND 2/4   (the CLEAN side)

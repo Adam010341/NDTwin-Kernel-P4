@@ -694,6 +694,39 @@ set_windows 1
 mk_entries 9000
 
 # [Co-developed with claude code -- Adam]
+# 9.13 Something found beside a rule that could not be dated: the row is the red one, and the list
+# of problems carries both lines, so the undated rule is not hidden behind the finding.
+record ovs; set_windows 1
+python3 - "$FIX/entries.json" <<'PY2'
+import json, sys
+def row(dur, pri, acts):
+    r = {"actions": acts, "byte_count": 0, "cookie": 0, "duration_nsec": 91000000, "flags": 0,
+         "hard_timeout": 0, "idle_timeout": 0, "length": 96, "match": {"in_port": 1},
+         "packet_count": 0, "priority": pri, "table_id": 0}
+    if dur is not None: r["duration_sec"] = dur
+    return r
+json.dump([{"dpid": 1, "flows": {"1": [row(300, 97, ["OUTPUT:1"])]}},
+           {"dpid": 2, "flows": {"2": [row(None, 96, ["OUTPUT:2"])]}}], open(sys.argv[1], "w"))
+PY2
+OUT="$(run_status --check)"; show_row "$OUT"
+has_line "9.13 OVS, a dated rule and an undated one: the red row" "$ROW_FIRST" "1 rule(s) inside an app window, 0 lock(s) HELD" "$OUT"
+has   "  9.13 OVS: the dated rule is a problem"           "- rules-in-window: 1 rule(s) installed inside an app's window and 0 held lock(s)" "$OUT"
+has   "🔴 9.13 OVS: and the undated rule is a problem too" \
+      "- rules-in-window: 1 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+check "  9.13 OVS: rc 1"                                  "1" "$(rc_of "$OUT")"
+record p4; p4_state rewrite
+OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"; show_row "$OUT"
+has_line "9.13 P4, a held lock and 2 rewritten routes: the red row" "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has   "  9.13 P4: the held lock is a problem"             "- rules-in-window: 0 rule(s) installed inside an app's window and 1 held lock(s)" "$OUT"
+has   "🔴 9.13 P4: and the 2 undated rules are a problem too" \
+      "- rules-in-window: 2 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+check "  9.13 P4: rc 1"                                   "1" "$(rc_of "$OUT")"
+p4_clear
+record ovs
+set_windows 1
+mk_entries 9000
+
+# [Co-developed with claude code -- Adam]
 check "🔴 no case in this suite reached a port (curl guard log is empty)" "" \
       "$(cat "$FIX/curl_guard.log" 2>/dev/null)"
 

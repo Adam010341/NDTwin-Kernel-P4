@@ -173,8 +173,10 @@ check "case 12b the restore criterion still calls rc 1 not-restored" \
       "yes" "$(says '1.*not restored')"
 check "case 12c the restore criterion says rc 5 measured nothing" \
       "yes" "$(says '5.*checked nothing')"
+# [Co-developed with claude code -- Adam] On item 2's own line: a later bullet of the block names the
+# script and its CLEAN verdict too (the state after `ndt down`), and must not stand in for item 2.
 check "case 13 the restore criterion reads orphans_verdict.sh's VERDICT, not a rc" \
-      "yes/yes" "$(says 'orphans_verdict.sh')/$(says 'VERDICT: CLEAN')"
+      "yes/yes" "$(says '^2\. .*orphans_verdict\.sh')/$(says '^2\. .*VERDICT: CLEAN')"
 
 # --- case 15: the guide does not type what `ndt help` computes --------------------------------
 # The size of ports.sh's table ("N rule(s), M port(s)") and its port list are printed by `ndt help`
