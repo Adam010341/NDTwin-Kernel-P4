@@ -748,7 +748,10 @@ pipeline on P4, OVSDB on OVS), not from a setting; if no sample rate can be read
 
 3 is never "checked and matched". `--check` also prints a `rules-in-window` row: flow rules installed
 inside an app's time window and locks still held. `none` means it asked and found none; `N rule(s)
-inside an app window, M lock(s) HELD` is a problem; `NOT CHECKED: N rule(s) could not be dated, M
+inside an app window, M lock(s) HELD` is a problem; when something beside it could not be read, up to three
+lines below it say so, each only when true: `also NOT CHECKED: N rule(s) could not be dated, M question(s)
+unanswerable`, `the flow table could NOT be read -- rules NOT checked (not 'none found').` and `K of 3
+lock(s) could NOT be checked` (those three lines are not yet verified on a live fabric); `NOT CHECKED: N rule(s) could not be dated, M
 question(s) unanswerable` means it could not ask (flow table unreadable, a lock probe with no answer, a
 lost window; with the kernel down the row reads `NOT CHECKED -- :8000 is closed` instead), or found rules it could not date (on P4 the cases below; on OVS a rule the
 switch reports with no usable duration), and is **not** "clean". A rule it could not date (N above 0)

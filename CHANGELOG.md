@@ -353,6 +353,13 @@ repository.
   could not be answered, with no such rule (a lost window, a lock probe with no answer, an unreadable
   table), stays as before in both. The exit codes of `ndt apps orphans` do not change. Not yet
   verified on a live fabric. See the user guide, sections 4.5 and 4.8. (#216)
+- The red `rules-in-window` row of `ndt status --check` now says below its counts what it could not
+  read: `also NOT CHECKED: N rule(s) could not be dated, M question(s) unanswerable`,
+  `the flow table could NOT be read -- rules NOT checked (not 'none found').` and
+  `K of 3 lock(s) could NOT be checked`, each only when true. Before, a held lock beside an unread
+  table or unanswered lock probes read as if everything had been asked. Its first two lines, the
+  list of problems and every exit code are unchanged. Seen with the test fixtures; not yet verified
+  on a live fabric. (#N)
 
 #### Examples
 

@@ -16849,7 +16849,10 @@ usage: ndt <command>
                   printed as NOT CHECKED and never as clean. (G-12)
                   a rule it found and could not date is a problem too, listed with the
                   other problems at the end of the report (the row reads NOT CHECKED,
-                  or is the red one when a dated rule or a held lock is found too; on
+                  or is the red one when a dated rule or a held lock is found too; the
+                  red one then says below its counts what it could not read: rules it
+                  could not date, questions it could not answer, a flow table it could
+                  not read, lock probes with no answer; on
                   P4 the cases 'apps orphans' lists below, on OVS a rule with no usable
                   duration): rc 1 while there is a baseline, rc 3 without one, as for a
                   rule found (next paragraph). a question it could not answer, with no
