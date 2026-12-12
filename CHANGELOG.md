@@ -55,6 +55,13 @@ repository.
   with such a value used to write a drop rule. A write the kernel passes on is still answered
   `200 queued`; the proxy's refusal shows in `GET /ndt/get_flow_dispatch_status`.
   (#90, #108, #112, #152)
+- **Scripts that read `ndt status --check` or `tools/test_workflow/orphans_verdict.sh`:** a rule `ndt`
+  found and could not date now makes `--check` exit 1 (3 with no baseline) where it exited 0, and
+  makes `orphans_verdict.sh` exit 3 with `VERDICT: NOT CHECKED` where it exited 0 with `VERDICT: CLEAN`,
+  when nothing else was found. On P4 that follows every route an app sets for a host, and every write
+  through the API after a stop whose last writes `ndt` did not see finish (each stop `ndt down` makes),
+  so a check taken before `ndt down` reads that way; after `ndt down` it reads as before. `ndt apps
+  orphans` keeps its codes. Not yet verified on a live fabric. (#216)
 
 ### Added
 
@@ -331,6 +338,21 @@ repository.
   or `sim`, and points at the user guide, section 4.8; the second points at section 4.5 for which
   cases were run. The description of `GET /p4/rule_clock` now points at the API document for the
   cases run on a live fabric. (#213)
+- A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
+  `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
+  without it, with the line
+  `rules-in-window: N rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason`
+  in its list of problems; the row reads `NOT CHECKED`, or is the red one when a dated rule or a held
+  lock was found too. On P4 that is every case `ndt help` lists for `age=UNKNOWN`, such as
+  a route an app rewrote in place; on OVS it is a rule the switch reports with no usable duration.
+  `tools/test_workflow/orphans_verdict.sh` prints `VERDICT: NOT CHECKED -- N rule(s) could not be
+  dated ...` and exits 3 (its own code) for such a report instead of `CLEAN`, when nothing else was
+  found; a dated rule, a held lock or a blind process half beside it still makes it `NOT CLEAN`
+  (exit 1). A check taken before `ndt down` after an app set a host route on P4 therefore does not
+  pass the user guide's restore criterion (section 4.10). A question that
+  could not be answered, with no such rule (a lost window, a lock probe with no answer, an unreadable
+  table), stays as before in both. The exit codes of `ndt apps orphans` do not change. Not yet
+  verified on a live fabric. See the user guide, sections 4.5 and 4.8. (#216)
 
 #### Examples
 

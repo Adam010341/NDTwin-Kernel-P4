@@ -17,10 +17,10 @@
 # 🔴 FOUR DIRECTIONS, because "make --check see residue" has three wrong answers that look
 # like fixes:
 #   * always red -- group 2's clean fabric must stay rc 0, or the gate is ignored inside a day;
-#   * red on "could not check" -- group 4: on P4 a route an app rewrote in place cannot be dated
-#     from the proxy's rule clock, so folding that into the verdict makes --check red after every
-#     app that set a route, and doc/2026-11-05_user-guide.md section 4.5 makes rc 0 the
-#     healthy-P4 answer;
+#   * red on every "could not check" -- groups 8 and 9: a question nobody could answer (a lost
+#     window, an unanswered lock probe, an unreadable table) stays rc 0, said in words. What IS
+#     red is narrower and was decided on 2026-12-07: a rule ndt could not date (group 4 on P4,
+#     9.10 on OVS) is a problem, rc 1 with a baseline; [Co-developed with claude code -- Adam]
 #   * silent on "could not check" -- group 4 again, from the other side: it must SAY it did not
 #     check, in words, and must never be printed as clean;
 #   * scanning on plain `ndt status` too -- group 5: the scan is a flow-table GET plus three
@@ -286,11 +286,12 @@ OUT="$(FX_LOCKS=held run_status --check)"
 has   "the lock is counted"                              "1 lock(s) HELD" "$OUT"
 check "🔴 and --check is red on it"                      "1" "$(rc_of "$OUT")"
 
-section "4. 🔴 'could not check' is said in words -- and is NOT the verdict"
+section "4. 🔴 'could not check' is said in words; a rule that could not be dated is a problem"
 # [Co-developed with claude code -- Adam]
 # On P4 ndt dates rules from the proxy's rule clock. A route an app rewrote in place inside its
 # window (every route an app sets for a host) cannot be dated: its first write is the bring-up's.
-# That is a limit of ndt (KNOWN-ISSUES), not a state of the lab, and it is not the verdict.
+# Decided 2026-12-07: a rule ndt could not date is a --check problem (rc 1 with a baseline), on
+# every plane. The row still says NOT CHECKED and never 'none'.
 record p4
 p4_state rewrite; rm -f "$FIX/rule_clock.reads"
 OUT="$(FX_PLANE=p4 run_status --check)"
@@ -299,8 +300,20 @@ has   "it says NOT CHECKED"                              "rules-in-window NOT CH
 has   "🔴 and says what that does not mean"              "this is not 'the network is clean'" "$OUT"
 has   "  naming what ndt could not do on P4"             "on P4, some rules could not be dated from the proxy's rule clock." "$OUT"
 has   "🔴 and says the locks WERE checked"               "the locks WERE checked" "$OUT"
-check "🔴 but a healthy P4 fabric still passes: rc 0"    "0" "$(rc_of "$OUT")"
-hasnt "  and it is not listed as a problem"              "- rules-in-window:" "$OUT"
+check "🔴 a P4 rule that could not be dated is a problem: rc 1" "1" "$(rc_of "$OUT")"
+has   "🔴 and it is listed as a problem, with its count" \
+      "- rules-in-window: 2 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+hasnt "  and it is not called rules inside a window"     "rule(s) installed inside an app's window" "$OUT"
+hasnt "  and does not also say ok"                       "check: ok" "$OUT"
+
+# [Co-developed with claude code -- Adam]
+# Without a baseline the whole report is rc 3, and the problem is listed under what it could still
+# check, as for a rule found (the help on --check says so).
+rm -f "$FIX/.test_run/up.target"
+OUT="$(FX_PLANE=p4 run_status --check)"
+check "  no baseline: rc 3, as for any problem without one" "3" "$(rc_of "$OUT")"
+has   "  no baseline: the problem is still listed"       "rules-in-window: 2 rule(s) could not be dated" "$OUT"
+record p4
 
 # ...and a held lock on P4 IS still residue: locks are kernel state, not flow stats.
 OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"
@@ -360,7 +373,7 @@ OUT="$(FX_PLANE=p4 run_status --check)"
 has   "🔴 two windows over the same 2 rows: still 2"     "NOT CHECKED: 2 rule(s) could not be dated" "$OUT"
 hasnt "  and not 4"                                      "NOT CHECKED: 4 rule(s)" "$OUT"
 check "  and the rc is the one-window rc"                "$ONE_RC" "$(rc_of "$OUT")"
-check "  which is still 0 on a healthy P4 fabric"        "0" "$(rc_of "$OUT")"
+check "  which is 1: a rule that could not be dated is a problem" "1" "$(rc_of "$OUT")"
 p4_clear; mk_entries 9000; started_ago te 600
 # [Co-developed with claude code -- Adam]
 # The same count off P4, by the listed line: two windows over the same two rows with no duration.
@@ -411,7 +424,8 @@ section "8. 🔴 a flow table that could not be read is NOT CHECKED with 1 quest
 # A table that would not parse used to be counted once per app window, so with no window the row
 # printed `none ... (asked, not assumed)` over a table nobody had read, and with two windows it
 # counted 2. A table that is not there at all was already 1. The rc of --check stays 0 for this
-# row in every case: "could not check" is said in words and is not the verdict (group 4).
+# row in every case: a question alone is said in words and is not the verdict; only a rule that
+# could not be dated is a problem (group 4). [Co-developed with claude code -- Adam]
 set_windows() {   # <0|1|2> -- none, te, or nsr and te
     rm -f "$FIX/.test_run/pids/app_te.pid" "$FIX/.test_run/pids/app_nsr.pid" \
           "$FIX/.test_run/logs/app_te.log" "$FIX/.test_run/logs/app_nsr.log"
@@ -515,6 +529,11 @@ hasnt "🔴 9.2 OVS, a LOST window: the P4 lines are not printed"    "some rules
 hasnt "🔴 9.2 OVS, a LOST window: nothing about P4"           "on P4" "$(row_of "$OUT")"
 has_line "9.2 OVS, a LOST window: every lock answered"      "" "$L_LOCKS_OK" "$OUT"
 check "  9.2 OVS, a LOST window: rc 0, as before"           "0" "$(rc_of "$OUT")"
+# [Co-developed with claude code -- Adam]
+# The decision of 2026-12-07 makes a rule that could not be dated a problem. A question nobody could
+# answer, with no such rule, is not one: it stays NOT CHECKED in words, rc 0.
+check "🔴 9.2 OVS, a LOST window: a question alone is not a problem" "" \
+      "$(grep -F -- '- rules-in-window:' <<<"$OUT")"
 
 # 9.3 P4 with an app window over a readable table: the P4 lines, and not the single line
 record p4; p4_state rewrite
@@ -525,7 +544,7 @@ has_line "🔴 9.3 P4: the second P4 line"                     "" "$L_PLANE2" "$
 hasnt "🔴 9.3 P4: not the single line"                        "what was not checked, and why" "$OUT"
 hasnt "  9.3 P4: not the old sentence"                        "ndt cannot tell when a rule was installed" "$OUT"
 has_line "9.3 P4: every lock answered"                      "" "$L_LOCKS_OK" "$OUT"
-check "  9.3 P4: rc 0"                                      "0" "$(rc_of "$OUT")"
+check "🔴 9.3 P4: rc 1 (2 rules could not be dated)"       "1" "$(rc_of "$OUT")"
 
 # 9.4 OVS, a readable table, and lock probes that get no answer
 record ovs; set_windows 1; mk_entries 9000
@@ -545,7 +564,7 @@ has_line "🔴 9.5 P4, locks unanswered: the first P4 line"        "" "$L_PLANE1
 has_line "🔴 9.5 P4, locks unanswered: the second P4 line"   "" "$L_PLANE2" "$OUT"
 has_line "🔴 9.5 P4, locks unanswered: 3 of 3 NOT checked"    "" "$L_LOCKS_NO" "$OUT"
 hasnt "🔴 9.5 P4, locks unanswered: never 'WERE checked'"     "the locks WERE checked" "$OUT"
-check "  9.5 P4, locks unanswered: rc 0"                    "0" "$(rc_of "$OUT")"
+check "  9.5 P4, locks unanswered: rc 1 (2 rules could not be dated)" "1" "$(rc_of "$OUT")"
 p4_clear; set_windows 1
 record ovs
 
@@ -640,7 +659,9 @@ has_line "🔴 9.10 OVS, a rule with no duration_sec: the single line" "" "$L_OT
 hasnt "🔴 9.10 OVS, a rule with no duration_sec: the P4 lines are not printed" "some rules could not be dated from the proxy's rule clock" "$OUT"
 hasnt "🔴 9.10 OVS, a rule with no duration_sec: nothing about P4" "which rules, and why each one" "$(row_of "$OUT")"
 has_line "9.10 OVS, a rule with no duration_sec: every lock answered" "" "$L_LOCKS_OK" "$OUT"
-check "  9.10 OVS, a rule with no duration_sec: rc 0"         "0" "$(rc_of "$OUT")"
+check "🔴 9.10 OVS, a rule with no duration_sec: rc 1, a problem as on P4" "1" "$(rc_of "$OUT")"
+has   "🔴 9.10 OVS, a rule with no duration_sec: listed as a problem" \
+      "- rules-in-window: 1 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
 set_windows 1
 mk_entries 9000
 
@@ -667,6 +688,39 @@ for what in "NOT CHECKED" "some rules could not be dated from the proxy's rule c
 done
 check "🔴 9.12 P4, one lock held: rc 1, as for a held lock on any plane" "1" "$(rc_of "$OUT")"
 check "  9.12 premise: the fixture rule clock was read" "yes" "$([[ -s "$FIX/rule_clock.reads" ]] && echo yes || echo no)"
+p4_clear
+record ovs
+set_windows 1
+mk_entries 9000
+
+# [Co-developed with claude code -- Adam]
+# 9.13 Something found beside a rule that could not be dated: the row is the red one, and the list
+# of problems carries both lines, so the undated rule is not hidden behind the finding.
+record ovs; set_windows 1
+python3 - "$FIX/entries.json" <<'PY2'
+import json, sys
+def row(dur, pri, acts):
+    r = {"actions": acts, "byte_count": 0, "cookie": 0, "duration_nsec": 91000000, "flags": 0,
+         "hard_timeout": 0, "idle_timeout": 0, "length": 96, "match": {"in_port": 1},
+         "packet_count": 0, "priority": pri, "table_id": 0}
+    if dur is not None: r["duration_sec"] = dur
+    return r
+json.dump([{"dpid": 1, "flows": {"1": [row(300, 97, ["OUTPUT:1"])]}},
+           {"dpid": 2, "flows": {"2": [row(None, 96, ["OUTPUT:2"])]}}], open(sys.argv[1], "w"))
+PY2
+OUT="$(run_status --check)"; show_row "$OUT"
+has_line "9.13 OVS, a dated rule and an undated one: the red row" "$ROW_FIRST" "1 rule(s) inside an app window, 0 lock(s) HELD" "$OUT"
+has   "  9.13 OVS: the dated rule is a problem"           "- rules-in-window: 1 rule(s) installed inside an app's window and 0 held lock(s)" "$OUT"
+has   "🔴 9.13 OVS: and the undated rule is a problem too" \
+      "- rules-in-window: 1 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+check "  9.13 OVS: rc 1"                                  "1" "$(rc_of "$OUT")"
+record p4; p4_state rewrite
+OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"; show_row "$OUT"
+has_line "9.13 P4, a held lock and 2 rewritten routes: the red row" "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has   "  9.13 P4: the held lock is a problem"             "- rules-in-window: 0 rule(s) installed inside an app's window and 1 held lock(s)" "$OUT"
+has   "🔴 9.13 P4: and the 2 undated rules are a problem too" \
+      "- rules-in-window: 2 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+check "  9.13 P4: rc 1"                                   "1" "$(rc_of "$OUT")"
 p4_clear
 record ovs
 set_windows 1

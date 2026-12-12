@@ -748,9 +748,13 @@ pipeline on P4, OVSDB on OVS), not from a setting; if no sample rate can be read
 
 3 is never "checked and matched". `--check` also prints a `rules-in-window` row: flow rules installed
 inside an app's time window and locks still held. `none` means it asked and found none; `N rule(s)
-inside an app window, M lock(s) HELD` is a problem; `NOT CHECKED: ...` means it could not ask, or
-found rules it could not date (kernel down, flow table unreadable, or on P4 the cases below), and is
-**not** "clean". Rules found are an rc 1 only while a baseline exists; without one the problem is listed under
+inside an app window, M lock(s) HELD` is a problem; `NOT CHECKED: N rule(s) could not be dated, M
+question(s) unanswerable` means it could not ask (flow table unreadable, a lock probe with no answer, a
+lost window; with the kernel down the row reads `NOT CHECKED -- :8000 is closed` instead), or found rules it could not date (on P4 the cases below; on OVS a rule the
+switch reports with no usable duration), and is **not** "clean". A rule it could not date (N above 0)
+is a problem too, listed as `rules-in-window: N rule(s) could not be dated -- 'ndt apps orphans' lists
+each with its reason`; a question it could not answer, with no such rule, is not. Not yet verified on a
+live fabric. Rules found, and rules it could not date, are an rc 1 only while a baseline exists; without one the problem is listed under
 "everything else this report could still check" and the rc stays 3, as does an unfinished `ndt up` (the `run` row above). `ndt` deletes none of these rules.
 
 On a P4 fabric whose switches run NDTwin's own pipeline, `ndt status --check`, `ndt apps orphans` and
@@ -759,7 +763,9 @@ was last written"), not from `duration_sec`, which on P4 counts from a rule's fi
 twin's own control plane wrote (the bring-up routes, and the route the proxy puts back for a host after
 an app deletes its own route for it) is not listed. A
 rule an app or an operator wrote through the API inside an app's window is listed with its age, as on
-OVS. A rule is listed as `age=UNKNOWN`, and the row reads `NOT CHECKED`, when:
+OVS. A rule is listed as `age=UNKNOWN`, the row reads `NOT CHECKED`, and the rule is a `--check`
+problem as said for the `rules-in-window` row above (and, when nothing else was found, makes
+`orphans_verdict.sh` print `VERDICT: NOT CHECKED`, 4.8), when:
 
 - the proxy's rule clock does not answer, answers anything but 200, is unreadable, or is of a version
   `ndt` does not read;
@@ -798,6 +804,8 @@ An app's window is itself `NOT CHECKED` (one unanswered question, and no rule is
 `ndt` did not record it on the clock the proxy uses: a record written by an older `ndt`, an app that
 ended by itself or was stopped by the lab helper's own command after `ndt` started it, a start read
 from a file's time, or a clock record that does not match the window, cannot be read, or has no boot id.
+Such a window is a question `ndt` could not answer, not a rule it could not date: by itself it is not a
+`--check` problem and does not change the verdict of `orphans_verdict.sh`.
 An app the lab helper started and stopped by itself after an `ndt apps stop` is answered from that
 stop's record (KNOWN-ISSUES, "Its window is the old one"). A window recorded before a reboot is never
 compared with the proxy's times: no rule written through the API is listed under it, and a rule the
@@ -812,7 +820,8 @@ route written back unchanged through the kernel (`POST /ndt/modify_flow_entry`) 
 `te` ran was listed under both windows as `age=UNKNOWN (P4: rewritten in place inside this window;
 its first write does not date what it holds now)`, `ndt apps orphans` counted it once (`1 rule(s)
 that could not be dated`) and exited 5, and `ndt status --check` read `NOT CHECKED: 1 rule(s) could
-not be dated, 0 question(s) unanswerable`. A second run the same evening gave the same outcomes,
+not be dated, 0 question(s) unanswerable` (that run was before a rule that could not be dated became a
+`--check` problem). A second run the same evening gave the same outcomes,
 with times of its own, and also showed a fabric with `te` running and nothing written through the
 API: `ndt apps orphans` said `no flow entry arrived during that window` and exited 0, and
 `ndt status --check` read `rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held`.
@@ -827,7 +836,7 @@ What a healthy lab looks like:
 
 | Plane | Expect |
 |---|---|
-| P4 | `ndt status --check` exits 0 and prints `check: ok` |
+| P4 | `ndt status --check` exits 0 and prints `check: ok`, as long as no rule in an app's window could not be dated: after an app rewrote a host route it exits 1 (the `rules-in-window` row above) |
 | OVS | the last lines of `ndt up` say the data plane forwards. `--check` also lists links that are down; see below |
 
 The kernel marks a link and a host up only after the controller reports it. A host is reported up
@@ -1102,7 +1111,13 @@ the cases section 4.5 lists; section 4.5 says which were run on a live fabric). 
 process answer wins whenever it is non-zero. Do not read this rc as a gate: read the report through
 `tools/test_workflow/orphans_verdict.sh`
 (`ndt apps orphans > r.log 2>&1; bash tools/test_workflow/orphans_verdict.sh r.log $?`), which prints
-`VERDICT: CLEAN`, `NOT CLEAN`, `NOT CHECKED` or `UNUSABLE`.
+`VERDICT: CLEAN`, `NOT CLEAN`, `NOT CHECKED` or `UNUSABLE`, and exits with its own code (0, 1, 3 or 2,
+in that order), not one of the codes above. When the report lists a rule it could not date (its
+`tally:` line, which counts what the report found, says `N rule(s) that could not be dated` with N
+above 0) and found nothing else, the script prints `VERDICT: NOT CHECKED -- N rule(s) could not be
+dated (the report of 'ndt apps orphans' lists each with its reason); ...` and exits 3, never `CLEAN`;
+when a dated rule or a held lock was found too, it prints `VERDICT: NOT CLEAN` and exits 1. Not yet
+verified on a live fabric.
 
 A program you start by hand from this checkout's `examples/` (for instance
 `python examples/p4_energy_saving/energy_saving_sdk.py`) is not one of the five apps above, and
@@ -1254,6 +1269,23 @@ All three together mean restored.
 - `ndt down` itself passes with rc 0 or 3 (3 means there was nothing to tear down when it started); rc 1 means it measured something dirty, which includes an app or what an app left running that it did not stop.
 - `ndt clean` returning 1 means something is still there, so the lab is not restored.
 - `ndt clean` returning 5 means a guard blocked it and it checked nothing: read who is blocking, wait for it to finish, then judge again. 5 is not a pass for any of the three.
+- On P4, a check taken while the kernel is still up meets a rule `ndt` cannot date whenever an app's
+  window holds one. The usual two: an app set a route for a host (it rewrites that host's entry in
+  place); and, after a stop whose last writes `ndt` did not see finish (every stop `ndt down` makes, and
+  an `ndt apps stop` that could not see them finish), any rule written through the API later in the same
+  boot, which is listed under that app, also after `ndt down` and `ndt up`. Section 4.5 lists the others.
+  Then `ndt status --check` lists `rules-in-window: N rule(s) could not be dated -- 'ndt apps orphans'
+  lists each with its reason` among its problems and exits 1 (3 with no baseline), so it no longer agrees
+  with item 3 if it exited 0 at the start; and `orphans_verdict.sh`, when nothing else was found, prints
+  `VERDICT: NOT CHECKED -- N rule(s) could not be dated ...` and exits 3 (a blind process half, the usual
+  answer for an app the lab helper started, makes it `NOT CLEAN` instead). Neither is a pass, and neither
+  is a finding: `ndt` cannot tell whether such a rule is an app's, and `ndt apps orphans` lists each one
+  with its reason. After `ndt down` the fabric's rules are gone: with no app process left the script
+  prints `VERDICT: CLEAN -- the process half only; the network half was NOT checked (kernel down)` and
+  exits 0, and `--check` exits 3 when `ndt down` removed the baseline (4.9). With the kernel up, a rule
+  stops being listed under an app once that app is started again with `ndt apps <name>` (the start
+  removes the record of its last stop), until an app sets a route again; and a window recorded before a
+  reboot is never compared with later writes. Not yet verified on a live fabric.
 
 <!-- NDT-RESTORE-CRITERION:END -->
 

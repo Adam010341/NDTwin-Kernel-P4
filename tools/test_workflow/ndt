@@ -14223,8 +14223,10 @@ RESIDUE_P4_CLOCK=""
 # remedies (`ndt apps stop <name>` versus a hand-written delete_flow_entry).
 # 🔴 An UNDATABLE rule is 5, not 4. "I found a rule I cannot place" is a failure to check, not
 # a finding -- and on P4 every app's route for a host is one (rewritten in place: rule 7c of
-# p4_entry_verdict), so calling it residue would make the verb red over every app that set a route
-# and teach everyone to ignore it. [Co-developed with claude code -- Adam]
+# p4_entry_verdict), so calling it residue would make this rc 4 over every app that set a route,
+# naming a remedy (delete the rule) that does not apply. [Co-developed with claude code -- Adam]
+# `ndt status --check` does count it, since 2026-12-07, but as its own problem line
+# (status_residue_row), not as residue: this rc stays 5.
 # 🔴 RESIDUE_UNKNOWABLE is NOT here, and that is deliberate rather than an oversight: a
 # question with no channel to ask it on cannot be answered by anyone at any time, so folding it
 # in would make every verb red on every machine forever. What it must not do is disappear --
@@ -14253,15 +14255,17 @@ residue_verdict() {
 # the identifiers would rewrite every anchor in tests/shell/mutate_apps_stop_lists_rules.sh and
 # tests/shell/mutate_ndt_*.sh in the same commit as a wording change, which is exactly how a
 # rename stops being reviewable. Whoever renames them next should do it on its own.
-# 🔴 RED ON 4, NOT ON 5, and the row says which it was on every run. The rule is "residue found
-# => rc non-zero" -- residue found, not residue unmeasurable. The difference matters because
-# on P4 a rule rewritten in place inside a window cannot be dated (every app's route for a
-# host is one), and a P4 switch the proxy could not answer for leaves all of its rules undated,
-# so folding 5 into the verdict would make `ndt status --check` red whenever that happens -- and
-# doc/2026-11-05_user-guide.md (4.5) gives rc 0 with `check: ok` as the healthy-P4 answer.
-# A gate that can never pass is ignored within a day, which is how G-12's own green checks
-# stopped being read. So 5 is printed, in words, saying it is NOT 'the network is clean'.
-# [Co-developed with claude code -- Adam] Making 5 a problem is a later change, on every plane.
+# 🔴 RED ON 4, and on a rule that could not be dated; NOT on a question alone. The row says which
+# it was on every run. [Co-developed with claude code -- Adam]
+# Decided 2026-12-07, on every plane: a rule the report found and could not date (RESIDUE_UNDATABLE
+# -- on P4 a route rewritten in place inside a window, every rule of a switch the proxy could not
+# answer for, and the other cases `ndt help` lists; on OVS a row with no usable duration) may be
+# an app's, so it is a problem, raised beside the NOT CHECKED row (rc 1 with a baseline). A
+# question nobody could answer with no such rule behind it (RESIDUE_BLIND alone: a lost window, a
+# lock probe with no answer, an unreadable table, a P4 window ndt did not record on its own
+# clock) stays rc 0 and is printed, in words, as NOT 'the network is clean': a lost window is the
+# ordinary state of any machine where an app once ran, and a gate that can never pass is ignored
+# within a day, which is how G-12's own green checks stopped being read.
 STATUS_RESIDUE_PROBLEMS=()
 status_residue_row() {
     STATUS_RESIDUE_PROBLEMS=()
@@ -14297,6 +14301,10 @@ status_residue_row() {
            printf '  %-14s %s\n' "" "the locks WERE checked: $RESIDUE_LOCKS held.  details:  ndt apps orphans" ;;
         *) printf '  %-14s %s\n' "rules-in-window" "none -- 0 rule(s) in any app window, 0 lock(s) held (asked, not assumed)" ;;
     esac
+    # [Co-developed with claude code -- Adam]
+    # A rule that could not be dated is a problem (decided 2026-12-07), beside a rule found or alone.
+    (( RESIDUE_UNDATABLE > 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason")
     # [Co-developed with claude code -- Adam]
     # 🔴 G-55. `none ... (asked, not assumed)` above is a true sentence about an empty table and
     # a true sentence about a table full of rules none of which fell in a window, and until now
@@ -16823,6 +16831,13 @@ usage: ndt <command>
                   --check also prints a 'rules-in-window' row: rules left inside an
                   app's window and locks still held. what could not be checked is
                   printed as NOT CHECKED and never as clean. (G-12)
+                  a rule it found and could not date is a problem too, listed with the
+                  other problems at the end of the report (the row reads NOT CHECKED,
+                  or is the red one when a dated rule or a held lock is found too; on
+                  P4 the cases 'apps orphans' lists below, on OVS a rule with no usable
+                  duration): rc 1 while there is a baseline, rc 3 without one, as for a
+                  rule found (next paragraph). a question it could not answer, with no
+                  such rule, is not a problem. Not yet verified on a live fabric.
                   🔴 that row was called 'residue' until 2026-09-12. One word named
                   two findings: this one, and the line 'clean' prints as
                   'XX residue: <proc> holding :<port>', which is a PROCESS and which
@@ -16983,7 +16998,11 @@ usage: ndt <command>
                     true and unreachable at the same time. The stderr says so when
                     it happens ("and the network is not clean either (rules-in-window rc
                     would be 4)"), and the fix for a gate is to read the report:
-                    tools/test_workflow/orphans_verdict.sh. (2026-09-11)
+                    tools/test_workflow/orphans_verdict.sh. (2026-09-11) That script
+                    prints NOT CHECKED and exits 3 (its own code, not one of the codes
+                    above), never CLEAN, when a rule could not be dated and nothing was
+                    found; NOT CLEAN (its code 1) when a dated rule or a held lock was
+                    found too. Not yet verified on a live fabric.
                   stop and orphans also LIST what an app left on the NETWORK --
                     flow rules and held locks -- and delete none of it. suspected
                     by time only: a rule has no owner and its cookie is 0. G-12.
