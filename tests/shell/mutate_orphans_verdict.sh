@@ -23,6 +23,13 @@
 #   M7  a dated rule stops being residue            -> RC_IS_NOT_CONSULTED
 #   M8  kernel-down inferred from a missing tally    -> KERNEL DOWN 3/3
 #
+# and three on the decision of 2026-12-07 (a rule that could not be dated is NOT CHECKED, rc 3):
+# [Co-developed with claude code -- Adam]
+#
+#   M13 the undated rule reads CLEAN again           -> Undated rules are NOT CHECKED (P4)
+#   M14 the undated verdict prints and exits 0       -> Undated rules are NOT CHECKED (OVS)
+#   M15 a question alone reads NOT CHECKED too       -> CONTROL
+#
 # 🔴 NO BUILD, NO LOCK. Both files are shell; nothing here compiles, so this gate takes no build
 # lock and needs no guard. Run it bare.
 #
@@ -137,7 +144,9 @@ report "kernel-down loses its 09-10 CLEAN wording" "  🔴 and the 09-10 wording
 
 # 5. The prose is right and the exit code passes anyway -- the shape every `orphans && ok || fail`
 #    caller reads, and the one a reader that only greps VERDICT: would never notice.
-perl -0pi -e 's/^        exit 3$/        exit 0/m' "$V"
+# [Co-developed with claude code -- Adam] Anchored on the floor's last line: since 2026-12-07 a second
+# `exit 3` (the undated verdict, M14) follows it.
+perl -0pi -e 's/(re-runnable and costs nothing\."\n)        exit 3\n/$1        exit 0\n/' "$V"
 report "NOT CHECKED prints but exits 0" "  🔴 rc 3 -- zeros nobody could measure are not a clean network"
 
 # 6. A flow table that WAS read for an app's window stops counting as an answer, so the one CLEAN
@@ -179,6 +188,21 @@ report "a healthy live fabric is called residue" "  🔴 rc 0 -- a healthy fabri
 #     counting them as "nothing was up" reads a missing answer as a clean one.
 perl -0pi -e 's/    echo "stack=not-reported"/    echo "stack=whole-down"/' "$V"
 report "an unreported stack half is counted as clean" "  🔴 and the missing half is NAMED"
+
+# [Co-developed with claude code -- Adam]
+# 13. The decision of 2026-12-07 undone: a report whose only finding is a rule that could not be
+#     dated reads CLEAN again.
+perl -0pi -e 's/    if \(\( N_UNDATED > 0 \)\); then\n        echo "VERDICT: NOT CHECKED/    if (( 0 )); then\n        echo "VERDICT: NOT CHECKED/' "$V"
+report "a rule that could not be dated reads CLEAN again" "  🔴 P4, 40 rules that could not be dated: rc 3"
+
+# 14. The undated verdict prints NOT CHECKED and exits 0, the shape an `orphans && ok` caller reads.
+perl -0pi -e 's/(echo "VERDICT: NOT CHECKED -- \$N_UNDATED rule[^\n]*\n)        exit 3/$1        exit 0/' "$V"
+report "the undated NOT CHECKED prints but exits 0" "  🔴 OVS, a row with no usable duration: rc 3"
+
+# 15. (widening) A question nobody could answer, with no undatable rule, reads NOT CHECKED too:
+#     red on the clean OVS4 fabric with one lost window that this reader exists for.
+perl -0pi -e 's/    if \(\( N_UNDATED > 0 \)\); then\n        echo "VERDICT: NOT CHECKED/    if (( N_UNDATED > 0 || N_UNANSWERABLE > 0 )); then\n        echo "VERDICT: NOT CHECKED/' "$V"
+report "a question alone reads NOT CHECKED too" "  🔴 rc 0 -- the case this reader exists for"
 
 restore
 echo

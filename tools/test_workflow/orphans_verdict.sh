@@ -43,15 +43,21 @@
 # the way `processes=` does. Whether to rename it is left open.
 #
 # CLEAN  ==  processes=clean  AND  dated-in-window == 0  AND  locks == 0
+#            AND could-not-be-dated == 0
 #            AND the network half answered SOMETHING (see NOT CHECKED below).
 #
-# 🔴 `not_answerable > 0` and `could not be dated > 0` are a **NOTE, not a FAIL**. That is the
-# whole point of this file. They mean "nobody could ask" -- a kernel that was down, a window that
-# was lost, a rule the report could not date (on P4: every route an app rewrote in place, and the
-# other cases `ndt help` lists). They are not evidence of residue, and a gate that fails on them
-# is a gate that cannot pass on a P4 fabric where an app set a route, or on any machine where an
-# app once ran and its pidfile is gone. They are printed loudly instead, with the
-# tool's own sentence quoted, so a report that says CLEAN cannot be read as "everything was asked".
+# 🔴 `not_answerable > 0` is a **NOTE, not a FAIL**. That is the whole point of this file. It
+# means "nobody could ask" -- a kernel that was down, a window that was lost. It is not evidence
+# of residue, and a gate that fails on it is a gate that cannot pass on any machine where an app
+# once ran and its pidfile is gone. It is printed loudly instead, with the tool's own sentence
+# quoted, so a report that says CLEAN cannot be read as "everything was asked".
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 `could not be dated > 0` was a NOTE too, until the decision of 2026-12-07: a rule the report
+# found and could not place (on P4: every route an app rewrote in place, and the other cases
+# `ndt help` lists; on OVS: a row with no usable duration) may be an app's, so a report holding
+# one is NOT CHECKED (rc 3) -- not CLEAN, and not NOT CLEAN, since nothing was found to delete.
+# A dated rule or a held lock beside it still makes the report NOT CLEAN.
 #
 # =================================================================================================
 # NOT CHECKED (rc 3) -- SOME of the network half unanswered is a NOTE; ALL of it is not
@@ -172,7 +178,8 @@
 #                  be read as a pass)
 #     3  NOT CHECKED (the kernel was UP and the network half was asked, and not one of its
 #                  questions came back -- zeros that mean "nobody got an answer", not "nothing is
-#                  there". Added 2026-09-11; also never a pass)
+#                  there". Added 2026-09-11; also never a pass. Since 2026-12-07 also: nothing
+#                  was found, and N rule(s) could not be dated)
 #
 # The report also carries a third field from 2026-09-11: `stack=whole-up|whole-down|HALF|
 # not-reported`, read from the `stack:` line `ndt apps orphans` prints. HALF is rc 1 -- see the
@@ -371,10 +378,12 @@ fi
 # is the finding: they were counted as THIS checkout's, which is the fail-closed side.
 grep -F -- 'who owns these could NOT be established' <<<"$REPORT" \
     | sed 's/^[[:space:]]*!![[:space:]]*/NOTE: /'
+# [Co-developed with claude code -- Adam] The count keeps its NOTE line; since 2026-12-07 it also
+# decides the verdict (NOT CHECKED below), which is why the line no longer says it is not a FAIL.
 if (( N_UNDATED > 0 )); then
-    echo "NOTE: $N_UNDATED rule(s) could not be dated -- a rule this tool could not place, not a"
-    echo "      finding. On a P4 fabric this includes every route an app rewrote in place; the"
-    echo "      report lists each with its reason. A NOTE and not a FAIL."
+    echo "NOTE: $N_UNDATED rule(s) could not be dated -- a rule this tool could not place: on a P4"
+    echo "      fabric every route an app rewrote in place among others, on OVS a row with no usable"
+    echo "      duration. The report lists each with its reason. With nothing found: NOT CHECKED."
 fi
 # Printed by residue_report on its own line, deliberately outside the tally: apps that have no
 # channel at all to be asked on (energy has no disk log, ever). Carried through for the same
@@ -440,6 +449,14 @@ if (( ${#REASONS[@]} == 0 )); then
         echo "         asked. Fix what is answering the probes (the NOTE-WHY lines above say what"
         echo "         it was -- http 500 on the lock endpoint means the kernel is up but sick) and"
         echo "         ask again; 'ndt apps orphans' is re-runnable and costs nothing."
+        exit 3
+    fi
+    # [Co-developed with claude code -- Adam]
+    # 🔴 Decided 2026-12-07: a rule the report found and could not date may be an app's, so the
+    # network half did not answer for it. Not CLEAN; not NOT CLEAN either, since nothing was
+    # found to delete. One line, so that `| tail -1` callers read the whole verdict.
+    if (( N_UNDATED > 0 )); then
+        echo "VERDICT: NOT CHECKED -- $N_UNDATED rule(s) could not be dated (each is listed above with its reason); no dated rule and no held lock was found, and the process half is clean"
         exit 3
     fi
     echo "VERDICT: CLEAN"

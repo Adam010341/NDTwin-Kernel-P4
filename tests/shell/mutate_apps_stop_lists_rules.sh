@@ -305,13 +305,43 @@ m=$(mutant m19 "$NDT" \
 report "M19: --check prints residue and still exits 0" "$m" \
        "🔴 and --check exits 1 (it exited 0 over this on 09-05)" row
 
-# (widening) --check is red on "could not check" too. Permanently red on every healthy P4
-# fabric, where doc/2026-11-05_user-guide.md section 4.5 makes rc 0 the healthy-P4 answer. [Co-developed with claude code -- Adam]
+# (widening) --check is red on every "could not check", a question alone included: red on any
+# machine where an app once ran and its pidfile is gone. [Co-developed with claude code -- Adam]
+# Since 2026-12-07 a rule that could not be dated IS a problem (M20b-M20d); a question alone is not.
 m=$(mutant m20 "$NDT" \
     '           printf '\''  %-14s %s\n'\'' "" "the locks WERE checked: $RESIDUE_LOCKS held.  details:  ndt apps orphans" ;;' \
     '           STATUS_RESIDUE_PROBLEMS+=("the rules-in-window could not be checked") ;;')
 report "M20 (widening): --check goes red on 'could not check'" "$m" \
-       "🔴 but a healthy P4 fabric still passes: rc 0" row
+       "  9.2 OVS, a LOST window: rc 0, as before" row
+
+# [Co-developed with claude code -- Adam]
+# The decision of 2026-12-07 undone: a rule that could not be dated is not a problem, so --check
+# answers rc 0 over a rule that may be an app's.
+m=$(mutant m20b "$NDT" \
+    '    (( RESIDUE_UNDATABLE > 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated' \
+    '    (( 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated')
+report "M20b: a rule that could not be dated is not a problem" "$m" \
+       "🔴 a P4 rule that could not be dated is a problem: rc 1" row
+
+# Only P4's undatable rules are a problem: an OVS row with no usable duration reads rc 0 again.
+m=$(mutant m20c "$NDT" \
+    '    (( RESIDUE_UNDATABLE > 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated' \
+    '    [[ "$RESIDUE_PLANE" == p4 ]] && (( RESIDUE_UNDATABLE > 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated')
+report "M20c: only a P4 rule that could not be dated is a problem" "$m" \
+       "🔴 9.10 OVS, a rule with no duration_sec: rc 1, a problem as on P4" row
+
+# (widening) The same problem raised for a question alone, with no undatable rule behind it.
+m=$(mutant m20d "$NDT" \
+    '    (( RESIDUE_UNDATABLE > 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated' \
+    '    (( RESIDUE_UNDATABLE > 0 || RESIDUE_BLIND > 0 )) &&
+        STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_UNDATABLE rule(s) could not be dated')
+report "M20d (widening): the undated problem fires on a question alone" "$m" \
+       "🔴 9.2 OVS, a LOST window: a question alone is not a problem" row
 
 # (widening) The scan moves into plain `ndt status`: a flow-table GET and three acquire POSTs on
 # a page sessions read dozens of times an hour, and three lock probes each one of which is a

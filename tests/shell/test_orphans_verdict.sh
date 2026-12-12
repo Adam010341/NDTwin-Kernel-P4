@@ -32,6 +32,11 @@
 #     the same, but one probe answered                                    -> CLEAN, with the NOTE
 #     the same, but the failure text ends in the word "free"              -> NOT CHECKED (rc 3)
 #
+# and, decided 2026-12-07, a rule that could not be dated:  [Co-developed with claude code -- Adam]
+#
+#     P4 or OVS, `N rule(s) that could not be dated` > 0, nothing found   -> NOT CHECKED (rc 3)
+#     the same beside a dated rule                                        -> NOT CLEAN (rc 1)
+#
 # That first cell used to read `VERDICT: CLEAN` rc 0 -- measured 2026-09-11 -- while `ndt` itself
 # answered 5 for the same report (residue_verdict, ndt:5349). `network=0/0/0` there is three
 # counters nothing ever incremented, not three findings of nothing: `0 lock(s) held` after three
@@ -244,6 +249,43 @@ rules-in-window (nothing below is deleted)
   XX      40 rule(s) listed: 0 dated inside the window, 40 with age=UNKNOWN.
     NOT deleted, and nothing here deletes them.
     tally: 0 dated rule(s) in a window, 0 lock(s) held, 40 rule(s) that could not be dated, 0 question(s) not answerable
+EOF
+
+# [Co-developed with claude code -- Adam]
+# OVS: one row the switch reported with no usable duration_sec, so it can be placed neither inside
+# nor outside the window (suspect_rules in ndt), and nothing else wrong.
+mk ovs_undated <<'EOF'
+  ok  no untracked app processes
+
+rules-in-window (nothing below is deleted)
+    lock  routing_lock free
+    lock  graph_lock free
+    lock  power_lock free
+    te     window 2026-12-12 10:00:00 -> now (600s)
+  XX      rule  dpid=2 table=0 pri=96 match={"in_port": 1} actions=["OUTPUT:2"]  age=UNKNOWN (no usable duration_sec -- it can be placed neither inside nor outside the window)
+  XX      1 rule(s) listed: 0 dated inside the window,
+  XX      1 with age=UNKNOWN. the dated ones are SUSPECTED by time only -- a
+    NOT deleted, and nothing here deletes them.
+    tally: 0 dated rule(s) in a window, 0 lock(s) held, 1 rule(s) that could not be dated, 0 question(s) not answerable
+EOF
+
+# [Co-developed with claude code -- Adam]
+# A dated rule in a window AND a rule that could not be dated: something IS there, so the finding
+# outranks the NOT CHECKED that the undated rule alone would give.
+mk dated_and_undated <<'EOF'
+  ok  no untracked app processes
+
+rules-in-window (nothing below is deleted)
+    lock  routing_lock free
+    lock  graph_lock free
+    lock  power_lock free
+    te     window 2026-12-12 10:00:00 -> now (600s)
+  XX      rule  dpid=2 table=0 pri=97 match={"in_port": 1} actions=["OUTPUT:2"]  installed 14s ago
+  XX      rule  dpid=2 table=0 pri=96 match={"in_port": 1} actions=["OUTPUT:2"]  age=UNKNOWN (no usable duration_sec -- it can be placed neither inside nor outside the window)
+  XX      2 rule(s) listed: 1 dated inside the window,
+  XX      1 with age=UNKNOWN. the dated ones are SUSPECTED by time only -- a
+    NOT deleted, and nothing here deletes them.
+    tally: 1 dated rule(s) in a window, 0 lock(s) held, 1 rule(s) that could not be dated, 0 question(s) not answerable
 EOF
 
 # 🔴 THE CONTROL. Verbatim from the live run that found the rc shift: OVS4, 2026-09-10. `ndt`
@@ -625,13 +667,30 @@ has   "  and the verdict says which of the two it was"    "a liveness channel wa
 hasnt "  🔴 and it is not reported as a running orphan"   "processes=running" "$OUT"
 
 # =================================================================================================
-section "Undated rules are a NOTE -- on P4, every route an app rewrote in place"
+section "Undated rules are NOT CHECKED (rc 3) -- on P4, every route an app rewrote in place"
 # =================================================================================================
+# [Co-developed with claude code -- Adam]
+# Decided 2026-12-07: a rule ndt could not date is not a pass. It is not NOT CLEAN either (nothing
+# was found to delete): NOT CHECKED, rc 3, on every plane.
 OUT="$(verdict "$FIX/p4_undated" 5)"
-check "  🔴 rc 0 -- a P4 fabric must be able to pass"     "0"  "$(rc_of "$OUT")"
+check "  🔴 P4, 40 rules that could not be dated: rc 3"   "3"  "$(rc_of "$OUT")"
+has   "  VERDICT: NOT CHECKED, naming the count"          "VERDICT: NOT CHECKED -- 40 rule(s) could not be dated" "$OUT"
+hasnt "  🔴 and NOT the token CLEAN -- a grep gate must not pass it" "VERDICT: CLEAN" "$OUT"
+hasnt "  🔴 nor NOT CLEAN -- nothing was found to delete" "VERDICT: NOT CLEAN" "$OUT"
+check "  and the verdict is the last line (callers read | tail -1)" "VERDICT: NOT CHECKED" \
+      "$(grep -v '^RC=' <<<"$OUT" | tail -1 | cut -c1-20)"
 has   "  network=0/0/40"                                  "network=0/0/40" "$OUT"
 has   "  and the 40 are noted"                            "NOTE: 40 rule(s) could not be dated" "$OUT"
 has   "  and the note says where each one's reason is"   "each with its reason" "$OUT"
+hasnt "  and the note no longer calls it not a FAIL"      "A NOTE and not a FAIL" "$(grep -A2 'rule(s) could not be dated' <<<"$OUT")"
+OUT="$(verdict "$FIX/ovs_undated" 5)"
+check "  🔴 OVS, a row with no usable duration: rc 3"     "3"  "$(rc_of "$OUT")"
+has   "  VERDICT: NOT CHECKED on OVS too"                 "VERDICT: NOT CHECKED -- 1 rule(s) could not be dated" "$OUT"
+has   "  network=0/0/1"                                   "network=0/0/1" "$OUT"
+OUT="$(verdict "$FIX/dated_and_undated" 4)"
+check "  🔴 a dated rule beside an undated one: NOT CLEAN, rc 1" "1" "$(rc_of "$OUT")"
+has   "  naming the dated rule"                           "VERDICT: NOT CLEAN -- 1 dated rule(s) in a window" "$OUT"
+hasnt "  and not NOT CHECKED"                             "VERDICT: NOT CHECKED" "$OUT"
 
 # =================================================================================================
 section "🔴 KERNEL DOWN 1/3 -- after 'ndt down' the network half cannot be checked, and says so"
@@ -721,8 +780,11 @@ OUT="$(verdict "$FIX/clean" 0)"
 check "  and a wholly answered clean fabric is still rc 0" "0" "$(rc_of "$OUT")"
 hasnt "  with no floor NOTE invented for it"              "VERDICT: NOT CHECKED" "$OUT"
 # not_answerable=0 is the tool saying every question came back. The floor must not fire there.
+# [Co-developed with claude code -- Adam] 40 undated and 0 unanswerable is NOT CHECKED because of the
+# undated rules (2026-12-07), not because of the floor: the floor's own sentence is not printed.
 OUT="$(verdict "$FIX/p4_undated" 5)"
-check "  🔴 and a P4 fabric (40 undated, 0 unanswerable) can still pass" "0" "$(rc_of "$OUT")"
+check "  🔴 and a P4 fabric (40 undated, 0 unanswerable) is rc 3 for its undated rules" "3" "$(rc_of "$OUT")"
+hasnt "  and not for the floor"                           "the network half answered" "$OUT"
 
 # =================================================================================================
 section "🔴 ALL-BLIND 3/4 -- the discriminator reads the LINE, not the word 'free'"
