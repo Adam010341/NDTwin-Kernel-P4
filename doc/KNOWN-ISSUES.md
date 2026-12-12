@@ -701,7 +701,8 @@ record of the last stop `ndt` made, although the app ran again since, started an
 helper's own commands. On OVS, and on P4 when the record is from an earlier boot, rules from that later
 run fall outside the old window and are not listed. On P4 in the same boot, the rules that run wrote
 through the API are listed `age=UNKNOWN` (the row reads `NOT CHECKED`, not clean, each such rule is a
-`ndt status --check` problem, and `orphans_verdict.sh` prints `VERDICT: NOT CHECKED`) when that stop's record
+`ndt status --check` problem, and `orphans_verdict.sh` prints `VERDICT: NOT CHECKED` when nothing else
+was found) when that stop's record
 says `ndt` did not see the app's last writes finish, and are not listed when it saw them finish (the
 entry "(P4) A late write of an app whose last writes `ndt apps stop` saw finish is not listed under it" applies then).
 
@@ -938,7 +939,7 @@ reads `age=UNKNOWN` under every window, as before. The recorded window ends when
 through the API during the wait is listed under the stopped app, whether the window was closed or left
 open. A stop that could not see the writes finish says
 so, and then later writes read `NOT CHECKED` under the app's window, each a `ndt status --check`
-problem with a `NOT CHECKED` verdict from `orphans_verdict.sh` ("On P4, `ndt` cannot date some
+problem and, when nothing else was found, a `NOT CHECKED` verdict from `orphans_verdict.sh` ("On P4, `ndt` cannot date some
 rules", under Limitations).
 
 **What to do.** Stop an app whose last rules matter while nothing slow is under way on the fabric (no
