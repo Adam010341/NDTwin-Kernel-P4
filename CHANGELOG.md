@@ -461,7 +461,7 @@ repository.
   `path_source` show instead: at the guide's rate of about 100 packets a second, `path` mostly
   reads `computed` and can stay on the old route while a chain seen earlier is held. Its sections
   on the forwarding table and on next-hop tables now say `computed_path` where they meant the path
-  NDTwin computes. (#N)
+  NDTwin computes. (#215)
 
 ### Fixed
 
