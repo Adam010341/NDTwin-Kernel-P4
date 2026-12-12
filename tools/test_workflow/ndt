@@ -14192,6 +14192,11 @@ RESIDUE_TABLE_ROWS=""
 #                         report returned before sending any probe
 RESIDUE_PLANE=""
 RESIDUE_LOCKS_UNREAD=0
+# [Co-developed with claude code -- Adam]
+# RESIDUE_TABLE_UNREAD is 1 when the flow table was not read: the kernel gave none, it was not a
+# flow table, or one window could not read it; also when the report returned before asking.
+# The red row says so below its counts. It changes no count and no exit code.
+RESIDUE_TABLE_UNREAD=0
 
 # RESIDUE_WINDOW[<app>] -- a window START read before something destroyed the record it came
 # from. Filled only by `cmd_apps stop`; empty for every other caller.
@@ -14280,6 +14285,14 @@ status_residue_row() {
     case "$rrc" in
         4) printf '  %-14s %s\n' "rules-in-window" "${R}$RESIDUE_RULES rule(s) inside an app window, $RESIDUE_LOCKS lock(s) HELD${N}"
            printf '  %-14s %s\n' "" "listed by:  ndt apps orphans      (nothing deletes them)"
+           # [Co-developed with claude code -- Adam]
+           # Below the counts, what the report could not read, each line only when it is true
+           # (decided 2026-12-12): rules it could not date or questions it could not answer, a
+           # flow table it did not read, and lock probes that got no answer. The same facts as
+           # the NOT CHECKED row below, in the words of the report's own lines.
+           (( RESIDUE_UNDATABLE > 0 || RESIDUE_BLIND > 0 )) && printf '  %-14s %s\n' "" "also NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $RESIDUE_BLIND question(s) unanswerable"
+           (( RESIDUE_TABLE_UNREAD > 0 )) && printf '  %-14s %s\n' "" "the flow table could NOT be read -- rules NOT checked (not 'none found')."
+           (( RESIDUE_LOCKS_UNREAD > 0 )) && printf '  %-14s %s\n' "" "$RESIDUE_LOCKS_UNREAD of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
            STATUS_RESIDUE_PROBLEMS+=("rules-in-window: $RESIDUE_RULES rule(s) installed inside an app's window and $RESIDUE_LOCKS held lock(s) -- 'ndt apps orphans' lists them (G-12)") ;;
         5) printf '  %-14s %s\n' "rules-in-window" "${Y}NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $RESIDUE_BLIND question(s) unanswerable${N}"
            # [Co-developed with claude code -- Adam]
@@ -14365,7 +14378,7 @@ residue_report() {
     RESIDUE_RULES=0; RESIDUE_LOCKS=0; RESIDUE_UNDATABLE=0; RESIDUE_BLIND=0
     RESIDUE_UNKNOWABLE=0; RESIDUE_UNKNOWABLE_APPS=""
     RESIDUE_EMPTY_TABLE=0; RESIDUE_TABLE_ROWS=""
-    RESIDUE_PLANE=""; RESIDUE_LOCKS_UNREAD=0
+    RESIDUE_PLANE=""; RESIDUE_LOCKS_UNREAD=0; RESIDUE_TABLE_UNREAD=0
 
     say "rules-in-window (nothing below is deleted)"
     if ! port_open 8000; then
@@ -14373,6 +14386,7 @@ residue_report() {
         warn "this is not 'the lab is clean'. it is 'nobody asked'. (FIXED-ISSUES G-12)"
         RESIDUE_BLIND=$(( RESIDUE_BLIND + 1 ))
         RESIDUE_LOCKS_UNREAD=3   # [Co-developed with claude code -- Adam] no lock was probed
+        RESIDUE_TABLE_UNREAD=1   # [Co-developed with claude code -- Adam] no table was asked for
         return 0
     fi
     # Which plane's flow table this is. On P4 the answer decides everything below -- its rules
@@ -14778,6 +14792,8 @@ residue_report() {
             [[ -n "${p4_dated[$key]:-}" ]] || RESIDUE_UNDATABLE=$(( RESIDUE_UNDATABLE + 1 ))
         done
     fi
+    # [Co-developed with claude code -- Adam] no table, a table that is not a flow table, or a window that could not read it
+    [[ -z "$entries" || -n "$table_unread" ]] && RESIDUE_TABLE_UNREAD=1
 
     echo
     info "  NOT deleted, and nothing here deletes them."
@@ -16835,7 +16851,11 @@ usage: ndt <command>
                   other problems at the end of the report (the row reads NOT CHECKED,
                   or is the red one when a dated rule or a held lock is found too; on
                   P4 the cases 'apps orphans' lists below, on OVS a rule with no usable
-                  duration): rc 1 while there is a baseline, rc 3 without one, as for a
+                  duration; the red one then says below its counts what it could not
+                  read: rules it could not date, questions it could not answer, and
+                  which of those were a flow table it could not read and lock probes
+                  with no answer, so the question count includes them): rc 1 while
+                  there is a baseline, rc 3 without one, as for a
                   rule found (next paragraph). a question it could not answer, with no
                   such rule, is not a problem. Not yet verified on a live fabric.
                   🔴 that row was called 'residue' until 2026-09-12. One word named

@@ -743,6 +743,84 @@ m=$(mutant m64 "$NDT" \
 report "M64 (widening): a live app nobody can look inside is dropped" "$m" \
        "🔴 control: a live te that cannot be looked inside or dated is reported as running"
 
+# --- the red row says, below its two lines, what it could not read ----------------------------------
+# [Co-developed with claude code -- Adam]
+# The red row (a dated rule or a held lock) adds up to three lines, each only when true: what could
+# not be dated or answered, a flow table that was not read, and how many lock probes got no answer.
+# Not mutated: the line that marks the table unread when the report returned before asking. That
+# report is never red, so no cell can see it.
+
+# The lock line is never printed.
+m=$(mutant n1 "$NDT" \
+    '(( RESIDUE_LOCKS_UNREAD > 0 )) && printf' \
+    'false && printf')
+report "N1: the red row never says how many locks could not be checked" "$m" \
+       "🔴 9.15 OVS, one held, one unanswered: 1 of 3 NOT checked" row
+
+# (widening) The lock line is printed whenever the row is red, with 0 of 3.
+m=$(mutant n2 "$NDT" \
+    '(( RESIDUE_LOCKS_UNREAD > 0 )) && printf' \
+    'true && printf')
+report "N2 (widening): the red row says locks could not be checked when all answered" "$m" \
+       "🔴 9.12 P4, one lock held: the row does not print 'could NOT be checked'" row
+
+# The line about what could not be dated or answered is never printed.
+m=$(mutant n3 "$NDT" \
+    '(( RESIDUE_UNDATABLE > 0 || RESIDUE_BLIND > 0 )) && printf' \
+    'false && printf')
+report "N3: the red row never says what it could not date or answer" "$m" \
+       "🔴 9.13 P4: the red row says what it could not date" row
+
+# (widening) The same line is printed whenever the row is red, with 0 and 0.
+m=$(mutant n4 "$NDT" \
+    '(( RESIDUE_UNDATABLE > 0 || RESIDUE_BLIND > 0 )) && printf' \
+    'true && printf')
+report "N4 (widening): the red row says something was not checked when nothing was missed" "$m" \
+       "🔴 9.12 P4, one lock held: the row does not print 'also NOT CHECKED'" row
+
+# The question count leaves out the lock probes that got no answer, which the yellow row and the
+# tally of `ndt apps orphans` count.
+m=$(mutant n5 "$NDT" \
+    'also NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $RESIDUE_BLIND question(s)' \
+    'also NOT CHECKED: $RESIDUE_UNDATABLE rule(s) could not be dated, $(( RESIDUE_BLIND - RESIDUE_LOCKS_UNREAD )) question(s)')
+report "N5: the red row's question count leaves out the lock probes" "$m" \
+       "🔴 9.14 OVS, a rule found, locks unanswered: 3 questions" row
+
+# The unread-table line is never printed.
+m=$(mutant n6 "$NDT" \
+    '(( RESIDUE_TABLE_UNREAD > 0 )) && printf' \
+    'false && printf')
+report "N6: the red row never says the flow table was not read" "$m" \
+       "🔴 9.16 OVS, not JSON, a lock held: the table was not read" row
+
+# (widening) The unread-table line is printed whenever the row is red.
+m=$(mutant n7 "$NDT" \
+    '(( RESIDUE_TABLE_UNREAD > 0 )) && printf' \
+    'true && printf')
+report "N7 (widening): the red row says the flow table was not read over a table it read" "$m" \
+       "🔴 9.14 OVS, a rule found, locks unanswered: the table was read" row
+
+# The fact the unread-table line rests on is never recorded.
+m=$(mutant n8 "$NDT" \
+    '[[ -z "$entries" || -n "$table_unread" ]] && RESIDUE_TABLE_UNREAD=1' \
+    ':')
+report "N8: a table that was not read is never recorded as unread" "$m" \
+       "🔴 9.16 OVS, not JSON, a lock held: the table was not read" row
+
+# Only a table that came but was not a flow table is recorded: no table at all is not.
+m=$(mutant n9 "$NDT" \
+    '[[ -z "$entries" || -n "$table_unread" ]] && RESIDUE_TABLE_UNREAD=1' \
+    '[[ -n "$table_unread" ]] && RESIDUE_TABLE_UNREAD=1')
+report "N9: a kernel that gave no table is not recorded as unread" "$m" \
+       "🔴 9.16 OVS, no table, a lock held: the table was not read" row
+
+# Only a missing table is recorded: a table that was not a flow table is not.
+m=$(mutant n10 "$NDT" \
+    '[[ -z "$entries" || -n "$table_unread" ]] && RESIDUE_TABLE_UNREAD=1' \
+    '[[ -z "$entries" ]] && RESIDUE_TABLE_UNREAD=1')
+report "N10: a table that is not a flow table is not recorded as unread" "$m" \
+       "🔴 9.16 OVS, not JSON, a lock held: the table was not read" row
+
 # --- P4: rules dated from the proxy's rule clock ------------------------------------------------
 # [Co-developed with claude code -- Adam]
 # Each mutation drops one cause, one rule or one order of p4_rule_lines and the report around it,
