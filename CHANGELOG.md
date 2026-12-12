@@ -61,7 +61,7 @@ repository.
   when nothing else was found. On P4 that follows every route an app sets for a host, and every write
   through the API after a stop whose last writes `ndt` did not see finish (each stop `ndt down` makes),
   so a check taken before `ndt down` reads that way; after `ndt down` it reads as before. `ndt apps
-  orphans` keeps its codes. Not yet verified on a live fabric. (#N)
+  orphans` keeps its codes. Not yet verified on a live fabric. (#216)
 
 ### Added
 
@@ -352,7 +352,7 @@ repository.
   pass the user guide's restore criterion (section 4.10). A question that
   could not be answered, with no such rule (a lost window, a lock probe with no answer, an unreadable
   table), stays as before in both. The exit codes of `ndt apps orphans` do not change. Not yet
-  verified on a live fabric. See the user guide, sections 4.5 and 4.8. (#N)
+  verified on a live fabric. See the user guide, sections 4.5 and 4.8. (#216)
 
 #### Examples
 
