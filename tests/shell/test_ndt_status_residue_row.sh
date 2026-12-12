@@ -169,6 +169,11 @@ lock_probe() { case "${FX_LOCKS:-free}" in
                  # [Co-developed with claude code -- Adam]
                  # exactly one lock, the one FX_BLIND_LOCK names, gets no answer; the others answer free
                  partial) [[ "$1" == "${FX_BLIND_LOCK:-}" ]] && echo "unknown :8000 gave no answer" || echo free ;;
+                 # [Co-developed with claude code -- Adam]
+                 # graph_lock is held, the lock FX_BLIND_LOCK names gets no answer, the rest answer free
+                 held_partial) if [[ "$1" == graph_lock ]]; then echo "held 4 30"
+                               elif [[ "$1" == "${FX_BLIND_LOCK:-}" ]]; then echo "unknown :8000 gave no answer"
+                               else echo free; fi ;;
                  *) echo free ;; esac; }
 netem_count() { echo 0; }
 ndt_sudo_report() { return 0; }
@@ -504,6 +509,8 @@ L_OTHER="this is not 'the network is clean'. what was not checked, and why:  ndt
 L_LOCKS_OK="the locks WERE checked: 0 held.  details:  ndt apps orphans"
 L_LOCKS_NO="3 of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
 L_LOCKS_ONE="1 of 3 lock(s) could NOT be checked.  details:  ndt apps orphans"
+# [Co-developed with claude code -- Adam] the lines the red row prints below its two lines
+L_R2="the flow table could NOT be read -- rules NOT checked (not 'none found')."
 ROW_FIRST="rules-in-window"
 Q1="NOT CHECKED: 0 rule(s) could not be dated, 1 question(s) unanswerable"
 
@@ -573,14 +580,14 @@ mk_entries 300; set_windows 1
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the rc-4 row is the red one"          "1 rule(s) inside an app window" "$OUT"
 for what in "some rules could not be dated from the proxy's rule clock" "which rules, and why each one" "what was not checked, and why" \
-            "the locks WERE checked" "could NOT be checked"; do
+            "the locks WERE checked" "could NOT be checked" "also NOT CHECKED" "rules NOT checked"; do
     hasnt "🔴 9.6 control: the rc-4 row does not print '$what'" "$what" "$(row_of "$OUT")"
 done
 mk_entries 9000; set_windows 0
 OUT="$(run_status --check)"; show_row "$OUT"
 has   "  9.6 control: the 'none' row is the clean one"      "rules-in-window none" "$OUT"
 for what in "some rules could not be dated from the proxy's rule clock" "which rules, and why each one" "what was not checked, and why" \
-            "the locks WERE checked" "could NOT be checked"; do
+            "the locks WERE checked" "could NOT be checked" "also NOT CHECKED" "rules NOT checked"; do
     hasnt "🔴 9.6 control: the 'none' row does not print '$what'" "$what" "$(row_of "$OUT")"
 done
 set_windows 1
@@ -683,7 +690,7 @@ OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"; show_row "$OUT"
 has_line "9.12 P4, one lock held: the red row's first line"   "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
 has_line "  9.12 P4, one lock held: where the detail is"        "" "listed by:  ndt apps orphans      (nothing deletes them)" "$OUT"
 for what in "NOT CHECKED" "some rules could not be dated from the proxy's rule clock" "which rules, and why each one" "what was not checked, and why" \
-            "the locks WERE checked" "could NOT be checked"; do
+            "the locks WERE checked" "could NOT be checked" "also NOT CHECKED" "rules NOT checked"; do
     hasnt "🔴 9.12 P4, one lock held: the row does not print '$what'" "$what" "$(row_of "$OUT")"
 done
 check "🔴 9.12 P4, one lock held: rc 1, as for a held lock on any plane" "1" "$(rc_of "$OUT")"
@@ -713,6 +720,11 @@ has_line "9.13 OVS, a dated rule and an undated one: the red row" "$ROW_FIRST" "
 has   "  9.13 OVS: the dated rule is a problem"           "- rules-in-window: 1 rule(s) installed inside an app's window and 0 held lock(s)" "$OUT"
 has   "🔴 9.13 OVS: and the undated rule is a problem too" \
       "- rules-in-window: 1 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+# [Co-developed with claude code -- Adam] and the red row says, below its two lines, the rule it could not date
+has_line "🔴 9.13 OVS: the red row says what it could not date" "" \
+         "also NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
+hasnt "  9.13 OVS: nothing about the table" "$L_R2" "$(row_of "$OUT")"
+hasnt "  9.13 OVS: nothing about the locks" "could NOT be checked" "$(row_of "$OUT")"
 check "  9.13 OVS: rc 1"                                  "1" "$(rc_of "$OUT")"
 record p4; p4_state rewrite
 OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"; show_row "$OUT"
@@ -720,11 +732,98 @@ has_line "9.13 P4, a held lock and 2 rewritten routes: the red row" "$ROW_FIRST"
 has   "  9.13 P4: the held lock is a problem"             "- rules-in-window: 0 rule(s) installed inside an app's window and 1 held lock(s)" "$OUT"
 has   "🔴 9.13 P4: and the 2 undated rules are a problem too" \
       "- rules-in-window: 2 rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason" "$OUT"
+has_line "🔴 9.13 P4: the red row says what it could not date" "" \
+         "also NOT CHECKED: 2 rule(s) could not be dated, 0 question(s) unanswerable" "$OUT"
+hasnt "  9.13 P4: nothing about the table" "$L_R2" "$(row_of "$OUT")"
+hasnt "  9.13 P4: nothing about the locks" "could NOT be checked" "$(row_of "$OUT")"
 check "  9.13 P4: rc 1"                                   "1" "$(rc_of "$OUT")"
 p4_clear
 record ovs
 set_windows 1
 mk_entries 9000
+
+section "9.14 to 9.17 🔴 the red row says, below its two lines, what it could not read"
+# [Co-developed with claude code -- Adam]
+# The red row (a dated rule or a held lock) used to stop after `listed by:`, however much the
+# report had not been able to read. It now adds up to three lines, each only when true: what could
+# not be dated or answered, a flow table that was not read, and how many of the three locks got no
+# answer. The first two lines are unchanged (whole-line checks above and in 9.6, 9.12, 9.13).
+R1_NONE_THREE="also NOT CHECKED: 0 rule(s) could not be dated, 3 question(s) unanswerable"
+R1_NONE_ONE="also NOT CHECKED: 0 rule(s) could not be dated, 1 question(s) unanswerable"
+count_of() { grep -cF -- "$1" <<<"$2" || true; }   # <text> <output> -- lines containing the text
+
+# 9.14 OVS, a rule found inside the window, and every lock probe unanswered
+record ovs; set_windows 1; mk_entries 300
+OUT="$(FX_LOCKS=blind run_status --check)"; show_row "$OUT"
+has_line "9.14 OVS, a rule found, locks unanswered: the red row"  "$ROW_FIRST" "1 rule(s) inside an app window, 0 lock(s) HELD" "$OUT"
+has_line "🔴 9.14 OVS, a rule found, locks unanswered: 3 questions" "" "$R1_NONE_THREE" "$OUT"
+has_line "🔴 9.14 OVS, a rule found, locks unanswered: 3 of 3 NOT checked" "" "$L_LOCKS_NO" "$OUT"
+hasnt "🔴 9.14 OVS, a rule found, locks unanswered: never 'WERE checked'" "the locks WERE checked" "$OUT"
+hasnt "🔴 9.14 OVS, a rule found, locks unanswered: the table was read" "$L_R2" "$(row_of "$OUT")"
+check "  9.14 OVS, a rule found, locks unanswered: rc 1"        "1" "$(rc_of "$OUT")"
+
+# 9.15 a lock HELD beside one probe that got no answer, no rule anywhere (OVS, then P4)
+set_windows 1; mk_entries 9000
+OUT="$(FX_LOCKS=held_partial FX_BLIND_LOCK=power_lock run_status --check)"; show_row "$OUT"
+has_line "9.15 OVS, one held, one unanswered: the red row"      "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has_line "🔴 9.15 OVS, one held, one unanswered: 1 question"      "" "$R1_NONE_ONE" "$OUT"
+has_line "🔴 9.15 OVS, one held, one unanswered: 1 of 3 NOT checked" "" "$L_LOCKS_ONE" "$OUT"
+hasnt "🔴 9.15 OVS, one held, one unanswered: the table was read" "$L_R2" "$(row_of "$OUT")"
+check "  9.15 OVS, one held, one unanswered: rc 1"              "1" "$(rc_of "$OUT")"
+record p4; p4_state healthy
+OUT="$(FX_PLANE=p4 FX_LOCKS=held_partial FX_BLIND_LOCK=power_lock run_status --check)"; show_row "$OUT"
+has_line "9.15 P4, one held, one unanswered: the red row"       "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has_line "🔴 9.15 P4, one held, one unanswered: 1 question"       "" "$R1_NONE_ONE" "$OUT"
+has_line "🔴 9.15 P4, one held, one unanswered: 1 of 3 NOT checked" "" "$L_LOCKS_ONE" "$OUT"
+check "  9.15 P4, one held, one unanswered: rc 1"               "1" "$(rc_of "$OUT")"
+p4_clear; record ovs; set_windows 1; mk_entries 9000
+
+# 9.16 a held lock beside a flow table that was not read: OVS not JSON, OVS no table, P4 not JSON
+set_windows 1
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(FX_LOCKS=held run_status --check)"; show_row "$OUT"
+has_line "9.16 OVS, not JSON, a lock held: the red row"        "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has_line "🔴 9.16 OVS, not JSON, a lock held: 1 question"         "" "$R1_NONE_ONE" "$OUT"
+has_line "🔴 9.16 OVS, not JSON, a lock held: the table was not read" "" "$L_R2" "$OUT"
+hasnt "  9.16 OVS, not JSON, a lock held: every lock answered" "could NOT be checked" "$(row_of "$OUT")"
+check "  9.16 OVS, not JSON, a lock held: one problem line, once" "1" "$(count_of '- rules-in-window:' "$OUT")"
+check "  9.16 OVS, not JSON, a lock held: rc 1"               "1" "$(rc_of "$OUT")"
+mk_entries 9000
+OUT="$(FX_NO_TABLE=1 FX_LOCKS=held run_status --check)"; show_row "$OUT"
+has_line "9.16 OVS, no table, a lock held: the red row"        "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has_line "🔴 9.16 OVS, no table, a lock held: 1 question"         "" "$R1_NONE_ONE" "$OUT"
+has_line "🔴 9.16 OVS, no table, a lock held: the table was not read" "" "$L_R2" "$OUT"
+hasnt "  9.16 OVS, no table, a lock held: every lock answered" "could NOT be checked" "$(row_of "$OUT")"
+check "  9.16 OVS, no table, a lock held: rc 1"               "1" "$(rc_of "$OUT")"
+# the same, and one more lock probe that got no answer: both lines, and 2 questions
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(FX_LOCKS=held_partial FX_BLIND_LOCK=power_lock run_status --check)"; show_row "$OUT"
+has_line "9.16 OVS, not JSON, a lock held and one unanswered: the red row" "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has_line "🔴 9.16 OVS, not JSON, a lock held and one unanswered: 2 questions" "" \
+         "also NOT CHECKED: 0 rule(s) could not be dated, 2 question(s) unanswerable" "$OUT"
+has_line "🔴 9.16 OVS, not JSON, a lock held and one unanswered: the table was not read" "" "$L_R2" "$OUT"
+has_line "🔴 9.16 OVS, not JSON, a lock held and one unanswered: 1 of 3 NOT checked" "" "$L_LOCKS_ONE" "$OUT"
+check "  9.16 OVS, not JSON, a lock held and one unanswered: rc 1" "1" "$(rc_of "$OUT")"
+record p4; p4_state healthy
+printf 'not json at all' > "$FIX/entries.json"
+OUT="$(FX_PLANE=p4 FX_LOCKS=held run_status --check)"; show_row "$OUT"
+has_line "9.16 P4, not JSON, a lock held: the red row"         "$ROW_FIRST" "0 rule(s) inside an app window, 1 lock(s) HELD" "$OUT"
+has_line "🔴 9.16 P4, not JSON, a lock held: 1 question"          "" "$R1_NONE_ONE" "$OUT"
+has_line "🔴 9.16 P4, not JSON, a lock held: the table was not read" "" "$L_R2" "$OUT"
+hasnt "  9.16 P4, not JSON, a lock held: every lock answered"  "could NOT be checked" "$(row_of "$OUT")"
+check "  9.16 P4, not JSON, a lock held: rc 1"                "1" "$(rc_of "$OUT")"
+p4_clear; record ovs; set_windows 1; mk_entries 9000
+
+# 9.17 a window that was lost beside a rule found in another: the table was read, the locks answered
+set_windows 1; mk_entries 300
+printf 'the app wrote this\n' > "$FIX/.test_run/logs/app_nsr.log"
+OUT="$(run_status --check)"; show_row "$OUT"
+has_line "9.17 OVS, a rule found, a window lost: the red row"   "$ROW_FIRST" "1 rule(s) inside an app window, 0 lock(s) HELD" "$OUT"
+has_line "🔴 9.17 OVS, a rule found, a window lost: 1 question"   "" "$R1_NONE_ONE" "$OUT"
+hasnt "🔴 9.17 OVS, a rule found, a window lost: the table was read" "$L_R2" "$(row_of "$OUT")"
+hasnt "🔴 9.17 OVS, a rule found, a window lost: every lock answered" "could NOT be checked" "$(row_of "$OUT")"
+check "  9.17 OVS, a rule found, a window lost: rc 1"          "1" "$(rc_of "$OUT")"
+set_windows 1; mk_entries 9000
 
 # [Co-developed with claude code -- Adam]
 check "🔴 no case in this suite reached a port (curl guard log is empty)" "" \
