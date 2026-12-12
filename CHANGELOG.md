@@ -456,6 +456,12 @@ repository.
   `doc/KNOWN-ISSUES.md` F-18 adds a power-off made 95 seconds after `ndt up` returned, measured on
   2026-12-11 and 2026-12-12: the switch's links to other switches read down after 11.1 seconds with
   `"declared"`, and its link to its host after 51.3 seconds with `"switch-unreachable"`. (#214)
+- The P4 app guide tells a reader to read a flow's `computed_path` after changing a route, since
+  that is the field that follows NDTwin's read of the table, and says what `path` and
+  `path_source` show instead: at the guide's rate of about 100 packets a second, `path` mostly
+  reads `computed` and can stay on the old route while a chain seen earlier is held. Its sections
+  on the forwarding table and on next-hop tables now say `computed_path` where they meant the path
+  NDTwin computes. (#N)
 
 ### Fixed
 
