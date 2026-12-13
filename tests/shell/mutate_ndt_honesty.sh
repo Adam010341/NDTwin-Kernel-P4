@@ -819,6 +819,22 @@ m=$(mutant ml2 "$NDT" \
 report 'ML2: the window dating help says none of it was run live again' "$m" \
        '🔴 window dating: the help no longer says none of it was run live'
 
+# ML3 and ML4 do the same for the help of 'ndt status --check' (a rule it could not date) and of
+# the verdict script orphans_verdict.sh.
+m=$(mutant ml3 "$NDT" \
+    '                  such rule, is not a problem. The user guide, section 4.5, says what
+                  was run on a live fabric.' \
+    '                  such rule, is not a problem. Not yet verified on a live fabric.')
+report 'ML3: the status --check help says its undated-rule paragraph was not run live again' "$m" \
+       '🔴 status --check: the help no longer says its undated-rule paragraph was not run live'
+
+m=$(mutant ml4 "$NDT" \
+    '                    found too. The user guide, section 4.8, says what was run on
+                    a live fabric.' \
+    '                    found too. Not yet verified on a live fabric.')
+report 'ML4: the verdict script help says it was not run live again' "$m" \
+       '🔴 verdict script: the help no longer says it was not run live'
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
