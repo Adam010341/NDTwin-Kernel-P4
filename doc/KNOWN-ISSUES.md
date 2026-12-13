@@ -141,7 +141,7 @@ from the cached table as it was last polled, and the window's end is fixed when 
 only. On P4 rules are dated from the proxy's own read of the switches (`GET /p4/rule_clock`, not the
 kernel's cached copy), and an app's window starts at the monotonic clock minus the app's `ps etimes`
 and one second; the cases it cannot date are listed under Limitations, "On P4, `ndt` cannot date some
-rules". The P4 dating was run on a live fabric on 2026-12-11 for the cases the user guide, section
+rules". The P4 dating was run on a live fabric on 2026-12-11 and 2026-12-13 for the cases the user guide, section
 4.5, names; the others have not been verified on one. None yet that makes the window exact
 on OVS.
 
@@ -1005,8 +1005,14 @@ its reason, the `rules-in-window` row prints `NOT CHECKED`, which is not "clean"
 rule or a held lock is found too, has an `also NOT CHECKED:` line below its counts when something could not be dated or answered), `ndt status --check`
 lists the rule as a problem (rc 1 while the record of the last `ndt up` exists, 3 without it), and
 `tools/test_workflow/orphans_verdict.sh` prints `VERDICT: NOT CHECKED` and exits 3 when nothing else
-was found. The same two hold on OVS for a rule the switch reports with no usable duration. That problem,
-that verdict and the lines the red row now prints below its counts are not yet verified on a live fabric. The rules `ndt` cannot date on P4:
+was found. The same two hold on OVS for a rule the switch reports with no usable duration; that was not
+run on a live fabric. On P4 the problem and the verdict were seen on a live fabric on 2026-12-13 (bmv2,
+once on each of two fabrics): one rule rewritten in place on `ndt up p4 4`, and 16 rules on
+`ndt up p4 --app` with the tutorials' `basic` exercise, each made `ndt status --check` exit 1 and
+`orphans_verdict.sh` print `VERDICT: NOT CHECKED` and exit 3. Of the lines the red row prints below
+its counts, the first (`also NOT CHECKED: ...`) was seen once, with a lock held beside one such rule;
+the other two (an unread flow table, and locks that could not be checked) are not verified on a live
+fabric. The rules `ndt` cannot date on P4:
 
 - every rule, when the rule clock does not answer, answers anything but 200, cannot be read or is of a
   version `ndt` does not read, or when `ndt` and the proxy are not on the same host in the same boot,
@@ -1058,6 +1064,14 @@ this window; its first write does not date what it holds now)` under both window
 written through the API after a stop that did not see the last writes finish read `age=UNKNOWN (P4:
 written after this window closed, and ndt did not see the app's last writes finish)`; `ndt apps
 orphans` exited 5 both times (those runs were before a rule that could not be dated became a
-`--check` problem and a `NOT CHECKED` verdict). The other cases have not been verified on a live fabric; their tests
+`--check` problem and a `NOT CHECKED` verdict). On 2026-12-13 (bmv2, `ndt up p4 4`, once), after `nsr`
+and `te` had run and been stopped with such a host route written back through the kernel inside their
+windows, `ndt apps orphans` listed it under both windows as `age=UNKNOWN` and exited 5, `ndt status
+--check` printed `NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable` and `check: 1
+problem(s)` and exited 1, and `orphans_verdict.sh` printed `VERDICT: NOT CHECKED` and exited 3. The
+same day, on a fabric brought up with `ndt up p4 --app` and the tutorials' `basic` exercise (switches
+that do not run NDTwin's own pipeline), `ndt apps orphans` listed 16 rules as `age=UNKNOWN (P4:
+switch N does not run NDTwin's own pipeline)` with 4 questions not answerable and exited 5, and
+`--check` and the script gave the same codes as above. The other cases have not been verified on a live fabric; their tests
 use a stand-in rule clock. These are the documented limits of `ndt`'s dating on P4, kept here as a limitation and
 not as an open defect.

@@ -752,13 +752,17 @@ inside an app window, M lock(s) HELD` is a problem; when something beside it cou
 lines below it say so, each only when true: `also NOT CHECKED: N rule(s) could not be dated, M question(s)
 unanswerable` (M includes the flow table that could not be read and each lock probe with no answer, which the
 next two lines name, so they are not more questions), `the flow table could NOT be read -- rules NOT checked (not 'none found').` and `K of 3
-lock(s) could NOT be checked.  details:  ndt apps orphans` (those three lines are not yet verified on a live fabric). The row that reads `NOT CHECKED: N rule(s) could not be dated, M
+lock(s) could NOT be checked.  details:  ndt apps orphans` (the first of those three lines was seen once on a live
+fabric on 2026-12-13, with a lock held beside one rule that could not be dated; the other two are not yet verified on a live fabric). The row that reads `NOT CHECKED: N rule(s) could not be dated, M
 question(s) unanswerable` means it could not ask (flow table unreadable, a lock probe with no answer, a
 lost window; with the kernel down the row reads `NOT CHECKED -- :8000 is closed` instead), or found rules it could not date (on P4 the cases below; on OVS a rule the
 switch reports with no usable duration), and is **not** "clean". A rule it could not date (N above 0)
 is a problem too, listed as `rules-in-window: N rule(s) could not be dated -- 'ndt apps orphans' lists
-each with its reason`; a question it could not answer, with no such rule, is not. Not yet verified on a
-live fabric. Rules found, and rules it could not date, are an rc 1 only while a baseline exists; without one the problem is listed under
+each with its reason`; a question it could not answer, with no such rule, is not. On a live fabric on
+2026-12-13 (bmv2, once on each of two fabrics: `ndt up p4 4` with one such rule, and `ndt up p4 --app` with
+the tutorials' `basic` exercise and 16), the row read `NOT CHECKED`, the problem was listed and `--check`
+exited 1. Not verified on a live fabric: the case without a baseline (rc 3), a question it could not answer
+with no such rule, and Open vSwitch. Rules found, and rules it could not date, are an rc 1 only while a baseline exists; without one the problem is listed under
 "everything else this report could still check" and the rc stays 3, as does an unfinished `ndt up` (the `run` row above). `ndt` deletes none of these rules.
 
 On a P4 fabric whose switches run NDTwin's own pipeline, `ndt status --check`, `ndt apps orphans` and
@@ -829,6 +833,13 @@ not be dated, 0 question(s) unanswerable` (that run was before a rule that could
 with times of its own, and also showed a fabric with `te` running and nothing written through the
 API: `ndt apps orphans` said `no flow entry arrived during that window` and exited 0, and
 `ndt status --check` read `rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held`.
+On 2026-12-13 (bmv2, `ndt up p4 4`, once), the same host-route write, made while `nsr` and `te` ran and
+read after both had been stopped, was listed as `age=UNKNOWN`, `ndt apps orphans` exited 5, and `ndt status --check` printed
+`NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable` and `check: 1 problem(s)` and exited 1.
+The same day, on a fabric brought up with `ndt up p4 --app` and the tutorials' `basic` exercise (once), whose switches do not
+run NDTwin's own pipeline, `ndt apps orphans` listed 16 rules as `age=UNKNOWN (P4: switch N does not run
+NDTwin's own pipeline)`, counted 4 questions not answerable and exited 5, and `--check` printed `NOT CHECKED: 16
+rule(s) could not be dated, 4 question(s) unanswerable` and exited 1.
 The other cases of this section have not been verified on a live fabric.
 
 A pidfile in `.test_run/pids/` whose process is gone is marked STALE; `ndt down` removes it.
@@ -1102,7 +1113,10 @@ counts as empty, use stand-in processes only. Some were run on a live fabric on 
 started, not reported as untracked, and stopped (rc 0); and a process that held `te`'s log open
 until `te` ended and then closed it was not named when it ended within the wait (rc 0), and when it
 kept running was named `NOT stopped` by `ndt apps stop te` (rc 1) and by `ndt down` (`pid <pid>,
-which ndt found as te's, is still running and was NOT stopped`, rc 1). The other rules, among them a
+which ndt found as te's, is still running and was NOT stopped`, rc 1). On 2026-12-13 (bmv2, `ndt up p4 4`,
+once), `less` on `nsr`'s file (`network_state_recorder.py`), started in the checkout, was not counted either and was
+still running, with the same pid, after `ndt apps stop nsr` and `ndt down`, both rc 0; an editor or pager on `viz`'s
+file was not run. The other rules, among them a
 recorded group that is no longer the app's, a process the app started in a group shared with other
 programs, an app of another user, a log renamed under a process, and a group that is not empty while
 `/proc` hides who is in it, have not been verified on a live fabric.
@@ -1120,8 +1134,11 @@ in that order), not one of the codes above. When the report lists a rule it coul
 `tally:` line, which counts what the report found, says `N rule(s) that could not be dated` with N
 above 0) and found nothing else, the script prints `VERDICT: NOT CHECKED -- N rule(s) could not be
 dated (the report of 'ndt apps orphans' lists each with its reason); ...` and exits 3, never `CLEAN`;
-when a dated rule or a held lock was found too, it prints `VERDICT: NOT CLEAN` and exits 1. Not yet
-verified on a live fabric.
+when a dated rule or a held lock was found too, it prints `VERDICT: NOT CLEAN` and exits 1. On a live fabric
+on 2026-12-13 (bmv2, once on each of two fabrics, with 1 and with 16 rules that could not be dated) it printed
+`VERDICT: NOT CHECKED` and exited 3, and with a lock held beside the one rule it printed `VERDICT: NOT CLEAN -- 1
+lock(s) held -- a lock frees itself at its TTL` and exited 1. A dated rule beside rules that could not be dated
+was not run on a live fabric.
 
 A program you start by hand from this checkout's `examples/` (for instance
 `python examples/p4_energy_saving/energy_saving_sdk.py`) is not one of the five apps above, and
@@ -1289,7 +1306,10 @@ All three together mean restored.
   exits 0, and `--check` exits 3 when `ndt down` removed the baseline (4.9). With the kernel up, a rule
   stops being listed under an app once that app is started again with `ndt apps <name>` (the start
   removes the record of its last stop), until an app sets a route again; and a window recorded before a
-  reboot is never compared with later writes. Not yet verified on a live fabric.
+  reboot is never compared with later writes. On a live fabric on 2026-12-13 (bmv2, once on each of two
+  fabrics) a check taken before `ndt down` read as this item says, and one taken after `ndt down`, on the
+  fabric running the tutorials' `basic` exercise, read as it says too. That starting the app again ends the
+  listing, and the case of a reboot, were not run on a live fabric.
 
 <!-- NDT-RESTORE-CRITERION:END -->
 
