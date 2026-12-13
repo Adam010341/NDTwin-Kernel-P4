@@ -574,7 +574,17 @@ class RoleTest(ExerciseCase):
         self.assertEqual(result["auto"]["candidates"], [])
         lines = "\n".join(one_step.report_lines(result))
         self.assertIn("no table of the program is shaped like a destination route", lines)
-        self.assertIn("WARNING       : the twin will show no flow paths", lines)
+        self.assertIn("WARNING       : the twin will compute no flow paths (computed_path)", lines)
+
+    def test_the_warning_says_the_computed_path_is_what_is_missing(self):
+        # [Co-developed with claude code -- Adam] `path` is the chain of links a flow was sampled
+        # on and can still be shown; what NDTwin cannot do without a table it follows is compute
+        # `computed_path`. The warning used to say the twin would "show no flow paths".
+        result = self.prepare(self.exercise("calc"))
+        lines = "\n".join(one_step.report_lines(result))
+        self.assertIn("WARNING       : the twin will compute no flow paths (computed_path) for this "
+                      "fabric unless its forwarding table uses NDTwin's own names", lines)
+        self.assertNotIn("show no flow paths", lines)
 
     def test_several_candidates_no_roles_a_warning_naming_each(self):
         result = self.prepare(self.two_tables())
@@ -584,7 +594,7 @@ class RoleTest(ExerciseCase):
         self.assertIn("2 candidates qualify", lines)
         self.assertIn("MyIngress.ipv4_lpm hdr.ipv4.dstAddr", lines)
         self.assertIn("MyIngress.ipv4_lpm_backup hdr.ipv4.dstAddr", lines)
-        self.assertIn("WARNING       : the twin will show no flow paths", lines)
+        self.assertIn("WARNING       : the twin will compute no flow paths (computed_path)", lines)
 
     def test_several_candidates_are_printed_as_the_ndt_flag_that_picks_each(self):
         d = self.two_tables()

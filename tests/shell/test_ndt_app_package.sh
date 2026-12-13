@@ -2474,7 +2474,7 @@ json.dump(bmv2, open(sys.argv[2], "w"))
 PY
 fi
 e2e several "$E2E_TWO"
-has   "🔴 several candidates: the warning"                "the twin will show no flow paths for this fabric" "$OUT"
+has   "🔴 several candidates: the warning"                "the twin will compute no flow paths (computed_path) for this fabric" "$OUT"
 has   "  and the ndt flag line for each"                  "--role-ipv4-route table=MyIngress.ipv4_lpm_backup," "$OUT"
 hasnt "🔴 and no package.json suggestion beside them"     "roles suggestion" "$OUT"
 has   "  and pre-flight passes the package"               "PASS -- every check passed" "$OUT"

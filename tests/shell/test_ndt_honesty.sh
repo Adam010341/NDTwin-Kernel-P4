@@ -1703,6 +1703,16 @@ has   "🔴 verdict script: it points at section 4.8 for what was run live" \
 has   "  verdict script: the sentence before the note is unchanged" \
       "NOT CLEAN (its code 1) when a dated rule or a held lock was found too. The user guide" "$HELP_FLAT"
 
+section "9F. the help says it is the computed path the twin lacks when a package has no route role"
+# [Co-developed with claude code -- Adam] The paragraph on --role-ipv4-route said the twin "will
+# show no flow paths" for a fabric whose forwarding table NDTwin cannot follow. What NDTwin cannot
+# do there is compute them (`computed_path`); `path` can still show the links a flow was sampled
+# on. The cells carry the words before the sentence, so the match is this paragraph's.
+hasnt "🔴 up --app: the help no longer says the twin will show no flow paths" \
+      "none or several the package has no role, and the twin will show no flow paths" "$HELP_FLAT"
+has   "🔴 up --app: it says the twin will compute no flow paths (computed_path)" \
+      "none or several the package has no role, and the twin will compute no flow paths (computed_path) for this fabric unless its forwarding table uses NDTwin's own names or you name a route" "$HELP_FLAT"
+
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"
 # --- done ---------------------------------------------------------------------------------
