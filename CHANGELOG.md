@@ -353,7 +353,7 @@ repository.
 - `ndt help` no longer says that the problem `ndt status --check` lists for a rule it could not date,
   and the verdict of `tools/test_workflow/orphans_verdict.sh` for such a rule, were not verified on a
   live fabric: the two passages now point at the user guide, sections 4.5 and 4.8, for what was run.
-  (#N)
+  (#219)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line
