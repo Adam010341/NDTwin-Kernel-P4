@@ -354,11 +354,12 @@ repository.
   and the verdict of `tools/test_workflow/orphans_verdict.sh` for such a rule, were not verified on a
   live fabric: the two passages now point at the user guide, sections 4.5 and 4.8, for what was run.
   (#219)
-- The warning that the P4 exercise converter and `ndt up p4 --app` print when a package ends up
-  with no route role, and the `ndt help` paragraph on `--role-ipv4-route`, now say that the twin
-  will compute no flow paths (`computed_path`) for that fabric, not that it will show none: `path`
-  can still show the links a flow was sampled on. The P4 app guide now says the same where it
-  describes a table that is shaped like a route but does not bind. (#N)
+- The warning that the P4 exercise converter and `ndt up p4 --app` print when a package's own
+  program is left with no route role on NDTwin's control plane, and `ndt help` where it describes
+  that case, now say that the twin will compute no flow paths (`computed_path`) for that fabric,
+  not that it will show none: `path` can still show the links a flow was sampled on (that it does
+  on a fabric with no route role is not yet verified on a live fabric). The P4 app guide now says
+  the same where it describes a table that is shaped like a route but does not bind. (#220)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line
