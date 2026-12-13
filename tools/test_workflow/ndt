@@ -16857,7 +16857,8 @@ usage: ndt <command>
                   with no answer, so the question count includes them): rc 1 while
                   there is a baseline, rc 3 without one, as for a
                   rule found (next paragraph). a question it could not answer, with no
-                  such rule, is not a problem. Not yet verified on a live fabric.
+                  such rule, is not a problem. The user guide, section 4.5, says what
+                  was run on a live fabric.
                   🔴 that row was called 'residue' until 2026-09-12. One word named
                   two findings: this one, and the line 'clean' prints as
                   'XX residue: <proc> holding :<port>', which is a PROCESS and which
@@ -17022,7 +17023,8 @@ usage: ndt <command>
                     prints NOT CHECKED and exits 3 (its own code, not one of the codes
                     above), never CLEAN, when a rule could not be dated and nothing was
                     found; NOT CLEAN (its code 1) when a dated rule or a held lock was
-                    found too. Not yet verified on a live fabric.
+                    found too. The user guide, section 4.8, says what was run on
+                    a live fabric.
                   stop and orphans also LIST what an app left on the NETWORK --
                     flow rules and held locks -- and delete none of it. suspected
                     by time only: a rule has no owner and its cookie is 0. G-12.

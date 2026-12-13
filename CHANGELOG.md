@@ -350,6 +350,9 @@ repository.
   or `sim`, and points at the user guide, section 4.8; the second points at section 4.5 for which
   cases were run. The description of `GET /p4/rule_clock` now points at the API document for the
   cases run on a live fabric. (#213)
+- `ndt help` no longer says the dating of a rule `ndt status --check` could not date, and the verdict
+  script `tools/test_workflow/orphans_verdict.sh`, were not verified on a live fabric: each now points
+  at the user guide, section 4.5 and section 4.8, for what was run. (#N)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line

@@ -1683,6 +1683,26 @@ has   "🔴 window dating: it points at section 4.5 for what ran live" \
 has   "  window dating: the sentence before the note is unchanged" \
       "or has no boot id. With no app window nothing is asked. The user guide" "$HELP_FLAT"
 
+section "9E. the help of status --check and of the verdict script points at the user guide too"
+# [Co-developed with claude code -- Adam] Two more help passages ended with "Not yet verified on a
+# live fabric" after the user guide recorded live runs of what they describe: the rule that
+# 'ndt status --check' found and could not date (section 4.5) and the verdict script
+# orphans_verdict.sh (section 4.8). Each now points at its section. The pointer cells carry the
+# sentence before the note, because the pointer of the window dating passage ("section 4.5") is
+# already in the help and a bare match could pass for the wrong reason.
+hasnt "🔴 status --check: the help no longer says its undated-rule paragraph was not run live" \
+      "with no such rule, is not a problem. Not yet verified on a live fabric." "$HELP_FLAT"
+has   "🔴 status --check: it points at section 4.5 for what was run live" \
+      "with no such rule, is not a problem. The user guide, section 4.5, says what was run on a live fabric." "$HELP_FLAT"
+has   "  status --check: the sentence before the note is unchanged" \
+      "a question it could not answer, with no such rule, is not a problem. The user guide" "$HELP_FLAT"
+hasnt "🔴 verdict script: the help no longer says it was not run live" \
+      "when a dated rule or a held lock was found too. Not yet verified on a live fabric." "$HELP_FLAT"
+has   "🔴 verdict script: it points at section 4.8 for what was run live" \
+      "when a dated rule or a held lock was found too. The user guide, section 4.8, says what was run on a live fabric." "$HELP_FLAT"
+has   "  verdict script: the sentence before the note is unchanged" \
+      "NOT CLEAN (its code 1) when a dated rule or a held lock was found too. The user guide" "$HELP_FLAT"
+
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"
 # --- done ---------------------------------------------------------------------------------
