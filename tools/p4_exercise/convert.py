@@ -1033,8 +1033,8 @@ def _table_names(p4info_path, table):
 
 #: Said wherever a package is left without a route role on the package's own program.
 #: [Co-developed with claude code -- Adam]
-NO_PATHS_WARNING = ("the twin will show no flow paths for this fabric unless its forwarding "
-                    "table uses NDTwin's own names")
+NO_PATHS_WARNING = ("the twin will compute no flow paths (computed_path) for this fabric unless "
+                    "its forwarding table uses NDTwin's own names")
 
 
 def role_flag_text(role):

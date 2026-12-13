@@ -835,6 +835,20 @@ m=$(mutant ml4 "$NDT" \
 report 'ML4: the verdict script help says it was not run live again' "$m" \
        '🔴 verdict script: the help no longer says it was not run live'
 
+# [Co-developed with claude code -- Adam]
+# ML5 puts back "show no flow paths" in the paragraph on --role-ipv4-route, where what the twin
+# cannot do on such a fabric is compute `computed_path`.
+m=$(mutant ml5 "$NDT" \
+    '                  none or several the package has no role, and the twin will compute no
+                  flow paths (computed_path) for this fabric unless its forwarding
+                  table uses NDTwin'"'"'s
+                  own names or you name a route through a next-hop table as above.' \
+    '                  none or several the package has no role, and the twin will show no
+                  flow paths for this fabric unless its forwarding table uses NDTwin'"'"'s
+                  own names or you name a route through a next-hop table as above.')
+report 'ML5: the --role-ipv4-route help says the twin will show no flow paths again' "$m" \
+       '🔴 up --app: the help no longer says the twin will show no flow paths'
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then

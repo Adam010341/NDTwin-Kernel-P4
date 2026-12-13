@@ -665,6 +665,16 @@ mut C6_a_capture_says_nothing_of_its_edit "$CAPTURE" \
     '.' \
     test_every_capture_says_its_suggestion_row_was_edited_by_hand
 
+# [Co-developed with claude code -- Adam]
+# A16 puts the old sentence back: the warning says the twin will "show" no flow paths, where what
+# it cannot do without a table it follows is compute `computed_path`.
+mut A16_the_warning_says_show_no_paths_again "$CONVERT" \
+    'compute no flow paths (computed_path) for this fabric unless "' \
+    'show no flow paths for this fabric unless "' \
+    test_the_warning_says_the_computed_path_is_what_is_missing \
+    test_zero_candidates_no_roles_and_a_warning \
+    test_several_candidates_no_roles_a_warning_naming_each
+
 # --- controls ---------------------------------------------------------------------------------
 control K1_comment_in_one_step "$ONE_STEP" \
     'def _same_dir(a, b):' \
