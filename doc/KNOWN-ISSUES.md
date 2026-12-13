@@ -141,7 +141,7 @@ from the cached table as it was last polled, and the window's end is fixed when 
 only. On P4 rules are dated from the proxy's own read of the switches (`GET /p4/rule_clock`, not the
 kernel's cached copy), and an app's window starts at the monotonic clock minus the app's `ps etimes`
 and one second; the cases it cannot date are listed under Limitations, "On P4, `ndt` cannot date some
-rules". The P4 dating was run on a live fabric on 2026-12-11 for the cases the user guide, section
+rules". The P4 dating was run on a live fabric on 2026-12-11 and 2026-12-13 for the cases the user guide, section
 4.5, names; the others have not been verified on one. None yet that makes the window exact
 on OVS.
 

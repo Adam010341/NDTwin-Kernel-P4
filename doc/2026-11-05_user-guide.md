@@ -833,10 +833,10 @@ not be dated, 0 question(s) unanswerable` (that run was before a rule that could
 with times of its own, and also showed a fabric with `te` running and nothing written through the
 API: `ndt apps orphans` said `no flow entry arrived during that window` and exited 0, and
 `ndt status --check` read `rules-in-window none -- 0 rule(s) in any app window, 0 lock(s) held`.
-On 2026-12-13 (bmv2, `ndt up p4 4`, once), the same host-route write after `nsr` and `te` had run and
-been stopped was listed as `age=UNKNOWN`, `ndt apps orphans` exited 5, and `ndt status --check` printed
+On 2026-12-13 (bmv2, `ndt up p4 4`, once), the same host-route write, made while `nsr` and `te` ran and
+read after both had been stopped, was listed as `age=UNKNOWN`, `ndt apps orphans` exited 5, and `ndt status --check` printed
 `NOT CHECKED: 1 rule(s) could not be dated, 0 question(s) unanswerable` and `check: 1 problem(s)` and exited 1.
-On a fabric brought up with `ndt up p4 --app` and the tutorials' `basic` exercise (once), whose switches do not
+The same day, on a fabric brought up with `ndt up p4 --app` and the tutorials' `basic` exercise (once), whose switches do not
 run NDTwin's own pipeline, `ndt apps orphans` listed 16 rules as `age=UNKNOWN (P4: switch N does not run
 NDTwin's own pipeline)`, counted 4 questions not answerable and exited 5, and `--check` printed `NOT CHECKED: 16
 rule(s) could not be dated, 4 question(s) unanswerable` and exited 1.
@@ -1306,7 +1306,10 @@ All three together mean restored.
   exits 0, and `--check` exits 3 when `ndt down` removed the baseline (4.9). With the kernel up, a rule
   stops being listed under an app once that app is started again with `ndt apps <name>` (the start
   removes the record of its last stop), until an app sets a route again; and a window recorded before a
-  reboot is never compared with later writes. Not yet verified on a live fabric.
+  reboot is never compared with later writes. On a live fabric on 2026-12-13 (bmv2, once on each of two
+  fabrics) a check taken before `ndt down` read as this item says, and one taken after `ndt down`, on the
+  fabric running the tutorials' `basic` exercise, read as it says too. That starting the app again ends the
+  listing, and the case of a reboot, were not run on a live fabric.
 
 <!-- NDT-RESTORE-CRITERION:END -->
 

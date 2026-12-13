@@ -63,12 +63,16 @@ repository.
   so a check taken before `ndt down` reads that way; after `ndt down` it reads as before. `ndt apps
   orphans` keeps its codes. Run on a live fabric on 2026-12-13 (bmv2, once on each of two fabrics):
   on `ndt up p4 4`, after `nsr` and `te` had run and been stopped, with one host route written back
-  unchanged through the kernel inside their windows, `ndt status --check` exited 1 and
-  `orphans_verdict.sh` printed `VERDICT: NOT CHECKED` and exited 3; on `ndt up p4 --app` with the
-  tutorials' `basic` exercise, after `te` and `nsr` had been started and stopped, they did the same
-  for 16 rules that could not be dated. `ndt apps orphans` exited 5 both times. Not verified on a
-  live fabric: the exit 3 of `--check` without the record of the last `ndt up`, a check after
-  `ndt down`, a write through the API after a stop whose last writes `ndt` did not see finish, and
+  unchanged through the kernel inside their windows (by a client of the API, not by either app),
+  `ndt status --check` exited 1 and `orphans_verdict.sh` printed `VERDICT: NOT CHECKED` and exited
+  3; on `ndt up p4 --app` with the tutorials' `basic` exercise, after `te` and `nsr` had been
+  started and stopped, they did the same for the exercise's own 16 routes, which `ndt` cannot date
+  because those switches do not run NDTwin's own pipeline; after `ndt down` there, the script
+  printed `VERDICT: CLEAN -- the process half only; the network half was NOT checked (kernel
+  down)` and exited 0. `ndt apps orphans` exited 5 both times. Not verified on a live fabric: the
+  exit 3 of `--check` for a rule that could not be dated, without the record of the last `ndt up`,
+  a check after `ndt down` in the
+  one-rule case, a write through the API after a stop whose last writes `ndt` did not see finish, and
   Open vSwitch. (#216)
 
 ### Added
@@ -362,23 +366,25 @@ repository.
   table), stays as before in both. The exit codes of `ndt apps orphans` do not change. Run on a live
   fabric on 2026-12-13 (bmv2, once on each of two fabrics). On `ndt up p4 4`, after `nsr` and `te`
   had run and been stopped, with one host route written back unchanged through the kernel inside
-  their windows, `ndt apps orphans` listed that route as `age=UNKNOWN` and exited 5;
-  `orphans_verdict.sh` printed `VERDICT: NOT CHECKED -- 1 rule(s) could not be dated (...)` and
+  their windows (by a client of the API, not by either app), `ndt apps orphans` listed that route as `age=UNKNOWN` and exited 5;
+  `orphans_verdict.sh` printed `VERDICT: NOT CHECKED -- 1 rule(s) could not be dated ...` and
   exited 3; `ndt status --check` printed the row `rules-in-window NOT CHECKED: 1 rule(s) could not
   be dated, 0 question(s) unanswerable`, `check: 1 problem(s)` and the line `rules-in-window: 1
   rule(s) could not be dated -- 'ndt apps orphans' lists each with its reason`, and exited 1. On
   `ndt up p4 --app` with the tutorials' `basic` exercise, after `te` and `nsr` had been started
   and stopped, `ndt apps orphans` listed 16 rules as `age=UNKNOWN (P4: switch N does not run
   NDTwin's own pipeline)`, counted 4 questions not answerable and exited 5; the script printed
-  `VERDICT: NOT CHECKED -- 16 rule(s) could not be dated (...)` and exited 3; `--check` printed
+  `VERDICT: NOT CHECKED -- 16 rule(s) could not be dated ...` and exited 3; `--check` printed
   `NOT CHECKED: 16 rule(s) could not be dated, 4 question(s) unanswerable` and `check: 1
   problem(s)` with the same line for 16 rules, and exited 1. With a lock held beside the undated
   rule (the entry for #217), the script printed `VERDICT: NOT CLEAN -- 1 lock(s) held -- a lock
-  frees itself at its TTL` and exited 1. Not verified on a live fabric: the exit 3 of `--check`
-  without the record of the last `ndt up`, Open vSwitch (a rule with no usable duration), a dated
+  frees itself at its TTL` and exited 1. After `ndt down` on the second fabric the script printed
+  `VERDICT: CLEAN -- the process half only; the network half was NOT checked (kernel down)` and
+  exited 0, and `--check` exited 3 with no record of an `ndt up`. Not verified on a live fabric: the
+  exit 3 of `--check` for a rule that could not be dated, without the record of the last `ndt up`,
+  Open vSwitch (a rule with no usable duration), a dated
   rule or a blind process half beside a rule that could not be dated, a question that could not
-  be answered with no such rule, and a check after `ndt down` or against the restore criterion
-  of section 4.10. See the user guide, sections 4.5 and 4.8. (#216)
+  be answered with no such rule, and a check after `ndt down` in the one-rule case. See the user guide, sections 4.5 and 4.8. (#216)
 - The red `rules-in-window` row of `ndt status --check` now says below its counts what it could not
   read, each line only when true: `also NOT CHECKED: N rule(s) could not be dated, M question(s)
   unanswerable` (M includes an unread flow table and each lock probe with no answer), then
