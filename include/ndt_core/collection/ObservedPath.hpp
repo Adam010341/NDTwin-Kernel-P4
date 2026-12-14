@@ -20,12 +20,13 @@
 //     or else it is the walk (`computed`, or `none` when the walk is empty).
 //
 // It never ends `path` where packets stop: a chain that stops at a switch is not accepted, so a
-// flow dropped part-way keeps its last full chain or its computed path. A held chain ends only
-// when the flow has been inactive for kFlowActiveWindowMs, when a different full chain is
-// accepted, or when one of its links is known to be down or leaves the graph. A link NDTwin has
-// never seen up is not known to be down, so it does not end a held chain. Acceptance reads none of
-// these marks: a chain fully sampled over a link known to be down is still accepted, and is then
-// dropped again at the next pass unless it is sampled in full again.
+// flow dropped part-way keeps its last full chain or its computed path (unless that crosses a
+// switch that is off or a link known to be down). A held chain ends only when the flow has been
+// inactive for kFlowActiveWindowMs, when a different full chain is accepted, or when one of its
+// links is known to be down, has a powered-off switch at either end, or leaves the graph. A link
+// NDTwin has never seen up is not known to be down, so it does not end a held chain. Acceptance
+// reads none of these marks: a chain fully sampled over a link known to be down is still accepted,
+// and is then dropped again at the next pass unless it is sampled in full again.
 //
 // The decision is a pure function of its arguments (decide below), so every rule can be tested
 // without a collector, a clock or a lock.
@@ -199,9 +200,11 @@ Decision decide(uint32_t srcIp,
  * Not when the link is known to be down (an operator disabled it, a failure was declared for it,
  * or it was enabled and is no longer up; a link never seen up is not known to be down), or when a
  * switch at either end is powered off: a power-off was commanded and confirmed (`adminPoweredOff`,
- * served as `admin_state` "off"). Reachability (`isUp`) is not read: a missed probe must not
- * empty a live path. Used by the walk below and by PathIndex for the held chains, so both end at
- * the same elements.
+ * served as `admin_state` "off"). A switch's own reachability (the vertex's `isUp`) is not read,
+ * so a missed probe alone does not end a path; once the derived liveness has taken a switch's links
+ * down (unusable on kMissesBeforeIsolating topology polls, reconcileDerivedLiveness), those links
+ * read enabled and not up and end it like any link known to be down. Used by the walk below and by
+ * PathIndex for the held chains, so both end at the same elements.
  */
 bool isUnusableForPath(const Graph& graph,
                        std::size_t from,
