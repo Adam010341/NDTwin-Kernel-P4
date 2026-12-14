@@ -3407,10 +3407,24 @@ expected_shortfall() {
     esac
 }
 
-# check_rate_lines <rate-token> <plane> -- what `ndt check` says about the rate, as lines.
-# No I/O, so tests/shell/test_ndt_check_sample_rate.sh can drive every branch with no fabric.
+# check_rate_lines <rate-token> <plane> [<pipeline-kind>] -- what `ndt check` says about the rate,
+# as lines. No I/O, so tests/shell/test_ndt_check_sample_rate.sh can drive every branch with no fabric.
+#
+# [Co-developed with claude code -- Adam]
+# <pipeline-kind> is app_pipeline_kind's word, and `foreign:` is the test `status_rate_rows` uses
+# for `n/a (package pipeline)`. Under it the rate and the source row come from the build of
+# ndtwin_switch.json, which the switches of that fabric did not load, and the calibration below was
+# measured on an OVS fabric (2026-09-06), not with that fabric's pipeline: the rate line reads what
+# `status` reads there, and one line says the expectation is not applied. Only the printing changes:
+# the ratio, the verdict and the exit code are computed before this is called.
 check_rate_lines() {
-    local rate="$1" plane="$2" ref mean pct n
+    local rate="$1" plane="$2" kind="${3:-none}" ref mean pct n
+    case "$kind" in
+        foreign:*)
+            printf '  sample rate          %s\n' "n/a (package pipeline)"
+            printf '      package pipeline: the calibration expectation was not measured with this fabric'\''s pipeline and is not applied here\n'
+            return 0 ;;
+    esac
     printf '  sample rate          %s\n' "$(rate_label "$rate")"
     printf '      source           %s\n' "$(rate_source "$plane")"
     if ref="$(expected_shortfall "$rate")"; then
@@ -10544,7 +10558,7 @@ PY
     # and what was measured for the ratio at that rate -- printed in the same breath, because
     # `ok` spans 0.5-1.5 and 0.65 printed `ok` while the twin was a quarter low.
     # [Co-developed with claude code -- Adam]
-    check_rate_lines "$crate" "$cplane"
+    check_rate_lines "$crate" "$cplane" "$hpipe"
 
     echo
     info 'CPU: /ndt/get_cpu_utilization answers -1 (not measured) for every switch in MININET mode.'
@@ -16957,6 +16971,12 @@ usage: ndt <command>
                   healthy fabric (the lines under the ratio name the rate in force
                   and, where it was measured, the shortfall to expect at it) and a
                   red on that side would fire on the EXPECTED reading.
+                  On a fabric brought up from an app package that runs its own
+                  pipeline on at least one switch ('package pipeline' in 'ndt
+                  status') the sample rate line reads n/a (package pipeline),
+                  and one line under it says the calibration expectation was
+                  not measured with this fabric's pipeline and is not applied
+                  there. Not yet verified on a live fabric.
                   🔴 rc 0 ALSO MEANS "nothing was compared". With
                   under 1 Mbit/s of ground truth crossing the fabric this command
                   prints no ratio and no verdict at all -- it says so -- and exits
