@@ -898,8 +898,8 @@ line says which of three cases it is:
   more traffic or check over a longer window (`NDT_CHECK_SECS`).
 - `twin reads zero; not judged, the sample rate is not known: <reason>`: `ndt check` cannot tell
   the rate the switches sample at, so it does not judge. This is the case under an app package that
-  runs its own pipeline or one it cannot read, when not every switch uses `cooperative` telemetry,
-  on a fabric older than the built pipeline, when no running fabric was identified, or when the
+  runs its own pipeline on at least one switch or one it cannot read, when not every switch uses
+  `cooperative` telemetry, on a fabric older than the built pipeline, when no running fabric was identified, or when the
   rate read is not one number (the reason then quotes the words of the `sample rate` line:
   `SAMPLING DISABLED`, `NO sFlow record on any bridge`, `sFlow records DISAGREE`, `UNREADABLE` or
   `unknown`). The same `not judged` line ends `the interface's packet counter went backwards` when
@@ -909,8 +909,9 @@ R is the rate printed on the `sample rate` line under the ratio. When the rate i
 `sample rate` line can still show a number (read from the built pipeline); these lines did not use
 it. The exception is a fabric brought up from an app package that runs its own pipeline on at least
 one switch: there the line reads `n/a (package pipeline)`, as in `ndt status`, and one line under it
-says that the calibration expectation (the ratio to expect at that rate) belongs to NDTwin's own
-pipeline and is not applied on this fabric. That output has not been verified on a live fabric.
+says that the calibration expectation (the ratio `ndt check` otherwise gives as the expected reading
+for the rate in force, measured on an OVS fabric on 2026-09-06) was not measured with this fabric's
+pipeline and is not applied here. That output has not been verified on a live fabric.
 N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
 reads 5.0 there.
 

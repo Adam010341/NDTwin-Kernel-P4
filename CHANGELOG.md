@@ -362,11 +362,11 @@ repository.
   the same where it describes a table that is shaped like a route but does not bind. (#220)
 - `ndt check` on a fabric brought up from an app package that runs its own pipeline on at least one
   switch no longer prints the `source` line naming `ndtwin_switch.json`, the rate of NDTwin's own
-  build or the measured ratios of NDTwin's own pipeline (0.902 at 1/256 and the other two) as the
-  expected reading. Its `sample rate` line reads `n/a (package pipeline)`, as in `ndt status`, with
-  one line under it saying that the calibration expectation belongs to NDTwin's own pipeline and is
-  not applied on that fabric. The ratio, the verdict, the exit codes and the output on NDTwin's own
-  pipeline are unchanged. The output on a package fabric is not yet verified on a live fabric. (#N)
+  build or the measured ratios (0.902 at 1/256 and the other two) as the expected reading. Its
+  `sample rate` line reads `n/a (package pipeline)`, as in `ndt status`, with one line under it
+  saying that the calibration expectation (measured on an OVS fabric, 2026-09-06) was not measured
+  with this fabric's pipeline and is not applied here. The ratio, the verdict, the exit codes and the
+  output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified on a live fabric. (#N)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line

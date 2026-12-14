@@ -215,6 +215,30 @@ m=$(mutant p16 "$NDT" \
 report "P16: a package fabric's sample rate line shows NDTwin's own build's rate" "$m" \
        "🔴 and not the rate of NDTwin's own build"
 
+# The package branch falls through into the lines of the own pipeline after printing its own: the
+# rate, the source row and the measured curve come back below the line that says they do not apply.
+# The anchor carries the end of the printed line, because `return 0 ;;` alone also occurs in
+# status_rate_rows.
+m=$(mutant p17 "$NDT" \
+    'and is not applied here\n'\''
+            return 0 ;;' \
+    'and is not applied here\n'\''
+            : ;;')
+report "P17: the package branch goes on to print the own-pipeline lines" "$m" \
+       "  and nothing else: the rate line and that one line"
+
+# (widening) A package that could not be read is treated as a package pipeline, as check_host_rate
+# treats it. Satisfies every "package fabric" cell and breaks the one that keeps today's lines for
+# it, which is what `ndt status` does. The anchor carries the next line, because `foreign:*)` alone
+# also occurs in check_host_rate and status_rate_rows.
+m=$(mutant p18 "$NDT" \
+    '        foreign:*)
+            printf '\''  sample rate          %s\n'\'' "n/a (package pipeline)"' \
+    '        foreign:*|unreadable)
+            printf '\''  sample rate          %s\n'\'' "n/a (package pipeline)"')
+report "P18 (widening): a package that could not be read is a package pipeline" "$m" \
+       "a package that could not be read keeps today's lines"
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then

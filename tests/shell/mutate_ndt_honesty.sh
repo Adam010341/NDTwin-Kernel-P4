@@ -857,9 +857,9 @@ m=$(mutant ml6 "$NDT" \
                   On a fabric brought up from an app package that runs its own
                   pipeline on at least one switch ('"'"'package pipeline'"'"' in '"'"'ndt
                   status'"'"') the sample rate line reads n/a (package pipeline),
-                  and one line under it says the calibration expectation
-                  belongs to NDTwin'"'"'s own pipeline and is not applied there.
-                  Not yet verified on a live fabric.' \
+                  and one line under it says the calibration expectation was
+                  not measured with this fabric'"'"'s pipeline and is not applied
+                  there. Not yet verified on a live fabric.' \
     '                  red on that side would fire on the EXPECTED reading.')
 report 'ML6: the check help stops saying a package pipeline gets no calibration expectation' "$m" \
        '🔴 the check entry says a package pipeline gets no calibration expectation'
