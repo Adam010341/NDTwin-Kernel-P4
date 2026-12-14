@@ -336,7 +336,7 @@ EOF
 cat > "$A/m4.new" <<'EOF'
     :
 EOF
-check_fires "M4: the teardown side leaves the knob behind" m4 "🔴 'ndt down' clears it" "🔴 'ndt clean' clears it"
+check_fires "M4: the clear this suite's 'ndt down' and 'ndt clean' both reach (a standalone clean's) leaves the knob behind" m4 "🔴 'ndt down' clears it" "🔴 'ndt clean' clears it"
 
 # --- M5: the instrument ---------------------------------------------------------------------
 # 🔴 INVISIBLE TO EVERY REFUSAL CELL. It takes away the one `sudo -n $LAB topo-start` a

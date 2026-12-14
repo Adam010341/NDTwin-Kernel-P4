@@ -83,8 +83,9 @@ repository.
   file again every time (removing it for `auto`). Not yet verified on a live fabric. (#N)
 - **A standalone `ndt clean` over a running fabric no longer clears the selected `--app` package.**
   It clears it only once it finds the fabric gone. No command drops only the package while its
-  fabric runs, since the package names what that fabric was built from: `ndt down` clears it with the
-  fabric, and an `ndt up` without `--app` replaces it. Not yet verified on a live fabric. (#N)
+  fabric runs, since the package names what that fabric was built from: `ndt down` clears it in its
+  `verify clean` step, also when its sweep could not remove all of the fabric, and an `ndt up`
+  without `--app` replaces it. Not yet verified on a live fabric. (#N)
 
 ### Added
 

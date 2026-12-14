@@ -1237,9 +1237,10 @@ says so in one line that begins `kept the app package knob` (not yet verified on
 `ndt clean` does not check veths, OVS bridges or namespaces, and nothing in `ndt`
 removes `.test_run/`. `ndt status` counts leftover netem qdiscs in its `tc netem` row
 (`N qdisc(s) still shaping -- leftover fault injection?`); `ndt down` removes them along with the
-interfaces. `ndt down` clears the `--app` package in its `verify clean` step, whatever that step finds;
-an `ndt down` refused by a guard (rc 5), or interrupted before `verify clean`, leaves the package as it
-is, as it does the telemetry knob.
+interfaces. `ndt down` clears the `--app` package in its `verify clean` step, whatever that step finds,
+unless that step is itself refused because another `ndt down` is running (the teardown then ends with
+rc 1 and prints nothing about the package); an `ndt down` refused by a guard (rc 5), or interrupted
+before `verify clean`, leaves the package as it is, as it does the telemetry knob.
 
 Links shaped with a bandwidth, which are every link of the OVS 128-host fabric and the links of an app
 package that sets `bandwidth_bps`, are built with Mininet's TCLink and have an htb carrying the limit as

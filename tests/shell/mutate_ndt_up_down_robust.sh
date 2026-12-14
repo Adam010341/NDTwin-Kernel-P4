@@ -3221,6 +3221,13 @@ m=$(mutant m249 "$NDT" \
 report "M249: the clean inside a teardown takes its own marker" "$m" \
        "🔴 31c the clean inside it takes no marker of its own"
 
+# [Co-developed with claude code -- Adam] M417: a standalone clean takes no marker, as if it were the teardown's own.
+m=$(mutant m417 "$NDT" \
+    '    if [[ -z "$tif" || "${tif%% *}" != "$$" ]]; then' \
+    '    if false; then')
+report "M417: a standalone clean takes no marker of its own" "$m" \
+       "  31c control: a standalone clean does take one while it runs"
+
 # `ndt down` over a running bring-up: the old marker could not see one.
 m=$(mutant m250 "$NDT" \
     '    RUN_REMOVE_STALE=1 run_check_conflicts "tear down" up clean || return 1' \

@@ -3783,18 +3783,19 @@ check "🔴 31c and it carries no label or date of another form"          "no" \
       "$(grep -qE '\((H|C)[0-9]|[0-9]{2}-[0-9]{2}' <<<"$REFUSAL_END" && echo yes || echo no)"
 rm -f "$DM"
 # re-entrancy: `ndt down` ends by calling cmd_clean, under its own marker, and that clean takes none of its own
+# [Co-developed with claude code -- Adam] The probe is bmv2_count, the first reading cmd_clean takes once it is past its
+# refusals and its marker decision, on every path these cells drive (the app knob's clear is not: a standalone clean
+# reaches it only when there is a knob, and since 2026-12-14 the clean inside `ndt down` only when it takes no marker).
+# Outside a clean (wait_reaped, the teardown's subject) no clean.inflight exists, so nothing is recorded.
+PROBE31='bmv2_count() { [[ -e "$FIX/.test_run/clean.inflight" ]] && echo CLEANMARKER >> "$FIX/seen.clean"; echo 0; }'
 reset_fix; clr31
-OUT="$(drive 'app_knob_clear() { [[ -e "$FIX/.test_run/clean.inflight" ]] && echo CLEANMARKER >> "$FIX/seen.clean"; return 0; }
-cmd_down')"
+OUT="$(drive "$PROBE31
+cmd_down")"
 check "🔴 31c 'ndt down' runs its own verify clean (not refused by itself)" "absent" "$(grep -qF 'refusing to' <<<"$OUT" && echo present || echo absent)"
 check "  31c and the teardown runs to its end (0 or 3, never a refusal)"  "yes" "$([[ "$(rc_of_out "$OUT")" =~ ^[03]$ ]] && echo yes || echo no)"
 check "🔴 31c the clean inside it takes no marker of its own"             "absent" "$([[ -e "$FIX/seen.clean" ]] && echo present || echo absent)"
-# [Co-developed with claude code -- Adam] A standalone clean reaches app_knob_clear only when there is a knob to clear
-# (app_knob_settle), so the probe gets one.
-printf '/pkgs/probe\n' > "$FIX/p4_proxy/mininet/app_package_override"
-OUT="$(drive 'app_knob_clear() { [[ -e "$FIX/.test_run/clean.inflight" ]] && echo CLEANMARKER >> "$FIX/seen.clean"; return 0; }
-cmd_clean')"
-rm -f "$FIX/p4_proxy/mininet/app_package_override"
+OUT="$(drive "$PROBE31
+cmd_clean")"
 check "  31c control: a standalone clean does take one while it runs"     "present" "$([[ -e "$FIX/seen.clean" ]] && echo present || echo absent)"
 check "  31c and releases it"                                             "absent" "$([[ -e "$CM" ]] && echo present || echo absent)"
 clr31

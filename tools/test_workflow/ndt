@@ -1873,11 +1873,13 @@ host_count() { host_count_in "$REPO"; }
 # only writer: every write below goes through a temp file and a rename so that a killed `ndt`
 # cannot leave the half-written state that refuses to boot the proxy.
 #
-# 🔴 WRITTEN BY `ndt` AND NOBODY ELSE, and removed by every command that ends a run. A knob
+# 🔴 WRITTEN BY `ndt` AND NOBODY ELSE, and removed by the commands that end a run. A knob
 # left behind is not inert: the next `ndt up p4`, the next hand-run p4_testbed_topo.py and the
 # next proxy all read it, so a forgotten one silently builds somebody else's exercise fabric
 # and every topology view still reads correct. That is the 2026-08-21 shape, and it is the
-# reason `up` without --app, `down` and `clean` clear it, and `rollback_up` puts it back.
+# reason `up` without --app and `down` clear it, a standalone `clean` clears it once its readings
+# find the fabric gone (app_knob_settle; it names a running fabric until then), and `rollback_up`
+# puts it back. [Co-developed with claude code -- Adam]
 app_knob_path() { printf '%s\n' "$REPO/p4_proxy/mininet/app_package_override"; }
 
 # app_knob_dir -- the package directory the knob names. Empty output for BOTH "no file" and
@@ -8490,8 +8492,9 @@ cmd_clean() {
     # grpc_ports.py refuses on an unreadable ip_local_port_range: unknown is not safe.
     (( prc == 2 )) && rc=1
     (( prc == 0 )) && ok "ports closed: $(ndt_port_label all)"
-    # [Co-developed with claude code -- Adam] On its own this command settles the telemetry knob on the readings
-    # above. As the last step of `ndt down` it leaves that to `ndt down`, which does it after this step, also when
+    # [Co-developed with claude code -- Adam] On its own this command settles the app knob and then the telemetry
+    # knob on the readings above. As the last step of `ndt down` it settles neither: the app knob was cleared before
+    # the readings (above), and the telemetry knob is left to `ndt down`, which settles it after this step, also when
     # this step was refused.
     (( run_owned )) && { app_knob_settle "this check" || rc=1; }
     (( run_owned )) && telemetry_knob_settle "this check"
@@ -16701,9 +16704,10 @@ usage: ndt <command>
                   one line that begins 'kept the app package knob' (not yet verified on
                   a live fabric). A rolled-back bring-up puts it back to what it held
                   before only while it still holds what that run wrote (user guide
-                  4.3). Nothing
-                  ever leaves it present-but-empty: that state makes the proxy refuse
-                  to start, and 'ndt status' reports it as a problem.
+                  4.3). 'ndt' never writes it present-but-empty, and each of the
+                  commands above that clears it removes such a file too (a standalone
+                  'ndt clean' only once the fabric is gone): that state makes the proxy
+                  refuse to start, and 'ndt status' reports it as a problem.
                   an external-control-plane package (mode external) brings the fabric
                   up EMPTY on purpose -- the proxy installs no routes -- so [3/3]
                   names the destination-path count and the forwarding test as NOT
