@@ -180,7 +180,8 @@ repository.
   `/etc/ndtwin-lab.conf` in one command, with the P4 power helper and its grant when the bmv2 binary
   is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
   installed, and a second run changes nothing. A grants or config file it replaces is kept as
-  `.prev` when the installer wrote it, otherwise once as `.orig`, which no later run overwrites.
+  `.prev` when the installer wrote it, otherwise as `.orig`; neither is overwritten with something
+  else (the run refuses first and names the file to move away).
   `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
   grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it;
   the `.prev` and `.orig` files are never removed. Not yet verified on a live machine. (#N)

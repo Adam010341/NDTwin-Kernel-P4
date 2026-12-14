@@ -82,10 +82,29 @@ echo "sudo: refused by the test stand-in" >&2
 exit 1
 STANDIN
 chmod 755 "$BIN/visudo" "$BIN/sudo"
-# The same with no tool that writes (install, cp, mv, mkdir, rm): for every run below that is not
-# under a stage, so an installer that failed to refuse could not write a real file.
-NOWRITE="$T/bin-nowrite"; mkdir -p "$NOWRITE"
-for f in "$BIN"/*; do case "${f##*/}" in install|cp|mv|mkdir|rm) ;; *) ln -s "$(readlink -f "$f")" "$NOWRITE/${f##*/}" ;; esac; done
+# For every run that is not under a stage (each one a refusal): only what the refusals need --
+# bash, env, readlink, dirname, stat -- and the visudo stand-in, which writes only to this suite's
+# own log. No tool that writes a file is there, so an installer that failed to refuse could not
+# write a real one.
+MINPATH="$T/bin-refusal"; mkdir -p "$MINPATH"
+for tool in bash env readlink dirname stat; do ln -s "$(type -P "$tool")" "$MINPATH/$tool"; done
+ln -s "$BIN/visudo" "$MINPATH/visudo"
+
+# The machine's real install paths, before and after: a run that reached them fails the suite.
+# INSTALL_SUITE_SENTINEL_OUT=<file> also appends both records there.
+sentinel() {
+    local f
+    for f in /usr/local/sbin/ndtwin-lab /usr/local/sbin/ndtwin-p4-power /etc/ndtwin-lab.conf; do
+        if [[ -e "$f" || -L "$f" ]]; then stat -c '%n inode=%i mtime=%Y' "$f"; else echo "$f absent"; fi
+    done
+    if [[ -d /etc/sudoers.d ]]; then
+        stat -c '%n inode=%i mtime=%Y' /etc/sudoers.d
+        find /etc/sudoers.d -mindepth 1 -maxdepth 1 -printf '%p inode=%i mtime=%T@\n' 2>/dev/null | sort
+    else echo "/etc/sudoers.d absent"; fi
+}
+SENTINEL_BEFORE="$(sentinel)"
+# INSTALL_SUITE_STAGED_ONLY=1 makes no run outside a stage (for a run against an older installer).
+STAGED_ONLY="${INSTALL_SUITE_STAGED_ONLY:-0}"
 
 # --- a fake checkout, with the things the user guide puts beside it ------------------------------
 WS="$T/ws"; CK="$WS/kernel"
@@ -251,20 +270,21 @@ check "🔴 a path the helper would refuse is refused before anything is written
 check "  and it says the helper would refuse it"   yes "$(has "the helper would refuse this config file" "$out")"
 check "  and wrote nothing"                        "" "$(files_in "$S7")"
 for bad in / relative; do
-    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
+    [[ "$STAGED_ONLY" == 1 ]] && { echo "  note     staged-only run: the staging root '$bad' is not tried"; continue; }
+    out="$(env -i PATH="$MINPATH" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
            "$CK/tools/test_workflow/ndtwin-lab-install" 2>&1; echo "RC=$?")"
     check "a staging root of '$bad' is refused"    1 "$(rc_of "$out")"
 done
-if [[ "$(id -u)" -eq 0 ]]; then
-    echo "  note     running as root: the non-root refusal is not exercised (it would install for real)"
+if [[ "$STAGED_ONLY" == 1 ]]; then
+    echo "  note     staged-only run: the runs without a stage are not made"
 else
     : > "$VLOG"
-    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
+    out="$(env -i PATH="$MINPATH" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
            "$CK/tools/test_workflow/ndtwin-lab-install" 2>&1; echo "RC=$?")"
     check "without the staging root, a non-root run is refused" 1 "$(rc_of "$out")"
     check "  and says it must be run as root"      yes "$(has "must be run as root" "$out")"
     check "  before visudo was ever asked"         "" "$(cat "$VLOG")"
-    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
+    out="$(env -i PATH="$MINPATH" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
            "$CK/tools/test_workflow/ndtwin-lab-install" --uninstall --purge 2>&1; echo "RC=$?")"
     check "🔴 a non-root --uninstall is told the uninstall command, not an install" yes \
           "$(has "must be run as root: sudo tools/test_workflow/ndtwin-lab-install --uninstall --purge" "$out")"
@@ -291,11 +311,14 @@ check "  and warns that NTG_PY is not an executable" yes "$(has "warning: NTG_PY
 check "  the hand-written file is kept as .orig"   yes "$(has "NTG_DIR=/opt/ntg-checkout" "$(cat "$S8/etc/ndtwin-lab.conf.orig" 2>/dev/null)")"
 # A trusted file that names another kernel tree: the installer still writes this checkout.
 mkdir -p "$WS/other-tree/p4_proxy/mininet"; : > "$WS/other-tree/p4_proxy/mininet/ntg_bmv2_topo.py"
+# (The user moves the earlier hand-written file away first: a taken .orig refuses the run, section 12.)
+rm -f "$S8/etc/ndtwin-lab.conf.orig"
 printf 'KERNEL_DIR=%s\n' "$WS/other-tree" > "$S8/etc/ndtwin-lab.conf"; chmod 644 "$S8/etc/ndtwin-lab.conf"
 run_inst "$S8" >/dev/null
 check "🔴 KERNEL_DIR is always this checkout, whatever the installed file named" "KERNEL_DIR=$CK" \
       "$(grep '^KERNEL_DIR=' "$S8/etc/ndtwin-lab.conf")"
 # A file the helper would not use (group/other-writable): nothing of it is carried over.
+rm -f "$S8/etc/ndtwin-lab.conf.orig"
 printf 'KERNEL_DIR=%s\nNTG_PY=/opt/from-a-writable-file\n' "$CK" > "$S8/etc/ndtwin-lab.conf"
 chmod 666 "$S8/etc/ndtwin-lab.conf"
 out="$(run_inst "$S8")"
@@ -390,17 +413,39 @@ check "🔴 the hand-written file is kept once as .orig" "$hand" "$(sha256sum < 
 out="$(run_inst "$S12" -- --no-p4-power --ovs-power)"
 check "🔴 a later run that changes the file leaves .orig as it was" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
 check "  and keeps the installer's previous file as .prev" yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.prev" "$out")"
-# Edited by hand again, then a run: .orig is taken, so this one goes to .prev and .orig stays.
+out="$(run_inst "$S12" -- --uninstall)"
+check "an uninstall says the .orig is kept"         yes "$(has "/etc/sudoers.d/ndtwin-lab.orig     kept (the file this installer replaced)" "$out")"
+run_inst "$S12" -- --no-p4-power --ovs-power >/dev/null
+# Edited by hand again (H2) while .orig holds H1: the run refuses, and H1 and H2 are both as they were.
 rm -f "$S12/etc/sudoers.d/ndtwin-lab"; printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n' "$ME" > "$S12/etc/sudoers.d/ndtwin-lab"
+hand2="$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab")"; before="$(files_in "$S12")"
 out="$(run_inst "$S12" -- --no-p4-power)"
-check "🔴 a second hand-written file never overwrites .orig" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
-check "  it goes to .prev, and the output says so"  yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.prev" "$out")"
-# The same for the config file.
-printf 'KERNEL_DIR=%s\nSIM_DIR=/opt/hand-sim\n' "$CK" > "$S12/etc/ndtwin-lab.conf"; chmod 644 "$S12/etc/ndtwin-lab.conf"
-chand="$(sha256sum < "$S12/etc/ndtwin-lab.conf")"
-run_inst "$S12" -- --no-p4-power >/dev/null
-run_inst "$S12" -- --no-p4-power --ntg-dir /srv/ntg2 >/dev/null
-check "🔴 a hand-written config file is kept once as .orig, through a later change" "$chand" "$(sha256sum < "$S12/etc/ndtwin-lab.conf.orig" 2>/dev/null)"
+check "🔴 a second hand-written grants file with .orig taken: the run refuses" "1 yes" \
+      "$(rc_of "$out") $(has "/etc/sudoers.d/ndtwin-lab.orig already holds an earlier file this installer did not write; move /etc/sudoers.d/ndtwin-lab or /etc/sudoers.d/ndtwin-lab.orig away, then run this again; nothing was written" "$out")"
+check "  H1 in .orig is as it was"                  "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
+check "  H2, the live file, is as it was"           "$hand2" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab" 2>/dev/null)"
+check "  and nothing else was written"              "$before" "$(files_in "$S12")"
+# The same for the config file, on a stage of its own.
+S12c="$(new_stage)"
+printf 'KERNEL_DIR=%s\nSIM_DIR=/opt/hand-sim\n' "$CK" > "$S12c/etc/ndtwin-lab.conf"; chmod 644 "$S12c/etc/ndtwin-lab.conf"
+chand="$(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
+run_inst "$S12c" -- --no-p4-power >/dev/null
+run_inst "$S12c" -- --no-p4-power --ntg-dir /srv/ntg2 >/dev/null
+check "🔴 a hand-written config file is kept once as .orig, through a later change" "$chand" "$(sha256sum < "$S12c/etc/ndtwin-lab.conf.orig" 2>/dev/null)"
+printf 'KERNEL_DIR=%s\nSIM_DIR=/opt/hand-sim-2\n' "$CK" > "$S12c/etc/ndtwin-lab.conf"; chmod 644 "$S12c/etc/ndtwin-lab.conf"
+chand2="$(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
+out="$(run_inst "$S12c" -- --no-p4-power)"
+check "🔴 a second hand-written config file with .orig taken: the run refuses" "1 yes" \
+      "$(rc_of "$out") $(has "/etc/ndtwin-lab.conf.orig already holds an earlier file this installer did not write" "$out")"
+check "  both config files are as they were"        "$chand $chand2" \
+      "$(sha256sum < "$S12c/etc/ndtwin-lab.conf.orig") $(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
+# A .prev the installer did not write is never overwritten either.
+S12d="$(new_stage)"; run_inst "$S12d" -- --no-p4-power >/dev/null
+printf 'a file of the user\n' > "$S12d/etc/sudoers.d/ndtwin-lab.prev"
+out="$(run_inst "$S12d" -- --no-p4-power --ovs-power)"
+check "🔴 a .prev this installer did not write is never overwritten: the run refuses" "1 yes" \
+      "$(rc_of "$out") $(has "/etc/sudoers.d/ndtwin-lab.prev holds a file this installer did not write; move it away, then run this again; nothing was written" "$out")"
+check "  and the .prev is as it was"                "a file of the user" "$(cat "$S12d/etc/sudoers.d/ndtwin-lab.prev")"
 # (b) a file the installer wrote for another account.
 S12b="$(new_stage)"; mkdir -p "$S12b/etc/sudoers.d"
 { printf '# /etc/sudoers.d/ndtwin-lab -- written by tools/test_workflow/ndtwin-lab-install; run it again instead of editing this file\n'
@@ -410,27 +455,30 @@ out="$(run_inst "$S12b" -- --no-p4-power)"
 check "🔴 a file written for another account: the count is said, kept as .prev" yes \
       "$(has "had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.prev" "$out")"
 check "  and the other account's name is not echoed" no "$(has "someoneelse" "$out")"
-out="$(run_inst "$S12" -- --uninstall)"
-check "an uninstall says the .orig is kept"         yes "$(has "/etc/sudoers.d/ndtwin-lab.orig     kept (the file this installer replaced)" "$out")"
 
 echo "13. hardening"
-# These roots ARE /: an installer that let one through would write real files. So they run with a
-# PATH that has no tool that writes (install, cp, mv, mkdir, rm), and the cells want the refusal's
-# own words, not just a failure.
+# These roots ARE /: an installer that let one through would write real files. So they run with the
+# refusal-only PATH, and the cells want the refusal's own words, not just a failure.
 for bad in // /. /tmp/.. "$T/to-root"; do
+    [[ "$STAGED_ONLY" == 1 ]] && { echo "  note     staged-only run: the staging root '$bad' is not tried"; continue; }
     [[ "$bad" == "$T/to-root" ]] && ln -s / "$T/to-root"
-    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
+    out="$(env -i PATH="$MINPATH" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
            "$CK/tools/test_workflow/ndtwin-lab-install" 2>&1; echo "RC=$?")"
     check "🔴 a staging root that resolves to / ('$bad') is refused" "1 yes" \
           "$(rc_of "$out") $(has "NDTWIN_LAB_INSTALL_ROOT must be an existing directory other than /" "$out")"
 done
-S13="$(new_stage)"; mkdir -p "$S13/etc/sudoers.d" "$T/elsewhere"; ln -s "$T/elsewhere" "$S13/etc/sudoers.d/ndtwin-lab"
+# The link points at a REGULAR file, so only the symbolic-link refusal can stop the run (a link to
+# a directory would also be caught as "not a regular file").
+S13="$(new_stage)"; mkdir -p "$S13/etc/sudoers.d" "$T/elsewhere"
+printf 'a file the link points at\n' > "$T/linked-file"; linked="$(sha256sum < "$T/linked-file")"
+ln -s "$T/linked-file" "$S13/etc/sudoers.d/ndtwin-lab"
 before="$(files_in "$S13")"
 out="$(run_inst "$S13")"
-check "🔴 a symbolic link at the grants path is refused" 1 "$(rc_of "$out")"
-check "  and says so"                              yes "$(has "refusing: /etc/sudoers.d/ndtwin-lab is a symbolic link" "$out")"
+check "🔴 a symbolic link at the grants path is refused" "1 yes" \
+      "$(rc_of "$out") $(has "refusing: /etc/sudoers.d/ndtwin-lab is a symbolic link" "$out")"
 check "  and nothing was written"                  "$before" "$(files_in "$S13")"
-check "  and nothing went into the linked directory" "" "$(ls -A "$T/elsewhere")"
+check "  and the file it points at is as it was"   "$linked" "$(sha256sum < "$T/linked-file")"
+check "  and it is still a link"                   yes "$([[ -L "$S13/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no)"
 S13b="$(new_stage)"; mkdir -p "$S13b/usr/local/sbin/ndtwin-lab"
 out="$(run_inst "$S13b")"
 check "🔴 a directory at the helper path is refused"  yes "$(has "refusing: /usr/local/sbin/ndtwin-lab exists and is not a regular file" "$out")"
@@ -442,10 +490,21 @@ check "🔴 a symbolic link at the .prev path is refused" yes "$(has "refusing: 
 mkdir -p "$T/userbin"; printf '#!/bin/sh\n' > "$T/userbin/ovs-vsctl"; chmod 755 "$T/userbin/ovs-vsctl"
 out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin" -- --print-sudoers --user "$ME")"
 check "🔴 a user-writable ovs-vsctl on PATH is not named; the guide's path is" yes "$(has "$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$out")"
-check "  and it says why"                          yes "$(has "note: $T/userbin/ovs-vsctl (where ovs-vsctl was found) or a directory above it is not root-owned" "$out")"
+check "  and it says why"                          yes "$(has "note: $T/userbin/ovs-vsctl (where ovs-vsctl was found) resolves to $T/userbin/ovs-vsctl, which, or a directory above it, is not root-owned" "$out")"
+# A user-owned link to a root-owned program: the grant names the program, never the link.
+ROOTPROG="$(readlink -m /usr/bin/true)"
+mkdir -p "$T/userbin2"; ln -s /usr/bin/true "$T/userbin2/ovs-vsctl"
+out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin2" -- --print-sudoers --user "$ME")"
+check "🔴 a user-owned link on PATH: the grant names the resolved root-owned program" yes "$(has "$ME ALL=(root) NOPASSWD: $ROOTPROG" "$out")"
+check "  and never the link"                       no "$(has "NOPASSWD: $T/userbin2" "$out")"
+# A link whose target a user owns: the guide's path, with the note naming the target.
+mkdir -p "$T/userbin3"; printf '#!/bin/sh\n' > "$T/userfile"; chmod 755 "$T/userfile"; ln -s "$T/userfile" "$T/userbin3/ovs-vsctl"
+out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin3" -- --print-sudoers --user "$ME")"
+check "🔴 a link to a user-owned file: the guide's path, and the note names the target" "yes yes" \
+      "$(has "$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$out") $(has "resolves to $T/userfile, which, or a directory above it, is not root-owned" "$out")"
 if [[ -x /sbin/tc ]] && [[ "$(stat -L -c %u /sbin/tc)" == 0 ]]; then
     out="$(run_inst "$(new_stage)" PATH="$BIN:/sbin" -- --print-sudoers --user "$ME" --link-faults)"
-    check "control: a root-owned tc found on PATH is named where it was found" yes "$(has "NOPASSWD: /sbin/tc qdisc show" "$out")"
+    check "control: a root-owned tc found on PATH is named by its resolved path" yes "$(has "NOPASSWD: $(readlink -m /sbin/tc) qdisc show" "$out")"
 else
     echo "  note     no root-owned /sbin/tc here: the acceptance control is not exercised"
 fi
@@ -461,6 +520,13 @@ check "  and says why"                             yes "$(has "--print-sudoers a
 # ==============================================================================================
 echo "11. it never ran sudo"
 check "🔴 the sudo stand-in was never called"      "" "$(cat "$SLOG" 2>/dev/null)"
+SENTINEL_AFTER="$(sentinel)"
+if [[ -n "${INSTALL_SUITE_SENTINEL_OUT:-}" ]]; then
+    { echo "# before $(date -Is)"; echo "$SENTINEL_BEFORE"; echo "# after"; echo "$SENTINEL_AFTER"; } >> "$INSTALL_SUITE_SENTINEL_OUT"
+fi
+check "🔴 the machine's real install paths are exactly as they were (inode, mtime, the sudoers.d listing)" \
+      "$SENTINEL_BEFORE" "$SENTINEL_AFTER"
+[[ "$SENTINEL_BEFORE" == "$SENTINEL_AFTER" ]] || echo "  🔴🔴 SOMETHING UNDER /usr/local/sbin, /etc/ndtwin-lab.conf OR /etc/sudoers.d CHANGED DURING THIS SUITE 🔴🔴"
 
 summary
 [[ "$FAIL" -eq 0 ]]

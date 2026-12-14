@@ -257,8 +257,8 @@ report "I23: a directory at a written path is written into" "$m" \
        "🔴 a directory at the helper path is refused"
 
 m=$(mutant i24 "$INST" \
-    '    if [[ "$p" == /* ]] && root_owned_path "$p"; then' \
-    '    if [[ "$p" == /* ]]; then')
+    '    if [[ "$p" == /* && -e "$p" ]] && r="$(root_only_path "$p")"; then' \
+    '    if [[ "$p" == /* && -e "$p" ]] && r="$(readlink -m "$p")"; then')
 report "I24: a program anyone could replace is named in a grant" "$m" \
        "🔴 a user-writable ovs-vsctl on PATH is not named; the guide's path is"
 
@@ -277,16 +277,30 @@ report "I26: --print-sudoers and --uninstall together: the last one wins" "$m" \
        "🔴 --print-sudoers with --uninstall is refused as a usage error"
 
 m=$(mutant i27 "$INST" \
-    '        elif [[ ! -e "$target.orig" ]]; then bk=orig' \
-    '        elif false; then bk=orig')
+    '        if [[ "$(head -n 1 "$target")" == "$header" ]]; then bk=prev; else bk=orig; fi' \
+    '        bk=prev')
 report "I27: a hand-written file goes to .prev, where the next run overwrites it" "$m" \
        "🔴 the hand-written file is kept once as .orig"
 
 m=$(mutant i28 "$INST" \
-    '        elif [[ ! -e "$target.orig" ]]; then bk=orig' \
-    '        elif true; then bk=orig')
-report "I28: a later run overwrites .orig" "$m" \
-       "🔴 a second hand-written file never overwrites .orig"
+    '    elif [[ -e "$t.orig" ]]; then' \
+    '    elif false; then')
+report "I28: a second hand-written file overwrites a taken .orig" "$m" \
+       "🔴 a second hand-written grants file with .orig taken: the run refuses"
+
+m=$(mutant i31 "$INST" \
+    '        if [[ -f "$t.prev" && "$(head -n 1 "$t.prev")" != "$header" ]]; then' \
+    '        if false; then')
+report "I31: a .prev the installer did not write is overwritten" "$m" \
+       "🔴 a .prev this installer did not write is never overwritten: the run refuses"
+
+m=$(mutant i32 "$INST" \
+    '        printf -v "$var" '"'"'%s'"'"' "$r"
+        [[ "$r" == "$p" ]] ||' \
+    '        printf -v "$var" '"'"'%s'"'"' "$p"
+        [[ "$r" == "$p" ]] ||')
+report "I32: the grant names the link it found, not the program it resolves to" "$m" \
+       "🔴 a user-owned link on PATH: the grant names the resolved root-owned program"
 
 m=$(mutant i29 "$INST" \
     '    lost_rules "$WORK/sudoers.before" "$WORK/sudoers"' \

@@ -33,8 +33,10 @@
 # remembered: each run writes the grants its own options ask for, and says which lines it dropped
 # (for a grants file it did not write, or wrote for another account, only how many rule lines).
 #
-# A replaced grants or config file is kept: as <file>.prev when this installer wrote it, else once
-# as <file>.orig, which no later run overwrites. --uninstall removes the helper, the power helper
+# A replaced grants or config file is kept: as <file>.prev when this installer wrote it, else as
+# <file>.orig. Neither is ever overwritten with something else: when a file the installer did not
+# write would replace a taken .orig, or the installer's file would replace a .prev it did not write,
+# the run refuses before anything is written and names the file to move away. --uninstall removes the helper, the power helper
 # and the grants file (only when its first line is this installer's); --purge also removes
 # /etc/ndtwin-lab.conf, only when its first line is this installer's. The .prev and .orig files
 # are never removed.
@@ -48,8 +50,11 @@
 #    anything is written (a broken one is refused) and again after the rename; if that fails the
 #    previous file is put back byte for byte. The kept files have a dot in their names, so sudo
 #    ignores them. A path that is a symbolic link or not a regular file is refused before anything
-#    is written, and a program is named in a grant only when it and the directories above it are
-#    root-owned and not group- or other-writable (else the user guide's path). A file whose
+#    is written. A grant names a program by its resolved path (every symbolic link followed), and
+#    only when that file and every directory above it are root-owned and not group- or
+#    other-writable; otherwise it names the user guide's path, resolved and checked the same way
+#    (a program not installed yet passes when its directories do), and when neither passes the
+#    run refuses that grant and writes nothing. A file whose
 #    content and mode are already right is left alone and reported `unchanged`, so a second run
 #    changes nothing.
 #
@@ -164,34 +169,46 @@ resolve_user() {
 }
 
 # --- what the grants name -----------------------------------------------------------------------
-# root_owned_path <path> -- the file, and every directory above it, resolved, owned by root and
-# not group- or other-writable. Anything else can be replaced by someone who is not root, and a
-# NOPASSWD grant naming it would be a grant for whatever they put there.
-root_owned_path() {
-    local p; p="$(readlink -f "$1" 2>/dev/null)" || return 1
-    [[ -n "$p" ]] || return 1
+# root_only_path <path> -- print the path resolved (readlink -m: every symbolic link followed), rc 0
+# when nobody but root can change what is there: the resolved file and every directory above it
+# are owned by root and not group- or other-writable. A file that is not there yet passes when the
+# directories above it do, since only root can put it there. A grant names the RESOLVED path: a
+# link a user can repoint would be a grant for whatever the user points it at.
+root_only_path() {
+    local r p
+    r="$(readlink -m "$1" 2>/dev/null)" || return 1
+    [[ "$r" == /* ]] || return 1
+    p="$r"
+    while [[ ! -e "$p" ]]; do p="$(dirname "$p")"; done
     while :; do
         [[ "$(stat -c '%u' "$p" 2>/dev/null)" == 0 ]] || return 1
         (( (0$(stat -c '%a' "$p" 2>/dev/null || echo 777) & 0022) == 0 )) || return 1
-        [[ "$p" == / ]] && return 0
+        [[ "$p" == / ]] && break
         p="$(dirname "$p")"
     done
+    printf '%s' "$r"
 }
 
-# resolve_prog <var> <program> <fallback> -- the path `command -v` finds, when root_owned_path says
-# it may be named in a grant; else the guide's path. A rejected path is said (PROG_NOTES).
+# resolve_prog <var> <program> <fallback> -- the resolved path `command -v` finds, when
+# root_only_path passes it; else the guide's path, resolved and checked the same way, with a note
+# (PROG_NOTES); when neither passes, refuse: nothing has been written yet.
 PROG_NOTES=()
 resolve_prog() {
-    local var="$1" prog="$2" fallback="$3" p
+    local var="$1" prog="$2" fallback="$3" p r
     p="$(command -v "$prog" 2>/dev/null || true)"
-    if [[ "$p" == /* ]] && root_owned_path "$p"; then
-        printf -v "$var" '%s' "$p"
-    else
-        printf -v "$var" '%s' "$fallback"
-        [[ "$p" == /* && "$p" != "$fallback" ]] &&
-            PROG_NOTES+=("note: $p (where $prog was found) or a directory above it is not root-owned or can be written by group or others, so the grants name $fallback")
+    if [[ "$p" == /* && -e "$p" ]] && r="$(root_only_path "$p")"; then
+        printf -v "$var" '%s' "$r"
+        [[ "$r" == "$p" ]] || PROG_NOTES+=("note: $p (where $prog was found) resolves to $r; the grants name $r")
+        return 0
     fi
-    return 0
+    if r="$(root_only_path "$fallback")"; then
+        printf -v "$var" '%s' "$r"
+        [[ "$p" == /* ]] &&
+            PROG_NOTES+=("note: $p (where $prog was found) resolves to $(readlink -m "$p"), which, or a directory above it, is not root-owned or can be written by group or others, so the grants name $r")
+        return 0
+    fi
+    [[ -n "$p" ]] || p="(not on the PATH)"
+    die "refusing to grant $prog: neither $p nor $fallback is a path only root can change (the file and every directory above it root-owned and not group- or other-writable); nothing was written"
 }
 
 # The bmv2 binary the override names: its first line that is not blank or a comment.
@@ -335,10 +352,7 @@ $out"
     fi
     PUT=installed; BACKUP=""; BACKUP_REAL=""
     if [[ -n "$header" && -f "$target" ]]; then
-        if [[ "$(head -n 1 "$target")" == "$header" ]]; then bk=prev
-        elif [[ ! -e "$target.orig" ]]; then bk=orig
-        else bk=prev
-        fi
+        if [[ "$(head -n 1 "$target")" == "$header" ]]; then bk=prev; else bk=orig; fi
         rm -f "$tmp.keep"
         cp -p "$target" "$tmp.keep"
         mv -fT "$tmp.keep" "$target.$bk"
@@ -346,6 +360,25 @@ $out"
         PUT="installed (previous kept as $real.$bk)"
     fi
     mv -fT "$tmp" "$target"
+}
+
+# backup_free <candidate> <real path> <mode> <header> -- before anything is written: when this run
+# will replace the file, refuse if the file it would be kept in holds something this installer
+# must not overwrite. A hand-written file goes to .orig, which is never overwritten, so a taken
+# .orig refuses; the installer's own previous file goes to .prev, which is refused when what is
+# there now was not written by the installer.
+backup_free() {
+    local src="$1" real="$2" mode="$3" header="$4" t; t="$(dest "$real")"
+    [[ -f "$t" ]] || return 0
+    if cmp -s "$src" "$t" && [[ "$(stat -c '%a %u %g' "$t")" == "$mode $INST_UID $INST_GID" ]]; then return 0; fi
+    if [[ "$(head -n 1 "$t")" == "$header" ]]; then
+        if [[ -f "$t.prev" && "$(head -n 1 "$t.prev")" != "$header" ]]; then
+            die "$real.prev holds a file this installer did not write; move it away, then run this again; nothing was written"
+        fi
+    elif [[ -e "$t.orig" ]]; then
+        die "$real.orig already holds an earlier file this installer did not write; move $real or $real.orig away, then run this again; nothing was written"
+    fi
+    return 0
 }
 
 # must_be_regular <real path>... -- refuse, before anything is written, a path that is a symbolic
@@ -435,8 +468,9 @@ dropped_grants() {
 # --- the three modes ----------------------------------------------------------------------------
 resolve_progs() {
     resolve_prog PROG_OVS ovs-vsctl /usr/bin/ovs-vsctl
-    resolve_prog PROG_IFC ifconfig /usr/sbin/ifconfig
-    resolve_prog PROG_TC tc /usr/sbin/tc
+    if [[ "$OVS_POWER" == yes ]]; then resolve_prog PROG_IFC ifconfig /usr/sbin/ifconfig; fi
+    if [[ "$LINK_FAULTS" == yes ]]; then resolve_prog PROG_TC tc /usr/sbin/tc; fi
+    return 0
 }
 
 if [[ "$MODE" == print ]]; then
@@ -497,6 +531,10 @@ if ! ( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1 ); then
     reason="$( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1; printf '%s' "$LAB_CONF_ERROR" )"
     die "the helper would refuse this config file, so nothing was written: ${reason//$WORK\/conf/the new $INST_CONF}"
 fi
+
+# Where a replaced file would be kept must be free, before anything is written.
+backup_free "$WORK/conf" "$INST_CONF" 644 "$INST_CONF_HEADER"
+backup_free "$WORK/sudoers" "$INST_SUDOERS" 440 "$INST_SUDOERS_HEADER"
 
 # A configuration that is already broken is not this run's to repair, and a rollback after the
 # rename would blame the install for it: refuse first.
