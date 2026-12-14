@@ -82,9 +82,9 @@ repository.
   teardown: `none`, `cooperative` or `link` alone on a line. `ndt up p4` is unchanged: it sets the
   file again every time (removing it for `auto`). Not yet verified on a live fabric. (#N)
 - **A standalone `ndt clean` over a running fabric no longer clears the selected `--app` package.**
-  It clears it only once it finds the fabric gone; `ndt down` still clears it. A script that ran
-  `ndt clean` to drop the package while the fabric was up should run `ndt down`. Not yet verified on
-  a live fabric. (#N)
+  It clears it only once it finds the fabric gone. No command drops only the package while its
+  fabric runs, since the package names what that fabric was built from: `ndt down` clears it with the
+  fabric, and an `ndt up` without `--app` replaces it. Not yet verified on a live fabric. (#N)
 
 ### Added
 

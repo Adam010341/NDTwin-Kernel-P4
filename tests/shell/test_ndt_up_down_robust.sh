@@ -6320,6 +6320,7 @@ OUT="$(FX_BMV2=10 drive 'cmd_clean')"
 check "🔴 38a 'ndt clean' over bmv2 still running keeps the app knob"              "$S38" "$(k38)"
 has   "  38a and one line says so, naming the package and what is there"          "/pkgs/mine): this check did not show the fabric gone (10 bmv2 switch(es))" "$(kept38 "$OUT")"
 check "  38a said once"                                                            "1" "$(kept38 "$OUT" | grep -c .)"
+has   "  38a and it names both ways the knob goes"                                 "the next 'ndt down', or the next 'ndt clean' that finds none of the fabric, clears it." "$(kept38 "$OUT")"
 hasnt "  38a and it does not say it cleared it"                                    "app package cleared" "$OUT"
 check "  38a at rc 1"                                                              "1" "$(rc_of_out "$OUT")"
 

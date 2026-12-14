@@ -5102,9 +5102,9 @@ report "M415: a standalone clean that cleared the app knob exits 1" "$m" \
 # M416: keeping the app knob wipes the verdict of a clean that found the fabric (settle runs inside cmd_clean, so
 # an assignment to rc there is cmd_clean's own).
 m=$(mutant m416 "$NDT" \
-    '$who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next '"'"'ndt down'"'"' clears it."
+    'or the next '"'"'ndt clean'"'"' that finds none of the fabric, clears it."
         return 0' \
-    '$who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next '"'"'ndt down'"'"' clears it."
+    'or the next '"'"'ndt clean'"'"' that finds none of the fabric, clears it."
         rc=0; return 0')
 report "M416: a standalone clean that kept the app knob exits 0 over a running fabric" "$m" \
        "  38a at rc 1"

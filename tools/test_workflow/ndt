@@ -1968,7 +1968,7 @@ app_knob_settle() {
     [[ "$state" != absent ]] || return 0
     if [[ -n "$CLEAN_FABRIC_LEFT" ]]; then
         what="$state"; [[ "$state" == empty ]] && what="it names no package"
-        warn "kept the app package knob ($(short_repo_path "$(app_knob_path)"), $what): $who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next 'ndt down' clears it."
+        warn "kept the app package knob ($(short_repo_path "$(app_knob_path)"), $what): $who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next 'ndt down', or the next 'ndt clean' that finds none of the fabric, clears it."
         return 0
     fi
     app_knob_clear "$who found no bmv2 switch, no Mininet host or switch process and no topo session"
@@ -16697,9 +16697,11 @@ usage: ndt <command>
                   any plane WITHOUT --app and 'ndt down', each printing 'app package
                   cleared: <dir>', and a standalone 'ndt clean' only when it finds no
                   bmv2 switch, no Mininet host or switch and no topo session; while any
-                  is there it keeps it and prints one line that begins 'kept the app
-                  package knob' (not yet verified on a live fabric). A rolled-back
-                  bring-up puts it back to what it held before. Nothing
+                  is there, or a topo session cannot be read, it keeps it and prints
+                  one line that begins 'kept the app package knob' (not yet verified on
+                  a live fabric). A rolled-back bring-up puts it back to what it held
+                  before only while it still holds what that run wrote (user guide
+                  4.3). Nothing
                   ever leaves it present-but-empty: that state makes the proxy refuse
                   to start, and 'ndt status' reports it as a problem.
                   an external-control-plane package (mode external) brings the fabric
@@ -17011,6 +17013,8 @@ usage: ndt <command>
                   knob as it is and says nothing about it. The app package knob
                   (--app, under up) follows the same readings in a standalone clean;
                   as the last step of 'ndt down' it is cleared whatever they find.
+                  Unlike the telemetry knob, an app knob it cannot remove makes the
+                  clean exit 1.
   check [--force]
                 telemetry double-count tripwire
                   --force runs it over a measurement the claim declares
