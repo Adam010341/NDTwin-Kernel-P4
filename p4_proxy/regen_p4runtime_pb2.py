@@ -28,7 +28,20 @@ again on the default backend. Exit 0 only when that works.
 
 Idempotent: on a venv it has already regenerated it finds nothing to replace and says so. A
 `pip install --force-reinstall p4runtime` puts the old modules back; run it again after one.
-On protobuf 3.x it does nothing (the shipped modules import there).
+On protobuf 3.x the shipped modules import as they are, so it leaves them alone.
+
+ALSO p4.tmp. The P4 tutorials' p4runtime_lib (the external controllers run by
+tools/p4_exercise/run_external_controller.py) imports `p4.tmp.p4config_pb2`. The p4runtime wheel does not
+carry it; the Python bindings of the p4lang/PI project do. This script therefore writes it beside the
+other p4 modules, in the same site-packages, so that this venv's interpreter can run such a controller.
+The schema is the one of PI's proto/p4/tmp/p4config.proto (Apache-2.0, as is this repository): proto3,
+package p4.tmp, message P4DeviceConfig. No text of that file is copied here and nothing is downloaded:
+`p4config_descriptor` writes the schema out in code, the script refuses unless its serialization has the
+sha256 recorded in P4CONFIG_SHA256 (the descriptor PI's own build of that file produces), and the module is
+then compiled with the same bundled protoc and checked the way the other modules are. An existing
+p4/tmp/p4config_pb2.py whose schema is that one is left alone; one that does not import is replaced;
+one with another schema stops the script. This step also runs on protobuf 3.x, where it only reports
+(the bundled protoc writes modules that need protobuf 5.29 or newer, so nothing can be written there).
 
 [Co-developed with claude code -- Adam]
 """
@@ -53,6 +66,10 @@ P4_PROTOS = ["p4/config/v1/p4types.proto", "p4/config/v1/p4info.proto",
 DEPENDENCY_MODULES = ["google.protobuf.any_pb2", "google.rpc.status_pb2"]
 PACKAGE_INITS = ["__init__.py", "config/__init__.py", "config/v1/__init__.py", "v1/__init__.py"]
 
+# The p4.tmp schema (see the docstring): file name, and the sha256 of its serialized FileDescriptorProto.
+P4CONFIG_PROTO = "p4/tmp/p4config.proto"
+P4CONFIG_SHA256 = "34cb803b7d13769d39d05abce545b409196d54a264d02c78626fe1cb26cd2164"
+
 _VERIFY = r"""
 import importlib, os, sys
 old = {}
@@ -74,6 +91,30 @@ print(f"  backend {api_implementation.Type()}, p4runtime_pb2_grpc imports")
 sys.exit(1 if bad else 0)
 """
 
+# Child interpreter, default backend: does p4.tmp.p4config_pb2 import from where it should, carry exactly
+# the wanted descriptor, and round-trip a message? Exit 0 yes; 3 it imports with another schema; 4 it does
+# not import; 5 it imports from somewhere else; 6 it imports and does not round-trip.
+_VERIFY_P4CONFIG = r"""
+import importlib, os, sys
+want, want_root = bytes.fromhex(sys.argv[1]), sys.argv[2]
+try:
+    mod = importlib.import_module("p4.tmp.p4config_pb2")
+except Exception as e:
+    print(f"  p4.tmp.p4config_pb2 does not import: {type(e).__name__}: {e}"); sys.exit(4)
+if want_root and not os.path.realpath(mod.__file__).startswith(os.path.realpath(want_root)):
+    print(f"  p4.tmp.p4config_pb2: imported from {mod.__file__}, not from {want_root}"); sys.exit(5)
+if mod.DESCRIPTOR.serialized_pb != want:
+    print("  p4.tmp.p4config_pb2: descriptor DIFFERS from the recorded one"); sys.exit(3)
+from google.protobuf.internal import api_implementation
+cfg = mod.P4DeviceConfig(reassign=True, device_data=b"\x00\xff")
+cfg.extras.kv["k"] = "v"
+back = mod.P4DeviceConfig.FromString(cfg.SerializeToString())
+if back != cfg or back.extras.kv["k"] != "v" or not back.reassign or back.device_data != b"\x00\xff":
+    print("  p4.tmp.p4config_pb2: a P4DeviceConfig does not round-trip"); sys.exit(6)
+print(f"  p4.tmp.p4config_pb2 descriptor identical ({len(want)} bytes), round-trips, "
+      f"backend {api_implementation.Type()}")
+"""
+
 
 def sha(path):
     with open(path, "rb") as f:
@@ -89,36 +130,148 @@ def default_backend_env(extra_path=None):
     return env
 
 
-def main():
+def protobuf_major():
+    import google.protobuf
+    return int(google.protobuf.__version__.split(".")[0])
+
+
+def p4config_descriptor():
+    """The FileDescriptorProto of p4/tmp/p4config.proto, written out field by field.
+
+    Schema of the p4lang/PI project's proto/p4/tmp/p4config.proto (Apache-2.0); see the module docstring.
+    """
+    from google.protobuf import descriptor_pb2 as d
+    F = d.FieldDescriptorProto
+    fdp = d.FileDescriptorProto(name=P4CONFIG_PROTO, package="p4.tmp", syntax="proto3")
+
+    def field(msg, name, number, ftype, label=F.LABEL_OPTIONAL, type_name=None):
+        f = msg.field.add(name=name, number=number, type=ftype, label=label)
+        if type_name:
+            f.type_name = type_name
+
+    cfg = fdp.message_type.add(name="P4DeviceConfig")
+    field(cfg, "reassign", 1, F.TYPE_BOOL)
+    field(cfg, "extras", 2, F.TYPE_MESSAGE, type_name=".p4.tmp.P4DeviceConfig.Extras")
+    field(cfg, "device_data", 3, F.TYPE_BYTES)
+    extras = cfg.nested_type.add(name="Extras")        # message Extras { map<string, string> kv = 1; }
+    field(extras, "kv", 1, F.TYPE_MESSAGE, F.LABEL_REPEATED, ".p4.tmp.P4DeviceConfig.Extras.KvEntry")
+    entry = extras.nested_type.add(name="KvEntry")     # what `map<string, string>` is on the wire
+    field(entry, "key", 1, F.TYPE_STRING)
+    field(entry, "value", 2, F.TYPE_STRING)
+    entry.options.map_entry = True
+    return fdp
+
+
+def install_p4config(site_p4, work, major):
+    """Make site_p4/tmp/p4config_pb2.py exist with the recorded schema. Returns an exit code."""
+    from google.protobuf import descriptor_pb2
+    blob = p4config_descriptor().SerializeToString()
+    got = hashlib.sha256(blob).hexdigest()
+    if got != P4CONFIG_SHA256:
+        print(f"refusing: the p4.tmp descriptor built here has sha256 {got}, not the recorded "
+              f"{P4CONFIG_SHA256}; nothing was written.", file=sys.stderr)
+        return 1
+    root = os.path.dirname(site_p4)
+    dst = os.path.join(site_p4, "tmp", "p4config_pb2.py")
+    print("checking p4.tmp (default backend):")
+    before = "<absent>"
+    if os.path.exists(dst):
+        before = sha(dst)
+        rc = subprocess.run([sys.executable, "-c", _VERIFY_P4CONFIG, blob.hex(), site_p4],
+                            env=default_backend_env(root), cwd=work).returncode
+        if rc == 0:
+            print("already current: p4/tmp/p4config_pb2.py has the recorded schema.")
+            return 0
+        if rc == 3:
+            print(f"refusing: {dst} carries another schema than the recorded one; it was not replaced.",
+                  file=sys.stderr)
+            return 1
+    try:
+        import grpc_tools  # noqa: F401
+    except ImportError:
+        if major < 4:
+            print("note: p4.tmp is not written: grpcio-tools is not installed in this protobuf 3.x "
+                  "interpreter. Install p4_proxy/requirements.txt (it moves protobuf forward) and run "
+                  "this script again.")
+            return 0
+        print("grpcio-tools is not installed in this interpreter; it is in "
+              "p4_proxy/requirements.txt -- install that file first.", file=sys.stderr)
+        return 2
+
+    fds = descriptor_pb2.FileDescriptorSet()
+    fds.file.append(descriptor_pb2.FileDescriptorProto.FromString(blob))
+    set_path = os.path.join(work, "p4config.fds")
+    with open(set_path, "wb") as f:
+        f.write(fds.SerializeToString())
+    gen = os.path.join(work, "gen_p4config")
+    os.makedirs(os.path.join(gen, "p4", "tmp"))
+    subprocess.run([sys.executable, "-m", "grpc_tools.protoc", f"--descriptor_set_in={set_path}",
+                    f"--python_out={gen}", P4CONFIG_PROTO], check=True)
+    if os.path.exists(os.path.join(site_p4, "__init__.py")):   # a regular package, like the installed one
+        shutil.copyfile(os.path.join(site_p4, "__init__.py"), os.path.join(gen, "p4", "__init__.py"))
+    open(os.path.join(gen, "p4", "tmp", "__init__.py"), "wb").close()
+    rc = subprocess.run([sys.executable, "-c", _VERIFY_P4CONFIG, blob.hex(), os.path.join(gen, "p4")],
+                        env=default_backend_env(gen), cwd=work).returncode
+    if rc != 0:
+        print("refusing: the generated p4.tmp module does not reproduce the recorded schema on this "
+              "interpreter's default backend; nothing was replaced.", file=sys.stderr)
+        return 1
+
+    os.makedirs(os.path.join(site_p4, "tmp"), exist_ok=True)
+    init_dst = os.path.join(site_p4, "tmp", "__init__.py")
+    if not os.path.exists(init_dst):
+        open(init_dst, "wb").close()
+    shutil.copyfile(os.path.join(gen, "p4", "tmp", "p4config_pb2.py"), dst)
+    print(f"replaced {os.path.join('p4', 'tmp', 'p4config_pb2.py'):34s} {before} -> {sha(dst)}")
+    shutil.rmtree(os.path.join(site_p4, "tmp", "__pycache__"), ignore_errors=True)
+    rc = subprocess.run([sys.executable, "-c", _VERIFY_P4CONFIG, blob.hex(), site_p4],
+                        env=default_backend_env(root), cwd=work).returncode
+    if rc != 0:
+        print("the installed p4.tmp does not import on the default backend.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(site_p4=None):
+    """site_p4: the p4 package directory to work on. None, which is what running the script means,
+    is the interpreter's own p4 package, refused when it lies outside this interpreter's prefix;
+    tests pass a scratch copy."""
     # The checks print from child interpreters; without this, a redirected stdout shows this
     # process's headings after the lines they introduce.
     sys.stdout.reconfigure(line_buffering=True)
     if _CALLER_IMPL is not None:
         print(f"note: PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION={_CALLER_IMPL} in the caller's "
               "environment is ignored for the checks -- they run on the default backend")
-    import google.protobuf
-    major = int(google.protobuf.__version__.split(".")[0])
-    if major < 4:
-        print(f"protobuf {google.protobuf.__version__}: p4runtime's shipped modules import as they "
-              "are; nothing to regenerate.")
-        return 0
-    try:
-        import grpc_tools  # noqa: F401
-    except ImportError:
-        print("grpcio-tools is not installed in this interpreter; it is in "
-              "p4_proxy/requirements.txt -- install that file first.", file=sys.stderr)
-        return 2
+    major = protobuf_major()
+    if major >= 4:
+        try:
+            import grpc_tools  # noqa: F401
+        except ImportError:
+            print("grpcio-tools is not installed in this interpreter; it is in "
+                  "p4_proxy/requirements.txt -- install that file first.", file=sys.stderr)
+            return 2
 
     from google.protobuf import descriptor_pb2
-    import p4
-    site_p4 = os.path.dirname(os.path.realpath(p4.__file__))
-    if not site_p4.startswith(os.path.realpath(sys.prefix) + os.sep):
-        print(f"refusing: the p4 package at {site_p4} is not inside this interpreter's prefix "
-              f"({sys.prefix}). Run this with the venv's own python.", file=sys.stderr)
-        return 2
+    if site_p4 is None:
+        try:
+            import p4
+        except ImportError:
+            if major < 4:
+                print("p4runtime is not installed in this interpreter; nothing to do.")
+                return 0
+            raise
+        site_p4 = os.path.dirname(os.path.realpath(p4.__file__))
+        if not site_p4.startswith(os.path.realpath(sys.prefix) + os.sep):
+            print(f"refusing: the p4 package at {site_p4} is not inside this interpreter's prefix "
+                  f"({sys.prefix}). Run this with the venv's own python.", file=sys.stderr)
+            return 2
 
     work = tempfile.mkdtemp(prefix="regen_p4runtime_")
     try:
+        if major < 4:
+            print(f"protobuf {protobuf_major()}.x: p4runtime's shipped modules import as they are; "
+                  "only p4.tmp is checked.")
+            return install_p4config(site_p4, work, major)
         fds = descriptor_pb2.FileDescriptorSet()
         old = {}
         for mod_name in DEPENDENCY_MODULES + [p[:-6].replace("/", ".") + "_pb2" for p in P4_PROTOS]:
@@ -174,11 +327,14 @@ def main():
 
         print("checking the installed package (default backend):")
         rc = subprocess.run([sys.executable, "-c", _VERIFY, old_path, site_p4],
-                            env=default_backend_env(), cwd=work).returncode
+                            env=default_backend_env(os.path.dirname(site_p4)), cwd=work).returncode
         if rc != 0:
             print("the installed package does not import on the default backend.", file=sys.stderr)
             return 1
-        print(f"ok: {site_p4} imports on the default backend with the shipped schema.")
+        rc = install_p4config(site_p4, work, major)
+        if rc != 0:
+            return rc
+        print(f"ok: {site_p4} imports on the default backend with the shipped schema, and p4.tmp.")
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)
