@@ -2519,10 +2519,13 @@ report "D30: a port reading counts as the fabric" "$m" \
        "🔴 a port it cannot probe is not the fabric: the record is cleared"
 
 m=$(mutant d31 "$NDT" \
-    '    app_knob_clear "this checkout is being put back" || rc=1
+    '        app_knob_clear "this checkout is being put back" || rc=1
+    fi
     CLEAN_FABRIC_LEFT=""' \
-    '    CLEAN_FABRIC_LEFT=""
-    app_knob_clear "this checkout is being put back" || { rc=1; fabric_left "the app knob"; }')
+    '        :
+    fi
+    CLEAN_FABRIC_LEFT=""
+    (( run_owned )) || app_knob_clear "this checkout is being put back" || { rc=1; fabric_left "the app knob"; }')
 report "D31: an app knob that cannot be removed counts as the fabric" "$m" \
        "🔴 an app knob it cannot remove is not the fabric: the record is cleared"
 
@@ -5038,6 +5041,73 @@ m=$(mutant m408 "$NDT" \
     run_with_wait clean_wait_teardown')
 report "M408: a refused 'ndt clean' prints a telemetry knob line" "$m" \
        "  37j and prints nothing about it"
+
+# [Co-developed with claude code -- Adam]
+# --- section 38: a standalone clean keeps the app knob while any of the fabric is there -----------
+# M409: a standalone clean settles the app knob before its refusals, so a refused clean prints a line about it.
+m=$(mutant m409 "$NDT" \
+    '    run_with_wait clean_wait_teardown' \
+    '    app_knob_settle "this check" || rc=1
+    run_with_wait clean_wait_teardown')
+report "M409: a refused 'ndt clean' prints an app knob line" "$m" \
+       "  38d and prints nothing about it"
+
+# M410: 'ndt down' stops clearing the app knob at the start of its verify step.
+m=$(mutant m410 "$NDT" \
+    '    if (( ! run_owned )); then
+        app_knob_clear "this checkout is being put back" || rc=1' \
+    '    if false; then
+        app_knob_clear "this checkout is being put back" || rc=1')
+report "M410: 'ndt down' keeps the app knob over a fabric its sweep did not remove" "$m" \
+       "  38e 'ndt down' still clears the app knob over bmv2 its sweep did not remove"
+
+# M411: a standalone clean that could not remove the app knob is no longer red.
+m=$(mutant m411 "$NDT" \
+    '    (( run_owned )) && { app_knob_settle "this check" || rc=1; }' \
+    '    (( run_owned )) && { app_knob_settle "this check"; }')
+report "M411: an app knob a standalone clean cannot remove does not make it red" "$m" \
+       "  38f an app knob 'ndt clean' cannot remove makes it rc 1, not 3"
+
+# M412: the app knob is removed whatever the readings found (the behaviour before).
+m=$(mutant m412 "$NDT" \
+    '    if [[ -n "$CLEAN_FABRIC_LEFT" ]]; then
+        what="$state"' \
+    '    if false; then
+        what="$state"')
+report "M412: a standalone clean removes the app knob over a fabric still running" "$m" \
+       "🔴 38a 'ndt clean' over bmv2 still running keeps the app knob"
+
+# M413: a standalone clean never clears the app knob.
+m=$(mutant m413 "$NDT" \
+    '    (( run_owned )) && { app_knob_settle "this check" || rc=1; }' \
+    '    :')
+report "M413: a standalone clean leaves the app knob over a fabric that is gone" "$m" \
+       "🔴 38b 'ndt clean' that finds none of the fabric clears the app knob"
+
+# M414: a standalone clean clears the app knob before its refusals, so a refused clean removes it.
+m=$(mutant m414 "$NDT" \
+    '    run_with_wait clean_wait_teardown' \
+    '    app_knob_clear "a refused clean" || rc=1
+    run_with_wait clean_wait_teardown')
+report "M414: a refused 'ndt clean' removes the app knob" "$m" \
+       "  38d a refused 'ndt clean' (rc 5) leaves the app knob as it was"
+
+# M415: clearing the app knob is counted as a failure, so a clean that found nothing is red.
+m=$(mutant m415 "$NDT" \
+    '    (( run_owned )) && { app_knob_settle "this check" || rc=1; }' \
+    '    (( run_owned )) && { app_knob_settle "this check" && rc=1; }')
+report "M415: a standalone clean that cleared the app knob exits 1" "$m" \
+       "  38b its rc is still 3 (nothing to judge)"
+
+# M416: keeping the app knob wipes the verdict of a clean that found the fabric (settle runs inside cmd_clean, so
+# an assignment to rc there is cmd_clean's own).
+m=$(mutant m416 "$NDT" \
+    '$who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next '"'"'ndt down'"'"' clears it."
+        return 0' \
+    '$who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next '"'"'ndt down'"'"' clears it."
+        rc=0; return 0')
+report "M416: a standalone clean that kept the app knob exits 0 over a running fabric" "$m" \
+       "  38a at rc 1"
 
 
 

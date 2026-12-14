@@ -1953,6 +1953,27 @@ app_knob_clear() {
     return 0
 }
 
+# app_knob_settle <who looked> -- a standalone `ndt clean`'s decision about the app knob, on the readings
+# that decide the telemetry knob and .test_run/up.target: cleared when they found none of the fabric
+# (CLEAN_FABRIC_LEFT empty), kept and said in one line otherwise. Silent when there is no file. rc 1 only
+# when the removal itself failed (app_knob_clear says why), which the caller carries to its own rc.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 THE KNOB NAMES THE PACKAGE A RUNNING FABRIC WAS BUILT FROM. Removing it under a live --app fabric
+# leaves `ndt status`, and a proxy restarted on that fabric, describing the baseline one. `ndt down` is
+# not this function's caller: its verify step still clears the knob first (cmd_clean), whatever it finds.
+app_knob_settle() {
+    local who="$1" state what
+    state="$(app_knob_state)"
+    [[ "$state" != absent ]] || return 0
+    if [[ -n "$CLEAN_FABRIC_LEFT" ]]; then
+        what="$state"; [[ "$state" == empty ]] && what="it names no package"
+        warn "kept the app package knob ($(short_repo_path "$(app_knob_path)"), $what): $who did not show the fabric gone ($CLEAN_FABRIC_LEFT); the next 'ndt down' clears it."
+        return 0
+    fi
+    app_knob_clear "$who found no bmv2 switch, no Mininet host or switch process and no topo session"
+}
+
 # app_manifest <dir> -- the package's package.json.
 app_manifest() { printf '%s\n' "$1/package.json"; }
 
@@ -7024,13 +7045,13 @@ run_why() {
             err "  a teardown under a bring-up removes what the bring-up has just started, and the bring-up"
             err "  then carries on and reports on a lab that is being swept." ;;
         build:clean|"tear down:clean")
-            err "  a clean clears the app knob and measures the machine; a bring-up or a teardown under it"
+            err "  a clean can clear the app knob and measures the machine; a bring-up or a teardown under it"
             err "  changes both." ;;
         "clean:up")
-            err "  a clean clears the app knob the bring-up is about to read, and would list its half-built"
+            err "  a clean can clear the app knob the bring-up is about to read, and would list its half-built"
             err "  fabric as residue." ;;
         "clean:clean")
-            err "  two cleans of one checkout do not take turns: they clear the same knob and measure a"
+            err "  two cleans of one checkout do not take turns: they can clear the same knob and measure a"
             err "  machine the other is changing." ;;
         "start an app:up")
             err "  an app started during a bring-up talks to a stack that is only half built." ;;
@@ -7829,7 +7850,9 @@ cmd_down() {
     # guards over one fact, where removing either is invisible: the shape found in
     # startup() the same week. One of them had to go, and it is this one, because `ndt clean`
     # is also a verb an operator runs on its own -- putting the checkout back is exactly what
-    # they are asking for there -- while `ndt down` reaches it either way.
+    # they are asking for there -- while `ndt down` reaches it either way. (Since 2026-12-14 a
+    # standalone `ndt clean` clears it only once its readings find the fabric gone, app_knob_settle;
+    # as this command's step it still clears it first, so `ndt down` is unchanged.)
     #
     # What that costs, said rather than left to be discovered: an `ndt down` killed between
     # here and `verify clean` (this laptop's systemd-oomd does that) leaves the knob in place.
@@ -8373,14 +8396,15 @@ cmd_clean() {
     fi
 
     # [Co-developed with claude code -- Adam]
-    # `ndt clean` is `ndt down`'s last step and also a verb of its own, and both readings want
-    # this: as `down`'s step it is a no-op (the knob went at the top of that command), and on
-    # its own it is the command an operator runs to put the checkout back. Below the refusal
-    # above, for the same reason it sits below `down`'s: a refused clean measured nothing and
-    # must change nothing.
+    # The app knob. As `ndt down`'s last step this is where that command clears it (see cmd_down),
+    # whatever the readings below find. On its own, this command clears it only after those readings,
+    # when they find none of the fabric (app_knob_settle, at the end). Below the refusal above, for the
+    # same reason it sits below `down`'s: a refused clean measured nothing and must change nothing.
     # host_count_override is NOT put back here: cmd_down does that before calling this, under its
     # claim and teardown guards, and a standalone clean on a live round must not resize it.
-    app_knob_clear "this checkout is being put back" || rc=1
+    if (( ! run_owned )); then
+        app_knob_clear "this checkout is being put back" || rc=1
+    fi
     CLEAN_FABRIC_LEFT=""
 
     n="$(bmv2_count)"
@@ -8469,6 +8493,7 @@ cmd_clean() {
     # [Co-developed with claude code -- Adam] On its own this command settles the telemetry knob on the readings
     # above. As the last step of `ndt down` it leaves that to `ndt down`, which does it after this step, also when
     # this step was refused.
+    (( run_owned )) && { app_knob_settle "this check" || rc=1; }
     (( run_owned )) && telemetry_knob_settle "this check"
 
     echo
@@ -16669,8 +16694,12 @@ usage: ndt <command>
                   own names or you name a route through a next-hop table as above.
                   Several are printed as the --role-ipv4-route line that picks each.
                   🔴 THE KNOB IS PERSISTENT AND IS CLEARED AGAIN BY: an 'ndt up' of
-                  any plane WITHOUT --app, 'ndt down', 'ndt clean', and a rolled-back
-                  bring-up. Each of those prints 'app package cleared: <dir>'. Nothing
+                  any plane WITHOUT --app and 'ndt down', each printing 'app package
+                  cleared: <dir>', and a standalone 'ndt clean' only when it finds no
+                  bmv2 switch, no Mininet host or switch and no topo session; while any
+                  is there it keeps it and prints one line that begins 'kept the app
+                  package knob' (not yet verified on a live fabric). A rolled-back
+                  bring-up puts it back to what it held before. Nothing
                   ever leaves it present-but-empty: that state makes the proxy refuse
                   to start, and 'ndt status' reports it as a problem.
                   an external-control-plane package (mode external) brings the fabric
@@ -16979,7 +17008,9 @@ usage: ndt <command>
                   (p4_proxy/mininet/telemetry_override) when it finds no bmv2 switch,
                   no Mininet host or switch and no topo session, and keeps it, saying
                   so, when it finds any of them (see down). Refused (5), it leaves the
-                  knob as it is and says nothing about it.
+                  knob as it is and says nothing about it. The app package knob
+                  (--app, under up) follows the same readings in a standalone clean;
+                  as the last step of 'ndt down' it is cleared whatever they find.
   check [--force]
                 telemetry double-count tripwire
                   --force runs it over a measurement the claim declares

@@ -324,16 +324,19 @@ check_fires "M3: a baseline 'ndt up p4' keeps somebody's package" m3 \
 # last step). M4 deleted cmd_down's call and the whole suite stayed green -- cmd_clean was
 # doing the same job, and there is no path between the teardown starting and that call that
 # returns early. Two guards over one fact, where deleting either is invisible: an M19 in another gate's
-# startup(), the same week. cmd_down's call is gone; this mutation now points at the one that
-# remains, and it takes BOTH verbs' cells down with it, which is the evidence that one call is
-# what serves both.
+# startup(), the same week. cmd_down's call is gone.
+# [Co-developed with claude code -- Adam] Since 2026-12-14 cmd_clean has two clears: the one `ndt down`'s
+# verify step makes first (run_owned 0), and app_knob_settle's in a standalone clean once its readings find
+# none of the fabric. This suite stubs mark_teardown_start, so a cmd_down driven here reaches its verify step
+# as a standalone clean would: the settle's clear is the one both verbs' cells exercise, and it is the one
+# mutated here. The down-step clear has its own rows in mutate_ndt_up_down_robust.sh (M410, D31).
 cat > "$A/m4.old" <<'EOF'
-    app_knob_clear "this checkout is being put back" || rc=1
+    app_knob_clear "$who found no bmv2 switch, no Mininet host or switch process and no topo session"
 EOF
 cat > "$A/m4.new" <<'EOF'
     :
 EOF
-check_fires "M4: the teardown side leaves the knob behind" m4 "🔴 'ndt down' clears it"
+check_fires "M4: the teardown side leaves the knob behind" m4 "🔴 'ndt down' clears it" "🔴 'ndt clean' clears it"
 
 # --- M5: the instrument ---------------------------------------------------------------------
 # 🔴 INVISIBLE TO EVERY REFUSAL CELL. It takes away the one `sudo -n $LAB topo-start` a
@@ -1879,11 +1882,11 @@ check_fires "M116 (widening): a second --app inherits a record the knob has left
             "🔴 a claim after it starts the round from the hand-set value"
 
 cat > "$A/m117.old" <<'EOF'
-    app_knob_clear "this checkout is being put back" || rc=1
+    (( run_owned )) && { app_knob_settle "this check" || rc=1; }
 EOF
 cat > "$A/m117.new" <<'EOF'
-    app_knob_clear "this checkout is being put back" || rc=1
-    app_knob_count_restore || rc=1
+    (( run_owned )) && { app_knob_settle "this check" || rc=1; }
+    (( run_owned )) && { app_knob_count_restore || rc=1; }
 EOF
 check_fires "M117 (widening): a standalone clean puts the knob back" m117 \
             "🔴 a standalone 'ndt clean' leaves the knob and the record byte for byte" \

@@ -3789,8 +3789,12 @@ cmd_down')"
 check "🔴 31c 'ndt down' runs its own verify clean (not refused by itself)" "absent" "$(grep -qF 'refusing to' <<<"$OUT" && echo present || echo absent)"
 check "  31c and the teardown runs to its end (0 or 3, never a refusal)"  "yes" "$([[ "$(rc_of_out "$OUT")" =~ ^[03]$ ]] && echo yes || echo no)"
 check "🔴 31c the clean inside it takes no marker of its own"             "absent" "$([[ -e "$FIX/seen.clean" ]] && echo present || echo absent)"
+# [Co-developed with claude code -- Adam] A standalone clean reaches app_knob_clear only when there is a knob to clear
+# (app_knob_settle), so the probe gets one.
+printf '/pkgs/probe\n' > "$FIX/p4_proxy/mininet/app_package_override"
 OUT="$(drive 'app_knob_clear() { [[ -e "$FIX/.test_run/clean.inflight" ]] && echo CLEANMARKER >> "$FIX/seen.clean"; return 0; }
 cmd_clean')"
+rm -f "$FIX/p4_proxy/mininet/app_package_override"
 check "  31c control: a standalone clean does take one while it runs"     "present" "$([[ -e "$FIX/seen.clean" ]] && echo present || echo absent)"
 check "  31c and releases it"                                             "absent" "$([[ -e "$CM" ]] && echo present || echo absent)"
 clr31
@@ -6295,6 +6299,62 @@ OUT="$(drive 'cmd_clean')"
 check "  37k (control) a knob absent before 'ndt clean' stays absent, rc 3"        "3:absent" "$(rc_of_out "$OUT"):$(k37)"
 hasnt "  37k with no line about it"                                                "telemetry knob" "$OUT"
 rm -f "$K37"
+
+# ==========================================================================================
+section "38. a standalone 'ndt clean' keeps the app knob while any of the fabric is there"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# p4_proxy/mininet/app_package_override names the package a running fabric was built from. A standalone `ndt clean`
+# used to remove it at its top, before it had looked, so a clean taken over a live --app fabric left `ndt status` and
+# a restarted proxy describing the baseline fabric. It now goes on the readings that decide the telemetry knob and
+# .test_run/up.target, and stays, said in one line, while any of the fabric is there. `ndt down` still clears it
+# whatever its verify finds (38e).
+K38="$FIX/p4_proxy/mininet/app_package_override"
+k38() { if [[ -e "$K38" ]]; then sha256sum < "$K38" | cut -c1-16; else echo absent; fi; }
+seed38() { printf '# written by ndt up p4 --app at 2026-12-14T00:00:00Z\n/pkgs/mine\n' > "$K38"; }
+kept38() { grep -F "kept the app package knob" <<<"$1"; }
+
+# (a) bmv2 still running: kept byte for byte, said once, rc as the fabric gives it
+reset_fix; rm -f "$DM" "$K37"; seed38; S38="$(k38)"
+OUT="$(FX_BMV2=10 drive 'cmd_clean')"
+check "🔴 38a 'ndt clean' over bmv2 still running keeps the app knob"              "$S38" "$(k38)"
+has   "  38a and one line says so, naming the package and what is there"          "/pkgs/mine): this check did not show the fabric gone (10 bmv2 switch(es))" "$(kept38 "$OUT")"
+check "  38a said once"                                                            "1" "$(kept38 "$OUT" | grep -c .)"
+hasnt "  38a and it does not say it cleared it"                                    "app package cleared" "$OUT"
+check "  38a at rc 1"                                                              "1" "$(rc_of_out "$OUT")"
+
+# (b) none of the fabric: cleared, naming what was found gone; rc 3 as before
+reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"; seed38
+OUT="$(drive 'cmd_clean')"
+check "🔴 38b 'ndt clean' that finds none of the fabric clears the app knob"       "absent" "$(k38)"
+has   "  38b and names what it found gone"                                         "app package cleared: /pkgs/mine -- this check found no bmv2 switch, no Mininet host or switch process and no topo session" "$OUT"
+check "  38b its rc is still 3 (nothing to judge)"                                 "3" "$(rc_of_out "$OUT")"
+
+# (c) a topo session nobody could read may be the fabric: kept
+reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"; seed38; S38="$(k38)"
+OUT="$(FX_TOPO_SESSION=refused drive 'cmd_clean')"
+check "🔴 38c a topo session it could not read keeps the app knob"                 "$S38" "$(k38)"
+has   "  38c and says so"                                                          "a topo session it could not read" "$(kept38 "$OUT")"
+
+# (d) a refused standalone clean (another teardown running) touches nothing and says nothing about it
+reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"; seed38; S38="$(k38)"
+printf 'pid=%s\nat=2026-09-12T12:00:00+0800\nby=other-owner\n' "$$" > "$DM"
+OUT="$(drive 'cmd_clean')"
+rm -f "$DM"
+check "  38d a refused 'ndt clean' (rc 5) leaves the app knob as it was"           "5:$S38" "$(rc_of_out "$OUT"):$(k38)"
+hasnt "  38d and prints nothing about it"                                          "app package" "$OUT"
+
+# (e) 'ndt down' is unchanged: it clears the app knob even when its verify still finds bmv2
+reset_fix; rm -f "$DM" "$K37"; seed38
+OUT="$(FX_BMV2=10 drive 'cmd_down')"
+check "  38e 'ndt down' still clears the app knob over bmv2 its sweep did not remove" "absent" "$(k38)"
+has   "  38e saying why, as before"                                                "app package cleared: /pkgs/mine -- this checkout is being put back" "$OUT"
+
+# (f) a standalone clean whose removal fails is still red, as before
+reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"; seed38
+OUT="$(drive 'app_knob_clear() { return 1; }; cmd_clean')"
+check "  38f an app knob 'ndt clean' cannot remove makes it rc 1, not 3"           "1" "$(rc_of_out "$OUT")"
+rm -f "$K38"
 
 # ==========================================================================================
 # The skip count has its own line and the summary below keeps its shape: tools/test_workflow/
