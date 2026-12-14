@@ -571,9 +571,10 @@ ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-1
   `link`; no file means `auto`. `ndt down` and `ndt clean` remove the file once they find the fabric
   gone, also when you wrote it by hand (4.9). Every `ndt up p4` sets it again (it writes the word, or
   removes the file for `auto`). To start a P4 topology or proxy by hand with a source after
-  `ndt down`, write that file yourself: one of `none`, `cooperative` or `link` alone on a line, with
-  nothing else on that line (lines starting with `#` are skipped); the proxy and the topology refuse
-  any other line.
+  `ndt down`, write that file yourself. The proxy and the topology read its first line that is neither
+  blank nor a `#` line, and accept only `none`, `cooperative`, `link` or `auto` there, alone on the
+  line; anything else, a trailing comment included, makes them refuse to start. `ndt status` reads only
+  the first word of that line, so it can show a line as valid that the proxy refuses.
 - `--force` goes past somebody else's claim or a measurement in flight, and is written down (4.2).
 
 Progress is printed as numbered steps. P4: `[1/3] bmv2 fabric`, `[2/3] proxy + kernel`,
@@ -1197,7 +1198,9 @@ package chose, 4.3, or one you wrote by hand) follows the same readings. `ndt do
 `kept the telemetry knob` and names what is still there, when that verify finds any of them or is
 itself refused; a standalone `ndt clean` does the same on its own readings. An `ndt down` or
 `ndt clean` refused by a guard (rc 5, 4.10), or an `ndt down` interrupted before `verify clean`, leaves
-the knob as it is and prints nothing about it. A knob that was absent stays
+the knob as it is and prints nothing about it. A fabric that goes away without a teardown in this
+checkout (a reboot, a teardown by hand or from another checkout) leaves the old word in the file until
+the next `ndt down` or `ndt clean` here. A knob that was absent stays
 absent and nothing is printed about it. A knob that cannot be removed is said
 (`could NOT remove p4_proxy/mininet/telemetry_override ...`) and does not change the exit code. Before
 this, both commands left the file in place, and `ndt status` went on printing the last bring-up's word.
@@ -1310,7 +1313,7 @@ All three together mean restored.
 - `ndt down` itself passes with rc 0 or 3 (3 means there was nothing to tear down when it started); rc 1 means it measured something dirty, which includes an app or what an app left running that it did not stop.
 - `ndt clean` returning 1 means something is still there, so the lab is not restored.
 - `ndt clean` returning 5 means a guard blocked it and it checked nothing: read who is blocking, wait for it to finish, then judge again. 5 is not a pass for any of the three.
-- A telemetry knob you wrote by hand before your work is removed by the `ndt down` that finds the fabric gone (4.9), so the `telemetry` row of `ndt status --check` then reports the file absent and no longer agrees with item 3: write the file again (4.3) and check again.
+- A telemetry knob that was there when your work started, one you wrote by hand included, is removed by the `ndt down` or `ndt clean` that finds the fabric gone (4.9): write the file again after the last of them (4.3) and run `ndt status --check` again. Until then three of its rows differ from the start: `telemetry` reports the file absent; `code` counts one file with uncommitted changes fewer and no longer lists it among those that can change behaviour; and `tree vs round` lists it under `left (now matches HEAD -- which is not the same as restored)`, because it was in the uncommitted set when the round was claimed.
 - On P4, a check taken while the kernel is still up meets a rule `ndt` cannot date whenever an app's
   window holds one. The usual two: an app set a route for a host (it rewrites that host's entry in
   place); and, after a stop whose last writes `ndt` did not see finish (every stop `ndt down` makes, and

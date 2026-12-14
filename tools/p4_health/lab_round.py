@@ -230,8 +230,13 @@ class LabRound(object):
                     if os.path.exists(path):
                         os.remove(path)
                 else:
-                    with open(path, "rb") as fh:
-                        now = fh.read()
+                    # [Co-developed with claude code -- Adam] `ndt down` removes the telemetry knob once
+                    # the fabric is gone: a file missing now is written back, as recover.sh does.
+                    try:
+                        with open(path, "rb") as fh:
+                            now = fh.read()
+                    except FileNotFoundError:
+                        now = None
                     if now != before:
                         with open(path, "wb") as fh:
                             fh.write(before)

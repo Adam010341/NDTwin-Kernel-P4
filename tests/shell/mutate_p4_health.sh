@@ -3694,6 +3694,15 @@ add "C2T-13. R2 no longer depends on SC-reg" \
          self_checks=(),' \
     'test_a_marker_that_did_not_land_keeps_r2_from_green'
 
+# [Co-developed with claude code -- Adam] `ndt down` removes the telemetry knob once the fabric is gone.
+add "K1. a knob the teardown removed is a failed restore again" \
+    "$LABROUND" \
+    '                    except FileNotFoundError:
+                        now = None' \
+    '                    except FileNotFoundError:
+                        raise  # MUTANT: a missing knob is a failure, not a write-back' \
+    'test_a_telemetry_knob_the_teardown_removed_is_written_back'
+
 CTRL_SRC="$TABLE"
 CTRL_ANCHOR='def g1_holds(g1):'
 CTRL_REPL='# MUTANT: a comment, and nothing else.

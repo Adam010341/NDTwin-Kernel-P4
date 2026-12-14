@@ -16861,14 +16861,15 @@ usage: ndt <command>
                   something this stack STARTED, and a component that ended on a fatal
                   signal -- are red whatever the sweep does. (2026-09-12)
                   The telemetry knob (p4_proxy/mininet/telemetry_override, the word
-                  'ndt up p4' chose) goes and stays on the readings that decide the
-                  'ndt up' record: removed when 'verify clean' finds no bmv2 switch, no
-                  Mininet host or switch and no topo session ('telemetry knob cleared:
-                  <word>'), kept with a line that says so ('kept the telemetry knob') when
-                  it finds any of them or 'verify clean' is itself refused. A down refused
-                  by a guard (5, above) or interrupted before 'verify clean' leaves it as
-                  it is and says nothing about it. A knob it cannot remove is said, and
-                  does not change the exit code. Not yet verified on a live fabric.
+                  'ndt up p4' chose, or one written by hand) goes and stays on the
+                  readings that decide the 'ndt up' record: removed when 'verify clean'
+                  finds no bmv2 switch, no Mininet host or switch and no topo session
+                  ('telemetry knob cleared: <word>'), kept with a line that says so
+                  ('kept the telemetry knob') when it finds any of them or 'verify clean'
+                  is itself refused. A down refused by a guard (5, above) or interrupted
+                  before 'verify clean' leaves it as it is and says nothing about it. A
+                  knob it cannot remove is said, and does not change the exit code. Not
+                  yet verified on a live fabric.
   status [--check | --measuring]
                 what is running, who has the lab, and the state that
                 decides every number. --check also exits non-zero on anything

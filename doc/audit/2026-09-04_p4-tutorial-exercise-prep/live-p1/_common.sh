@@ -185,10 +185,10 @@ restore_knob() {
 # [Co-developed with claude code -- Adam]
 # 🔴 THE SAME SNAPSHOT-AND-RESTORE AS THE HOST KNOB, AND FOR THE OPPOSITE REASON. `ndt release`
 # REFUSES while host_count_override differs, so a step that forgot that one finds out at once.
-# NOTHING refuses over p4_proxy/mininet/telemetry_override: `ndt down` does not clear it (it is a
-# standing choice about the NEXT fabric, not a description of this one) and `ndt release`
-# does not read it. So a step that moved it and walked away decides the next bring-up's telemetry
-# source with nothing on any screen saying so, and the only protection is this pair.
+# NOTHING refuses over p4_proxy/mininet/telemetry_override: `ndt down` removes it once it finds the
+# fabric gone (and keeps it otherwise) and `ndt release` does not read it. So the bytes a step found
+# there -- an operator's own word included -- come back only through this pair; a file the teardown
+# removed fails the `cmp` below and is copied back.
 #
 # 🔴 BYTES, NOT THE WORD, for the same reason as the host knob: the file may carry a comment the
 # operator wrote, and rewriting it to a bare word is not a restore.

@@ -6185,8 +6185,10 @@ OUT="$(drive 'cmd_down')"
 check "🔴 37a 'ndt down' that verified the fabric gone removes the telemetry knob" "absent" "$(k37)"
 has   "  37a and says which word it removed"                                       "telemetry knob cleared: cooperative" "$OUT"
 has   "  37a and names what it found gone, in the terms the decision is made on"    "found no bmv2 switch, no Mininet host or switch process and no topo session" "$OUT"
-hasnt "  37a and does not say 'none of the fabric'"                                 "none of the fabric" "$OUT"
-check "  37a said once, not again by its own verify step"                          "1" "$(grep -c 'telemetry knob cleared' <<<"$OUT")"
+hasnt "  37a and the knob line does not say 'none of the fabric'"                   "none of the fabric" "$(grep -F 'telemetry knob' <<<"$OUT")"
+# The teardown's own line, once: a verify step that settled the knob first would print "this check found" and leave
+# this line nothing to remove.
+check "  37a said once, by 'ndt down' itself, not first by its own verify step"    "1" "$(grep -c "telemetry knob cleared: cooperative (p4_proxy/mininet/telemetry_override) -- 'verify clean' found" <<<"$OUT")"
 check "  37a the teardown is still rc 0"                                           "0" "$(rc_of_out "$OUT")"
 
 # (b) bmv2 still running after a sweep that ran: kept byte for byte, and said once
@@ -6249,6 +6251,7 @@ printf 'pid=%s\nat=2026-09-12T12:00:00+0800\nby=other-owner\n' "$$" > "$DM"
 OUT="$(drive 'cmd_clean')"
 rm -f "$DM"
 check "  37j a refused 'ndt clean' (rc 5) leaves the telemetry knob as it was"     "5:$S37" "$(rc_of_out "$OUT"):$(k37)"
+hasnt "  37j and prints nothing about it"                                           "telemetry knob" "$OUT"
 
 # (l) 'ndt clean' while the kernel this stack registered still holds :8000. The knob is removed (the decision is
 # bmv2, Mininet and the topo session, as for up.target), and the line that says so names exactly those, so it does
@@ -6258,7 +6261,33 @@ OUT="$(drive 'FX_HELD="8000:2511227"; cmd_clean')"
 has   "  37l (premise) the same run says the fabric this stack started is still up"  "the fabric this stack started is still up" "$OUT"
 check "  37l the telemetry knob is removed: no bmv2, Mininet node or topo session"   "absent" "$(k37)"
 has   "🔴 37l and the cleared line names what was found gone"                       "found no bmv2 switch, no Mininet host or switch process and no topo session" "$OUT"
-hasnt "🔴 37l and does not say it found none of the fabric"                         "none of the fabric" "$OUT"
+hasnt "🔴 37l and does not say it found none of the fabric"                         "none of the fabric" "$(grep -F 'telemetry knob' <<<"$OUT")"
+
+# (m) a knob with no directive line (a comment only) is removed too, and named "no source"
+reset_fix; rm -f "$DM"; printf '# only a comment\n' > "$K37"
+OUT="$(drive 'cmd_down')"
+check "  37m a knob with no directive line is removed"                              "absent" "$(k37)"
+has   "  37m and the line names it 'no source'"                                     "telemetry knob cleared: no source" "$OUT"
+
+# (n) a standalone 'ndt clean' that cannot remove the knob says so and keeps its exit code: 3 with nothing found,
+# 1 with something red (a stranger on a port, which is not the fabric, so the removal is tried)
+reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37
+OUT="$(drive 'rm() { [[ "${@: -1}" == *telemetry_override ]] && return 1; command rm "$@"; }; cmd_clean')"
+check "  37n 'ndt clean' that cannot remove the knob, nothing found: rc 3, said"    "3:1" "$(rc_of_out "$OUT"):$(grep -c 'could NOT remove p4_proxy/mininet/telemetry_override' <<<"$OUT")"
+reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37
+OUT="$(FX_HELD="8080:777" drive 'rm() { [[ "${@: -1}" == *telemetry_override ]] && return 1; command rm "$@"; }; cmd_clean')"
+check "  37n and with a stranger on a port: rc 1, said"                             "1:1" "$(rc_of_out "$OUT"):$(grep -c 'could NOT remove p4_proxy/mininet/telemetry_override' <<<"$OUT")"
+rm -f "$K37"
+
+# (o) an 'ndt down' a guard refuses (another teardown of this checkout is running) touches nothing and says nothing
+# about the knob
+reset_fix; rm -f "$DM"; seed37; S37="$(k37)"
+printf 'pid=%s\nat=2026-09-12T12:00:00+0800\nby=other-owner\n' "$$" > "$DM"
+OUT="$(drive 'cmd_down')"
+rm -f "$DM"
+check "  37o a refused 'ndt down' (rc 5) leaves the telemetry knob as it was"      "5:$S37" "$(rc_of_out "$OUT"):$(k37)"
+hasnt "  37o and prints nothing about it"                                           "telemetry knob" "$OUT"
+rm -f "$K37"
 
 # (k) absent before 'ndt clean': absent after, no line
 reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"
