@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Mutation gate for the observed path: a flow's `path` follows the links it was sampled on
-# (src/ndt_core/collection/ObservedPath.cpp and its wiring).
+# (src/ndt_core/collection/ObservedPath.cpp and its wiring), and the walk of the forwarding tables
+# behind `computed_path` ends at a powered-off switch or a link known to be down.
 #
 # [Co-developed with claude code -- Adam]
 #
@@ -12,7 +13,7 @@
 # gives, including its rule that EVERY BUILD GOES THROUGH tools/build_guard/guarded_build.sh WITH
 # JOBS=1.
 #
-# 34 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
+# 44 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
 # another rule: a fork also leaves a sampled link off the chain, and a repeated node is also caught
 # by the step bound. Removing the Fork rule (O1) or the Cycle rule (O12) changes which rule refuses,
 # not whether anything is accepted, so those two are caught only through the rule the tests assert
@@ -21,10 +22,19 @@
 # stamp and the index lookups. Every other mutation is caught by the outcome a user sees; O11
 # included, because without the source-host check a chain is accepted.
 #
-# G3 runs the collector's real 1 Hz loop (start() and stop()) for up to 4 s in its test.
+# The walk's mutations (W1-W9, P1) are caught by the walk's own failure (ObservedPathWalk, on a
+# hand-made graph) or by the row the running loop serves (ObservedPathLoop). W8 makes every link
+# unusable, so the loop test it names goes red at its setup assertion: the walk never gives chain
+# A at all. W6 is told apart from the fix only because the host's switch is unknown to the fake
+# tables: without the check on the host's link, the walk enters that switch and ends with "no
+# flow table" instead of "powered off".
+#
+# G3 runs the collector's real 1 Hz loop (start() and stop()) for up to 4 s in its test; the four
+# loop tests of the walk run it for up to about 8 s each.
 #
 # ⏱  One mutation and one control are in include/common_types/SFlowType.hpp, which ~46
-# translation units include; the rest rebuild one file each. Budget about two hours at JOBS=1.
+# translation units include; the rest rebuild one file each. Budget about two and a half hours at
+# JOBS=1 (an estimate).
 #
 # Usage:  tests/shell/mutate_observed_path.sh
 #   BUILD_DIR=build       configured build directory (ninja), relative to the worktree root
@@ -114,6 +124,13 @@ INGEST_NEW='                    stats.packetQueue.push({frameLength, utils::getC
                     observed::recordHop(info,'
 INGEST_EXISTING='                    info.endTime = utils::getCurrentTimeMillisSystemClock();
                     observed::recordHop(info,'
+UNUSABLE='    return isKnownDown(edge) || graph[from].adminPoweredOff || graph[to].adminPoweredOff;'
+INDEX_UNUSABLE='            link.knownDown = isUnusableForPath(graph, from, to, edge);'
+WALK_CHECK='        if (isUnusableForPath(snapshot, from, to, snapshot[edge]))'
+WALK_FAIL='            out.ok = false;
+            out.failure = deadElement(snapshot, from, to, snapshot[edge]);'
+WALK_RECORD='            out.failure = deadElement(snapshot, from, to, snapshot[edge]);'
+PASS_SNAPSHOT='        const Graph snapshot = keys.empty() ? Graph{} : m_topologyAndFlowMonitor->getGraph();'
 CONTROL_OBS='// [Co-developed with claude code -- Adam]
 // See ObservedPath.hpp for what is decided here and why.'
 CONTROL_COLL='// [Co-developed with claude code -- Adam]
@@ -146,10 +163,16 @@ add_anchor "known-down"          "$OBS"   "$KNOWN_DOWN"
 add_anchor "rule5"               "$OBS"   "$RULE5"
 add_anchor "eviction-stamp"      "$OBS"   "$EVICTION_STAMP"
 add_anchor "cross-kill"          "$OBS"   "$CROSS_KILL"
+add_anchor "unusable"            "$OBS"   "$UNUSABLE"
+add_anchor "index-unusable"      "$OBS"   "$INDEX_UNUSABLE"
+add_anchor "walk-check"          "$OBS"   "$WALK_CHECK"
+add_anchor "walk-fail"           "$OBS"   "$WALK_FAIL"
+add_anchor "walk-record"         "$OBS"   "$WALK_RECORD"
 add_anchor "control-obs"         "$OBS"   "$CONTROL_OBS"
 add_anchor "row-path"            "$COLL"  "$ROW_PATH"
 add_anchor "row-computed"        "$COLL"  "$ROW_COMPUTED"
 add_anchor "loop-call"           "$COLL"  "$LOOP_CALL"
+add_anchor "pass-snapshot"       "$COLL"  "$PASS_SNAPSHOT"
 add_anchor "ingest-new"          "$COLL"  "$INGEST_NEW"
 add_anchor "ingest-existing"     "$COLL"  "$INGEST_EXISTING"
 add_anchor "control-coll"        "$COLL"  "$CONTROL_COLL"
@@ -232,10 +255,10 @@ is_red() {
 }
 
 # The suites this gate reasons about.
-SCOPE='ObservedPathDecide.*:ObservedPathHops.*:ObservedPathIndex.*:ObservedPathRows.*:ObservedPathLoop.*:P4PathVisibility.*:FlowKeyFamiliesTest.*'
+SCOPE='ObservedPathDecide.*:ObservedPathHops.*:ObservedPathIndex.*:ObservedPathWalk.*:ObservedPathRows.*:ObservedPathLoop.*:P4PathVisibility.*:FlowKeyFamiliesTest.*'
 in_scope() {
     case "$1" in
-        ObservedPathDecide.*|ObservedPathHops.*|ObservedPathIndex.*|ObservedPathRows.*|ObservedPathLoop.*|P4PathVisibility.*|FlowKeyFamiliesTest.*) return 0 ;;
+        ObservedPathDecide.*|ObservedPathHops.*|ObservedPathIndex.*|ObservedPathWalk.*|ObservedPathRows.*|ObservedPathLoop.*|P4PathVisibility.*|FlowKeyFamiliesTest.*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -514,6 +537,68 @@ mutate "G3 the 1 Hz loop never runs the observed-path pass" "$COLL" \
 "$LOOP_CALL" \
 '        (void)0;' \
     ObservedPathLoop.TheRunningPathLoopDecidesTheObservedPath
+
+# --- the walk of the forwarding tables, and a dead element (ObservedPath.cpp, the collector) ---
+
+mutate "W1 a powered-off switch at either end leaves a link usable" "$OBS" \
+"$UNUSABLE" \
+'    return isKnownDown(edge);' \
+    ObservedPathDecide.AHeldChainEndsWhenASwitchOfItIsPoweredOff \
+    ObservedPathLoop.AWalkThroughASwitchPoweredOffWhileRunningEmpties \
+    ObservedPathWalk.ASwitchPoweredOffButStillReachableEndsTheWalk
+
+mutate "W2 the walk does not check the link it crossed" "$OBS" \
+"$WALK_CHECK" \
+'        if (false && isUnusableForPath(snapshot, from, to, snapshot[edge]))' \
+    ObservedPathLoop.AWalkThroughASwitchPoweredOffWhileRunningEmpties \
+    ObservedPathLoop.AWalkAcrossALinkDeclaredDownWhileRunningEmpties
+
+mutate "W3 an unreachable switch counts as powered off" "$OBS" \
+"$UNUSABLE" \
+'    return isKnownDown(edge) || !graph[from].isUp || !graph[to].isUp;' \
+    ObservedPathLoop.AnUnreachableSwitchNotPoweredOffKeepsTheWalk
+
+mutate "W4 a walk that reaches a dead element is served as far as it got" "$OBS" \
+"$WALK_FAIL" \
+'            out.failure = deadElement(snapshot, from, to, snapshot[edge]);' \
+    ObservedPathLoop.AWalkThroughASwitchPoweredOffWhileRunningEmpties
+
+mutate "W5 a dead element records no kind and no key" "$OBS" \
+"$WALK_RECORD" \
+'            out.failure = WalkFailure{};' \
+    ObservedPathWalk.TheHostsOwnSwitchPoweredOffEndsTheWalkBeforeAnyLookup \
+    ObservedPathWalk.ALinkKnownToBeDownEndsTheWalk
+
+mutate "W6 the source host's link is not checked" "$OBS" \
+"$WALK_CHECK" \
+'        if (hop > 0 && isUnusableForPath(snapshot, from, to, snapshot[edge]))' \
+    ObservedPathWalk.TheHostsOwnSwitchPoweredOffEndsTheWalkBeforeAnyLookup
+
+mutate "W7 the graph is copied once, not once per pass" "$COLL" \
+"$PASS_SNAPSHOT" \
+'        static const Graph snapshot = keys.empty() ? Graph{} : m_topologyAndFlowMonitor->getGraph();' \
+    ObservedPathLoop.AWalkThroughASwitchPoweredOffWhileRunningEmpties \
+    ObservedPathLoop.AWalkAcrossALinkDeclaredDownWhileRunningEmpties
+
+mutate "W8 every link is unusable" "$OBS" \
+"$UNUSABLE" \
+'    return true || isKnownDown(edge) || graph[from].adminPoweredOff || graph[to].adminPoweredOff;' \
+    ObservedPathLoop.AWalkThroughALiveSwitchIsKept \
+    ObservedPathWalk.ALinkNeverSeenUpDoesNotEndTheWalk \
+    ObservedPathWalk.OnlyTheDirectionCrossedIsRead
+
+mutate "W9 a link known to be down stays usable" "$OBS" \
+"$UNUSABLE" \
+'    return (false && isKnownDown(edge)) || graph[from].adminPoweredOff || graph[to].adminPoweredOff;' \
+    ObservedPathLoop.AWalkAcrossALinkDeclaredDownWhileRunningEmpties \
+    ObservedPathWalk.ALinkKnownToBeDownEndsTheWalk \
+    ObservedPathWalk.ALinkStillDownAfterAPowerOnEndsTheWalk
+
+mutate "P1 the held chains' index ignores a powered-off switch" "$OBS" \
+"$INDEX_UNUSABLE" \
+'            link.knownDown = isKnownDown(edge);' \
+    ObservedPathDecide.AHeldChainEndsWhenASwitchOfItIsPoweredOff \
+    ObservedPathIndex.ALinkWithAPoweredOffEndReadsKnownDown
 
 # --- the ingest (FlowLinkUsageCollector.cpp) ---
 

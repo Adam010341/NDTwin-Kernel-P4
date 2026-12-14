@@ -29,17 +29,26 @@
 //
 // The decision is a pure function of its arguments (decide below), so every rule can be tested
 // without a collector, a clock or a lock.
+//
+// The walk of the forwarding tables (`computed_path`) lives here too (walkComputedPath below),
+// for the same reason: it reads one copy of the graph per pass and asks the Classifier through two
+// callbacks, so it can be tested on a hand-made graph. It does not run through a switch whose
+// power-off was commanded and confirmed (`admin_state` "off") or across a link known to be down
+// (isUnusableForPath): it ends there, as it ends at a missing rule, and the flow's
+// `computed_path` is empty.
 #pragma once
 
 #include "common_types/GraphTypes.hpp" // Graph
-#include "common_types/SFlowType.hpp"  // FlowInfo, HopRecord, HeldPath, PathOutcome, Path
+#include "common_types/SFlowType.hpp"  // FlowInfo, FlowKey, HopRecord, HeldPath, PathOutcome, Path
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -82,7 +91,8 @@ class PathIndex
         std::size_t to = 0;
         uint32_t fromPort = 0; ///< the edge's srcInterface
         uint32_t toPort = 0;   ///< the edge's dstInterface
-        bool knownDown = false; ///< isKnownDown(EdgeProperties), in ObservedPath.cpp
+        bool knownDown = false; ///< isUnusableForPath: the link known to be down, or a switch at
+                                ///< either end powered off
     };
 
     struct Node
@@ -104,7 +114,8 @@ class PathIndex
     /// Whether a link with this key is in the graph.
     bool contains(const ObservedEdgeKey& key) const;
     /// Whether a link with this key is in the graph and known to be down there: it went down
-    /// after NDTwin saw it up, a failure was declared for it, or an operator disabled it.
+    /// after NDTwin saw it up, a failure was declared for it, an operator disabled it, or a
+    /// switch at either end is powered off (isUnusableForPath).
     bool isKnownDownLink(const ObservedEdgeKey& key) const;
 
     const Link& link(std::size_t i) const { return m_links.at(i); }
@@ -156,9 +167,9 @@ struct Decision
  * The rules, in order; the first that matches decides.
  *   1. No hop record newer than kFlowActiveWindowMs: nothing is held; the walk is shown.
  *   2. A link of the held chain is not in @p index, or is known to be down there (it went down
- *      after NDTwin saw it up, a failure was declared for it, or an operator disabled it; a link
- *      never seen up is not known to be down): the held chain is dropped, and the pass goes on to
- *      rule 3.
+ *      after NDTwin saw it up, a failure was declared for it, an operator disabled it, or a switch
+ *      at either end is powered off; a link never seen up is not known to be down): the held
+ *      chain is dropped, and the pass goes on to rule 3.
  *   3. The sampled links are those resolved from every hop record not older than W: its in port
  *      to the link arriving there, its out port to the link leaving there. A side that resolves to
  *      nothing is ignored.
@@ -181,6 +192,95 @@ Decision decide(uint32_t srcIp,
                 int64_t nowSteady,
                 int64_t lastFreshEvictionMs,
                 const HeldPath& held);
+
+/**
+ * @brief Whether a path may cross the link @p edge from vertex @p from to vertex @p to of @p graph.
+ *
+ * Not when the link is known to be down (an operator disabled it, a failure was declared for it,
+ * or it was enabled and is no longer up; a link never seen up is not known to be down), or when a
+ * switch at either end is powered off: a power-off was commanded and confirmed (`adminPoweredOff`,
+ * served as `admin_state` "off"). Reachability (`isUp`) is not read: a missed probe must not
+ * empty a live path. Used by the walk below and by PathIndex for the held chains, so both end at
+ * the same elements.
+ */
+bool isUnusableForPath(const Graph& graph,
+                       std::size_t from,
+                       std::size_t to,
+                       const EdgeProperties& edge);
+
+/// Why a walk of the forwarding tables ended without reaching a host.
+enum class WalkFailureKind : uint8_t
+{
+    None,       ///< the walk did not fail
+    NoHostEdge, ///< no link leaves a host holding the source address
+    NoTable,    ///< no flow table was ever read for this switch
+    NoRule,     ///< the switch's table has no rule with an output port for this flow
+    NoEdge,     ///< the topology has no link at the switch port the rule sends on
+    PoweredOff, ///< the link just crossed has a powered-off switch at one end
+    KnownDown,  ///< the link just crossed is known to be down
+};
+
+/// The failure of one walk, as the path loop records it in its KeyedFailureLog.
+struct WalkFailure
+{
+    WalkFailureKind kind = WalkFailureKind::None;
+    /// The switch (dpid) or host (first address) the failure names: the powered-off switch for
+    /// PoweredOff, the link's near end for KnownDown, the switch for NoTable, NoRule and NoEdge,
+    /// the source address for NoHostEdge.
+    uint64_t node = 0;
+    /// The port the failure names: the near end's port of the link for KnownDown, the port the
+    /// rule sends on for NoEdge, otherwise 0.
+    uint32_t port = 0;
+    /// One key per failing element, so that one element failing many flows is reported once.
+    std::string key;
+    /// The kernel.log line.
+    std::string message;
+};
+
+/// The outcome of one walk.
+struct WalkResult
+{
+    /// The path as far as the walk got. The caller serves it only when @p ok.
+    Path path;
+    /// The walk reached a host: the destination (the path ends with it) or another host (the path
+    /// ends at the last switch, which is not a failure).
+    bool ok = true;
+    WalkFailure failure;
+    /// More than 100 hops: a forwarding loop. Not a WalkFailure: the caller warns on every pass.
+    bool loop = false;
+};
+
+/// The first output port a switch's table gives the flow being walked, or nothing (no table, no
+/// matching rule, or a rule with no output port).
+using Lookup = std::function<std::optional<uint32_t>(uint64_t dpid)>;
+/// Whether a flow table was ever read for a switch (Classifier::knowsSwitch).
+using KnowsSwitch = std::function<bool(uint64_t dpid)>;
+
+/**
+ * @brief Walks the forwarding tables for one flow over one copy of the graph. Pure: every input
+ *        is an argument, and nothing but @p snapshot is read for the topology.
+ *
+ * Starts on the first link, in the graph's edge order, whose source addresses hold the flow's
+ * source address (as TopologyAndFlowMonitor::findEdgeByHostIp), and after each switch takes the
+ * first link leaving it on the port its table gives (as findEdgeByDpidAndPort). At the top of
+ * every hop, the source host's link included and before anything else is read, the link just
+ * crossed is checked with isUnusableForPath: an unusable link ends the walk (PoweredOff, naming
+ * the powered-off end, the far end first; or KnownDown). Then a host ends the walk (the
+ * destination is appended when this host holds its address), or the switch is looked up.
+ *
+ * @param snapshot     One copy of the graph, taken once for the whole pass.
+ * @param key          The flow; its addresses are in network byte order, as the graph's.
+ * @param lookup       The first output port a switch's table gives this flow.
+ * @param knowsSwitch  Whether a table was read for a switch, to tell NoTable from NoRule.
+ */
+WalkResult walkComputedPath(const Graph& snapshot,
+                            const FlowKey& key,
+                            const Lookup& lookup,
+                            const KnowsSwitch& knowsSwitch);
+
+/// Whether a walk failure key names a powered-off switch or a link known to be down. The path
+/// loop logs those at INFO: they are the network's state, not a fault of the twin.
+bool isDeadElementKey(const std::string& key);
 
 /// The path a flow row shows as `path`: the held chain when the last pass observed or held one,
 /// the walk otherwise.

@@ -1363,12 +1363,16 @@ def inv_flow_paths_non_empty(data, ctx):
 
     # [Co-developed with claude code -- Adam] `computed_path` when the record has it: since that
     # field exists, `path` can be the links a flow was sampled on, which is non-empty even when the
-    # Classifier has no tables -- the very condition this invariant is here to catch.
+    # Classifier has no tables -- the very condition this invariant is here to catch. The kernel
+    # also leaves `computed_path` empty when the walk reaches a switch that is powered off or a link
+    # known to be down, so the message names both causes.
     bad = [f"{f['src_ip']}->{f['dst_ip']}" for f in checked if not computed_path_of(f)]
     if bad:
         shown = ", ".join(bad[:5]) + (f" (+{len(bad) - 5} more)" if len(bad) > 5 else "")
         return [f"{len(bad)} of {len(checked)} routable flow(s) with an empty path: {shown}"
-                " -- the Classifier has no flow-table data (check /stats/flow/<dpid>)"]
+                " -- the Classifier has no flow-table data (check /stats/flow/<dpid>), or the route"
+                " runs through a switch that is powered off or a link known to be down"
+                " (check /ndt/get_graph_data and kernel.log)"]
     return []
 
 

@@ -3338,6 +3338,12 @@ FlowLinkUsageCollector::calFlowPathByQueried()
             }
         }
 
+        // [Co-developed with claude code -- Adam]
+        // One copy of the graph for the whole pass, taken after the flow-table lock above is
+        // released and only when there is a flow to walk; every edge of every walk is found in it
+        // and read from it (walkComputedPath says why). It used to be one copy per flow.
+        const Graph snapshot = keys.empty() ? Graph{} : m_topologyAndFlowMonitor->getGraph();
+
         // Compute each path without holding m_flowInfoTableMutex
         for (const auto& flowKey : keys)
         {
@@ -3375,117 +3381,42 @@ FlowLinkUsageCollector::calFlowPathByQueried()
             }
             else
             {
-                auto edgeOpt = m_topologyAndFlowMonitor->findEdgeByHostIp(flowKey.srcIP);
-                if (!edgeOpt.has_value())
-                {
-                    ok = false;
-                    // Keyed on the source host only: every flow from an unknown host fails for
-                    // the same one reason, and keying on the 5-tuple would report each of them.
-                    walkFailures.record(
-                        "host-edge:" + utils::ipToString(flowKey.srcIP),
-                        fmt::format("no host edge for {}; flows from it cannot be traced "
-                                    "(first seen for {} to {} proto {})",
-                                    utils::ipToString(flowKey.srcIP),
-                                    utils::ipToString(flowKey.srcIP),
-                                    utils::ipToString(flowKey.dstIP),
-                                    flowKey.protocol));
-                }
-                else
-                {
-                    auto edge = *edgeOpt;
-
-                    auto graph = m_topologyAndFlowMonitor->getGraph();
-
-                    path.push_back(std::make_pair(flowKey.srcIP, graph[edge].dstInterface));
-
-                    int hop = 0;
-                    for (hop = 0; hop < 100; ++hop)
-                    {
-                        auto srcSw = boost::target(edge, graph);
-
-                        // Reached host vertex?
-                        if (graph[srcSw].dpid == 0)
-                        {
-                            auto it = std::find(graph[srcSw].ip.begin(),
-                                                graph[srcSw].ip.end(),
-                                                flowKey.dstIP);
-                            if (it != graph[srcSw].ip.end())
-                            {
-                                path.push_back(std::make_pair(flowKey.dstIP, 0));
-                            }
-                            break;
-                        }
-
-                        auto effect = m_classifier->lookup(graph[srcSw].dpid, fk);
+                // [Co-developed with claude code -- Adam]
+                // The walk itself is observed::walkComputedPath; the Classifier is asked through
+                // these two callbacks. A failure is reported once per element, as before; a
+                // powered-off switch or a link known to be down ends the walk too.
+                observed::WalkResult walk = observed::walkComputedPath(
+                    snapshot,
+                    flowKey,
+                    [this, &fk](uint64_t dpid) -> std::optional<uint32_t> {
+                        const auto effect = m_classifier->lookup(dpid, fk);
                         if (!effect || effect->outputPorts.empty())
                         {
-                            ok = false;
-                            // [Co-developed with claude code -- Adam]
-                            // This branch used to be silent, with the only diagnostic coming
-                            // from a WARN inside lookup() that fired at 1 kHz. Reported here
-                            // instead, once per distinct cause, and the two causes are worth
-                            // telling apart: a switch the control plane never gave us versus
-                            // one whose table has no matching rule.
-                            const uint64_t missDpid = graph[srcSw].dpid;
-                            if (!m_classifier->knowsSwitch(missDpid))
-                            {
-                                walkFailures.record(
-                                    fmt::format("no-table:{}", missDpid),
-                                    fmt::format("no flow table for dpid {}; the control plane has "
-                                                "not reported it, so paths through it stay empty",
-                                                missDpid));
-                            }
-                            else
-                            {
-                                walkFailures.record(
-                                    fmt::format("no-rule:{}", missDpid),
-                                    fmt::format("dpid {} has a flow table but no rule matches "
-                                                "this flow; paths through it stay empty",
-                                                missDpid));
-                            }
-                            break;
+                            return std::nullopt;
                         }
-
-                        uint32_t outPort = effect->outputPorts.front();
-
                         SPDLOG_LOGGER_DEBUG(Logger::instance(),
                                             "effect outputPorts.size(): {} outputPorts.front() {}",
                                             effect->outputPorts.size(),
-                                            outPort);
+                                            effect->outputPorts.front());
+                        return effect->outputPorts.front();
+                    },
+                    [this](uint64_t dpid) { return m_classifier->knowsSwitch(dpid); });
+                ok = walk.ok;
+                path = std::move(walk.path);
+                if (walk.failure.kind != observed::WalkFailureKind::None)
+                {
+                    walkFailures.record(walk.failure.key, walk.failure.message);
+                }
 
-                        path.push_back(std::make_pair(graph[srcSw].dpid, outPort));
-
-                        auto nextEdgeOpt = m_topologyAndFlowMonitor->findEdgeByDpidAndPort(
-                            std::make_pair(graph[srcSw].dpid, outPort));
-
-                        if (!nextEdgeOpt.has_value())
-                        {
-                            ok = false;
-                            // The key is the dpid:port itself, which is the whole diagnostic:
-                            // it says which link the topology file is missing.
-                            walkFailures.record(
-                                fmt::format("dpid-port:{}:{}", graph[srcSw].dpid, outPort),
-                                fmt::format("edge not found by dpid/port {}:{}; the topology file "
-                                            "has no link there, so paths through it stay empty",
-                                            graph[srcSw].dpid,
-                                            outPort));
-                            break;
-                        }
-
-                        edge = *nextEdgeOpt;
-                    }
-
-                    if (hop >= 100)
-                    {
-                        ok = false;
-                        // Kept as a direct WARN, not suppressed: this one is in the log check's
-                        // FORBID list because a forwarding loop is never acceptable, and it is
-                        // bounded at 100 iterations per flow rather than unbounded per pass.
-                        SPDLOG_LOGGER_WARN(Logger::instance(),
-                                           "Exceed 100 hop (potential loop) {} -> {}",
-                                           utils::ipToString(flowKey.srcIP),
-                                           utils::ipToString(flowKey.dstIP));
-                    }
+                if (walk.loop)
+                {
+                    // Kept as a direct WARN, not suppressed: this one is in the log check's
+                    // FORBID list because a forwarding loop is never acceptable, and it is
+                    // bounded at 100 iterations per flow rather than unbounded per pass.
+                    SPDLOG_LOGGER_WARN(Logger::instance(),
+                                       "Exceed 100 hop (potential loop) {} -> {}",
+                                       utils::ipToString(flowKey.srcIP),
+                                       utils::ipToString(flowKey.dstIP));
                 }
             }
 
@@ -3505,7 +3436,17 @@ FlowLinkUsageCollector::calFlowPathByQueried()
         const auto report = walkFailures.endPass();
         for (const auto& [key, message] : report.newFailures)
         {
-            SPDLOG_LOGGER_WARN(Logger::instance(), "{}", message);
+            // [Co-developed with claude code -- Adam] A powered-off switch or a link known to be
+            // down is the network's state, not a fault of the twin: INFO, so the log check does
+            // not need an entry for it.
+            if (observed::isDeadElementKey(key))
+            {
+                SPDLOG_LOGGER_INFO(Logger::instance(), "{}", message);
+            }
+            else
+            {
+                SPDLOG_LOGGER_WARN(Logger::instance(), "{}", message);
+            }
         }
         for (const auto& [key, passes] : report.recovered)
         {
