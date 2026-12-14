@@ -4,10 +4,11 @@
 #
 # [Co-developed with claude code -- Adam]
 #
-# Install (needs sudo, run once):
+# Install (needs sudo; again after you update the checkout), with its sudo grants and its config
+# file, from the checkout:
+#   sudo tools/test_workflow/ndtwin-lab-install
+# or by hand, as doc/2026-11-05_user-guide.md sections 3.1-3.3 describe:
 #   sudo install -o root -g root -m 755 tools/test_workflow/ndtwin-lab /usr/local/sbin/ndtwin-lab
-# then grant it to the account that runs ndt, as doc/2026-11-05_user-guide.md section 3.2
-# describes (it writes the sudoers file through visudo).
 #
 # Security shape: the script is root-owned, so a non-root write cannot change it (what it starts is
 # another matter, see below), and it takes fixed subcommands only, which replaces handing out
@@ -112,7 +113,8 @@ LAB_CONF=/etc/ndtwin-lab.conf
 # [Co-developed with claude code -- Adam]
 # Empty rather than removed: ndt keeps a copy of two of them (pinned against this file by
 # tests/shell/test_ndt_helper_apps_window.sh and test_ndt_ntg_mode.sh), and tests point them at
-# fixtures. The machine's real paths belong in the config file.
+# fixtures. The machine's real paths belong in the config file, which tools/test_workflow/
+# ndtwin-lab-install writes.
 LAB_DEFAULT_KERNEL_DIR=
 LAB_DEFAULT_NTG_PY=
 LAB_DEFAULT_ENERGY_DIR=
@@ -368,7 +370,8 @@ lab_need() {
     (( ${#missing[@]} == 0 )) && return 0
     (( ${#missing[@]} > 1 )) && is=are
     die "refusing $verb: ${missing[*]} $is not set (config in use: $LAB_CONF_SOURCE).
-  The helper has no built-in paths. Name each in $LAB_CONF as a KEY=/absolute/path line,
+  The helper has no built-in paths. Name each in $LAB_CONF as a KEY=/absolute/path line
+  (from the checkout, sudo tools/test_workflow/ndtwin-lab-install writes that file),
   then check what took effect with:  sudo ndtwin-lab config"
 }
 

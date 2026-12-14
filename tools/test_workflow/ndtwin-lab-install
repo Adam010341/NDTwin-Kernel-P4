@@ -1,0 +1,394 @@
+#!/usr/bin/env bash
+#
+# ndtwin-lab-install -- install the lab helper, its sudo grants and its config file in one command.
+#
+# [Co-developed with claude code -- Adam]
+#
+# Run from the checkout the lab should use, by an account that may use sudo:
+#
+#   sudo tools/test_workflow/ndtwin-lab-install [--user NAME] [--no-p4-power] [--ovs-power]
+#            [--link-faults] [--ntg-py PATH] [--ntg-dir PATH] [--energy-dir PATH] [--sim-dir PATH]
+#   sudo tools/test_workflow/ndtwin-lab-install --uninstall [--purge]
+#        tools/test_workflow/ndtwin-lab-install --print-sudoers [--user NAME] [--no-p4-power]
+#            [--ovs-power] [--link-faults]
+#
+# What it writes (doc/2026-11-05_user-guide.md section 3 describes each):
+#
+#   /usr/local/sbin/ndtwin-lab        root 0755  tools/test_workflow/ndtwin-lab
+#   /usr/local/sbin/ndtwin-p4-power   root 0755  tools/p4_power_helper.py, when the bmv2 binary that
+#                                                p4_proxy/mininet/bmv2_binary_override names is an
+#                                                executable (--no-p4-power leaves it out)
+#   /etc/ndtwin-lab.conf              root 0644  KERNEL_DIR = this checkout, and NTG_PY, NTG_DIR,
+#                                                ENERGY_DIR, SIM_DIR where they are known (below)
+#   /etc/sudoers.d/ndtwin-lab         root 0440  the grants: the helper and ovs-vsctl; the P4 power
+#                                                line with the power helper; the OVS power and
+#                                                link-fault lines with --ovs-power / --link-faults
+#
+# A path for the config file comes from its option; else from the config file already installed,
+# when the helper would accept that file; else from the place beside this checkout where the user
+# guide puts it (../Network-Traffic-Generator, ../ntg-venv/bin/python, ../Energy-Saving-App,
+# ../Simulation-Platform-Manager), when it is there; else it is left out and said so.
+#
+# 🔴 A sudoers file with a syntax error locks sudo, for the administrator too. So the grants are
+#    written to a temporary file beside the target (its name has a dot, which sudo's @includedir
+#    skips), checked with `visudo -cf`, and only then renamed over the target, which is atomic; an
+#    existing file is never edited in place. After the rename `visudo -c` checks the whole
+#    configuration, and if that fails the previous file is put back byte for byte. The previous
+#    file is kept as /etc/sudoers.d/ndtwin-lab.prev (inert: its name has a dot). A file whose
+#    content and mode are already right is left alone and reported `unchanged`, so a second run
+#    changes nothing.
+#
+# Exit status: 0 done; 1 refused or failed (what was written, and what was put back, is printed);
+# 2 usage.
+#
+# Test seam: NDTWIN_LAB_INSTALL_ROOT=<an existing directory> writes every file under that directory
+# instead of /, with no ownership change and no root needed; the paths inside the files stay the
+# real ones. tests/shell/test_ndtwin_lab_install.sh runs it that way with stand-ins for visudo.
+
+set -euo pipefail
+
+# Directories this creates must not be group- or other-writable: the helper refuses a config file
+# in such a directory, whatever umask the caller's shell had.
+umask 022
+
+INST_SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+INST_CHECKOUT="$(cd "$(dirname "$INST_SELF")/../.." && pwd -P)"
+INST_HELPER_SRC="$INST_CHECKOUT/tools/test_workflow/ndtwin-lab"
+INST_POWER_SRC="$INST_CHECKOUT/tools/p4_power_helper.py"
+INST_OVERRIDE="$INST_CHECKOUT/p4_proxy/mininet/bmv2_binary_override"
+
+# The real paths: what the files name, and what the output prints.
+INST_HELPER=/usr/local/sbin/ndtwin-lab
+INST_POWER=/usr/local/sbin/ndtwin-p4-power
+INST_CONF=/etc/ndtwin-lab.conf
+INST_SUDOERS=/etc/sudoers.d/ndtwin-lab
+INST_SUDOERS_HEADER="# $INST_SUDOERS -- written by tools/test_workflow/ndtwin-lab-install; run it again instead of editing this file"
+INST_CONF_HEADER="# $INST_CONF -- written by tools/test_workflow/ndtwin-lab-install; run it again, or edit it as root"
+
+# The helper's own parser decides what a config file may say, so a file this writes is one the
+# helper accepts. Sourcing the helper defines its functions and returns before its root guard and
+# its dispatch (it does that for its tests too); the values it loads on the way are cleared before
+# each use (clear_keys). Sourced first, so the functions below replace its `die`.
+[[ -f "$INST_HELPER_SRC" ]] || { printf 'ndtwin-lab-install: no %s in this checkout; nothing was written\n' "$INST_HELPER_SRC" >&2; exit 1; }
+# shellcheck source=/dev/null
+source "$INST_HELPER_SRC"
+set -euo pipefail
+
+say()  { printf '%s\n' "$*"; }
+die()  { printf 'ndtwin-lab-install: %s\n' "$*" >&2; exit 1; }
+usage() {
+    cat >&2 <<'USAGE'
+usage: sudo tools/test_workflow/ndtwin-lab-install [--user NAME] [--no-p4-power] [--ovs-power]
+                [--link-faults] [--ntg-py PATH] [--ntg-dir PATH] [--energy-dir PATH] [--sim-dir PATH]
+       sudo tools/test_workflow/ndtwin-lab-install --uninstall [--purge]
+            tools/test_workflow/ndtwin-lab-install --print-sudoers [--user NAME] [--no-p4-power]
+                [--ovs-power] [--link-faults]
+USAGE
+    exit 2
+}
+
+# --- arguments ----------------------------------------------------------------------------------
+MODE=install; OPT_USER=""; P4_POWER=yes; OVS_POWER=no; LINK_FAULTS=no; PURGE=no
+declare -A OPT_PATH=()
+while (( $# > 0 )); do
+    case "$1" in
+        --user)          (( $# >= 2 )) || usage; OPT_USER="$2"; shift ;;
+        --no-p4-power)   P4_POWER=no ;;
+        --ovs-power)     OVS_POWER=yes ;;
+        --link-faults)   LINK_FAULTS=yes ;;
+        --ntg-py)        (( $# >= 2 )) || usage; OPT_PATH[NTG_PY]="$2"; shift ;;
+        --ntg-dir)       (( $# >= 2 )) || usage; OPT_PATH[NTG_DIR]="$2"; shift ;;
+        --energy-dir)    (( $# >= 2 )) || usage; OPT_PATH[ENERGY_DIR]="$2"; shift ;;
+        --sim-dir)       (( $# >= 2 )) || usage; OPT_PATH[SIM_DIR]="$2"; shift ;;
+        --uninstall)     MODE=uninstall ;;
+        --purge)         PURGE=yes ;;
+        --print-sudoers) MODE=print ;;
+        -h|--help)       usage ;;
+        *)               printf 'ndtwin-lab-install: unknown argument: %s\n' "$1" >&2; usage ;;
+    esac
+    shift
+done
+[[ "$PURGE" == no || "$MODE" == uninstall ]] || { printf 'ndtwin-lab-install: --purge goes with --uninstall\n' >&2; usage; }
+
+# --- where it writes ----------------------------------------------------------------------------
+INST_ROOT="${NDTWIN_LAB_INSTALL_ROOT:-}"
+if [[ -n "$INST_ROOT" ]]; then
+    [[ "$INST_ROOT" == /* && -d "$INST_ROOT" && "$INST_ROOT" != / ]] ||
+        die "NDTWIN_LAB_INSTALL_ROOT must be an existing directory other than / (got '$INST_ROOT'); unset it to install for real"
+    INST_ROOT="${INST_ROOT%/}"
+    INST_UID="$(id -u)"; INST_GID="$(id -g)"; INST_OWNER=()
+else
+    INST_UID=0; INST_GID=0; INST_OWNER=(-o root -g root)
+fi
+dest() { printf '%s%s' "$INST_ROOT" "$1"; }
+
+need_root() {
+    [[ -n "$INST_ROOT" || "${EUID:-$(id -u)}" -eq 0 ]] ||
+        die "must be run as root: sudo tools/test_workflow/ndtwin-lab-install; nothing was written"
+}
+
+# --- the account the grants are for -------------------------------------------------------------
+resolve_user() {
+    local u="${OPT_USER:-${SUDO_USER:-}}" ent
+    if [[ -z "$u" && "$MODE" == print && "${EUID:-$(id -u)}" -ne 0 ]]; then u="$(id -un)"; fi
+    [[ -n "$u" ]] || die "no account to grant to: run it with sudo from the account that runs ndt, or name it with --user <name>"
+    [[ "$u" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || die "refusing account name '$u': it is not a plain user name"
+    ent="$(getent passwd "$u" || true)"
+    [[ -n "$ent" ]] || die "no account named '$u' on this machine"
+    [[ "$(cut -d: -f3 <<<"$ent")" != 0 ]] || die "refusing '$u': it is root (uid 0), which needs no grant; name the account that runs ndt with --user <name>"
+    INST_USER="$u"
+}
+
+# --- what the grants name -----------------------------------------------------------------------
+# which <program> <fallback> -- the path sudo will find, else the guide's path for it.
+which_or() { local p; p="$(command -v "$1" 2>/dev/null || true)"; [[ "$p" == /* ]] && printf '%s' "$p" || printf '%s' "$2"; }
+
+# The bmv2 binary the override names: its first line that is not blank or a comment.
+bmv2_binary() {
+    local line
+    [[ -f "$INST_OVERRIDE" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%%$'\r'}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        printf '%s' "$line"; return 0
+    done < "$INST_OVERRIDE"
+    return 1
+}
+
+# decide_p4 -- sets P4_INCLUDED (yes/no) and P4_WHY.
+decide_p4() {
+    local bin=""
+    P4_INCLUDED=no
+    if [[ "$P4_POWER" == no ]]; then P4_WHY="not included (--no-p4-power)"; return; fi
+    bin="$(bmv2_binary || true)"
+    if [[ "$bin" == /* && -f "$bin" && -x "$bin" ]]; then
+        P4_INCLUDED=yes; P4_WHY="included ($bin is an executable; --no-p4-power leaves it out)"
+    else
+        P4_WHY="not included (p4_proxy/mininet/bmv2_binary_override names ${bin:-nothing}, which is not an executable)"
+    fi
+}
+
+sudoers_block() {
+    local u="$INST_USER" ifc tc
+    say "$INST_SUDOERS_HEADER"
+    say "$u ALL=(root) NOPASSWD: $INST_HELPER"
+    say "$u ALL=(root) NOPASSWD: $(which_or ovs-vsctl /usr/bin/ovs-vsctl)"
+    if [[ "$P4_INCLUDED" == yes ]]; then
+        say "# P4 power control only"
+        say "$u ALL=(root) NOPASSWD: $INST_POWER"
+    fi
+    if [[ "$OVS_POWER" == yes ]]; then
+        ifc="$(which_or ifconfig /usr/sbin/ifconfig)"
+        say "# OVS power control only"
+        say "$u ALL=(root) NOPASSWD: $ifc s[0-9]*-eth[0-9]* up, $ifc s[0-9]*-eth[0-9]* down, $ifc s[0-9]* * up"
+    fi
+    if [[ "$LINK_FAULTS" == yes ]]; then
+        tc="$(which_or tc /usr/sbin/tc)"
+        say "# link-fault API only"
+        say "$u ALL=(root) NOPASSWD: $tc qdisc show dev s[0-9]*-eth[0-9]*, $tc qdisc add dev s[0-9]*-eth[0-9]* root netem *, $tc qdisc add dev s[0-9]*-eth[0-9]* parent * netem *, $tc qdisc del dev s[0-9]*-eth[0-9]* root, $tc qdisc del dev s[0-9]*-eth[0-9]* parent *"
+    fi
+}
+
+# --- the config file ----------------------------------------------------------------------------
+INST_KEYS=(KERNEL_DIR NTG_PY NTG_DIR ENERGY_DIR SIM_DIR)
+
+clear_keys() { local k; for k in "${INST_KEYS[@]}"; do printf -v "$k" '%s' ""; done; LAB_CONF_ERROR=""; }
+
+# conf_trusted <file> -- what the helper's trust check asks, with this run's owner (root, or the
+# test's own uid under the test seam): directory and file owned by it and not group- or
+# other-writable, and the file a regular file, not a symlink.
+conf_trusted() {
+    local f="$1" d p
+    d="$(dirname "$f")"
+    [[ -f "$f" && ! -L "$f" ]] || return 1
+    for p in "$d" "$f"; do
+        [[ "$(stat -c '%u' "$p")" == "$INST_UID" ]] || return 1
+        (( (0$(stat -c '%a' "$p") & 0022) == 0 )) || return 1
+    done
+}
+
+# old_values -- fills OLD[] from the installed config file, when the helper would use it.
+declare -A OLD=()
+OLD_NOTE=""
+old_values() {
+    local f k; f="$(dest "$INST_CONF")"
+    [[ -e "$f" || -L "$f" ]] || return 0
+    if ! conf_trusted "$f"; then
+        OLD_NOTE="the installed $INST_CONF is not one the helper uses (owner, mode or a symlink), so none of its values are kept"
+        return 0
+    fi
+    if ! ( clear_keys; lab_config_parse "$f" >/dev/null 2>&1 ); then
+        OLD_NOTE="the installed $INST_CONF is refused by the helper's parser, so none of its values are kept"
+        return 0
+    fi
+    clear_keys; lab_config_parse "$f" >/dev/null 2>&1 || true
+    for k in "${INST_KEYS[@]}"; do OLD[$k]="${!k}"; done
+    clear_keys
+}
+
+# beside <key> -- the place beside this checkout where the user guide puts it, when it is there.
+beside() {
+    local up; up="$(dirname "$INST_CHECKOUT")"
+    case "$1" in
+        NTG_DIR)    [[ -f "$up/Network-Traffic-Generator/network_traffic_generator.py" ]] && printf '%s' "$up/Network-Traffic-Generator" ;;
+        NTG_PY)     [[ -f "$up/ntg-venv/bin/python" && -x "$up/ntg-venv/bin/python" ]] && printf '%s' "$up/ntg-venv/bin/python" ;;
+        ENERGY_DIR) [[ -x "$up/Energy-Saving-App/energy_saving_app" ]] && printf '%s' "$up/Energy-Saving-App" ;;
+        SIM_DIR)    [[ -x "$up/Simulation-Platform-Manager/simulation_platform_manager" ]] && printf '%s' "$up/Simulation-Platform-Manager" ;;
+    esac
+    return 0
+}
+
+# decide_conf -- sets VAL[] and FROM[] for every key.
+declare -A VAL=() FROM=()
+decide_conf() {
+    local k v
+    VAL[KERNEL_DIR]="$INST_CHECKOUT"; FROM[KERNEL_DIR]="this checkout"
+    for k in NTG_PY NTG_DIR ENERGY_DIR SIM_DIR; do
+        if [[ -n "${OPT_PATH[$k]:-}" ]]; then VAL[$k]="${OPT_PATH[$k]}"; FROM[$k]="option"
+        elif [[ -n "${OLD[$k]:-}" ]]; then VAL[$k]="${OLD[$k]}"; FROM[$k]="kept from the installed file"
+        elif v="$(beside "$k")" && [[ -n "$v" ]]; then VAL[$k]="$v"; FROM[$k]="found beside the checkout"
+        else VAL[$k]=""; FROM[$k]=""
+        fi
+    done
+}
+
+conf_text() {
+    local k
+    say "$INST_CONF_HEADER"
+    for k in "${INST_KEYS[@]}"; do [[ -n "${VAL[$k]}" ]] && say "$k=${VAL[$k]}"; done
+    return 0
+}
+
+# --- writing one file ---------------------------------------------------------------------------
+# put <candidate> <real path> <mode> <keep-prev yes|no> [validator] -- sets PUT to what happened.
+# The only validator is visudo_file, and the refusal below names it as what the user would type.
+PUT=""
+put() {
+    local src="$1" real="$2" mode="$3" keep="$4" check="${5:-}" target tmp out
+    target="$(dest "$real")"
+    if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$src" "$target" &&
+       [[ "$(stat -c '%a %u %g' "$target")" == "$mode $INST_UID $INST_GID" ]]; then
+        PUT=unchanged; return 0
+    fi
+    mkdir -p "$(dirname "$target")"
+    tmp="$(dirname "$target")/.$(basename "$target").new.$$"
+    rm -f "$tmp"
+    install "${INST_OWNER[@]}" -m "$mode" "$src" "$tmp"
+    if [[ -n "$check" ]] && ! out="$("$check" "$tmp" 2>&1)"; then
+        rm -f "$tmp"
+        die "the new $real failed visudo -cf, so it was not installed and the installed one is as it was:
+$out"
+    fi
+    PUT=installed
+    if [[ -e "$target" || -L "$target" ]]; then
+        if [[ "$keep" == yes ]]; then
+            cp -p --no-dereference "$target" "$tmp.prev"
+            mv -f "$tmp.prev" "$target.prev"
+            PUT="installed (previous kept as $real.prev)"
+        fi
+    fi
+    mv -f "$tmp" "$target"
+}
+
+visudo_file() { visudo -cf "$1"; }
+
+# After the rename: the whole configuration must still parse, or the previous file goes back.
+visudo_whole() {
+    local out had_prev="$1" target; target="$(dest "$INST_SUDOERS")"
+    if out="$(visudo -c 2>&1)"; then
+        grep -qF "$INST_SUDOERS" <<<"$out" ||
+            say "  warning: visudo -c did not list $INST_SUDOERS, so sudo may not read it (is there an @includedir /etc/sudoers.d line in /etc/sudoers?)"
+        return 0
+    fi
+    if [[ "$had_prev" == yes ]]; then
+        cp -p "$target.prev" "$target.restore.$$"
+        mv -f "$target.restore.$$" "$target"
+        die "visudo -c found the whole sudo configuration broken after the install; the previous $INST_SUDOERS is back:
+$out"
+    fi
+    rm -f "$target"
+    die "visudo -c found the whole sudo configuration broken after the install; $INST_SUDOERS was removed again:
+$out"
+}
+
+# --- the three modes ----------------------------------------------------------------------------
+if [[ "$MODE" == print ]]; then
+    resolve_user; decide_p4; sudoers_block; exit 0
+fi
+
+need_root
+
+if [[ "$MODE" == uninstall ]]; then
+    s="$(dest "$INST_SUDOERS")"
+    if [[ -e "$s" ]] && [[ "$(head -n 1 "$s")" != "$INST_SUDOERS_HEADER" ]]; then
+        die "refusing to remove $INST_SUDOERS: this installer did not write it (its first line is not the installer's), so nothing was removed. Remove it yourself with: sudo rm $INST_SUDOERS"
+    fi
+    say "ndtwin-lab-install: uninstalling${INST_ROOT:+ under $INST_ROOT (NDTWIN_LAB_INSTALL_ROOT)}"
+    list=("$INST_SUDOERS" "$INST_SUDOERS.prev" "$INST_POWER" "$INST_HELPER")
+    [[ "$PURGE" == yes ]] && list+=("$INST_CONF" "$INST_CONF.prev")
+    for f in "${list[@]}"; do
+        if [[ -e "$(dest "$f")" || -L "$(dest "$f")" ]]; then rm -f "$(dest "$f")"; printf '  %-34s removed\n' "$f"
+        else printf '  %-34s absent\n' "$f"; fi
+    done
+    [[ "$PURGE" == yes ]] || say "  $INST_CONF is kept (--purge removes it too)"
+    say "ndtwin-lab-install: done"
+    exit 0
+fi
+
+resolve_user
+command -v visudo >/dev/null 2>&1 || die "visudo was not found on root's PATH, so the grants cannot be checked; nothing was written"
+decide_p4
+[[ "$P4_INCLUDED" == no || -f "$INST_POWER_SRC" ]] || die "no $INST_POWER_SRC in this checkout; nothing was written"
+old_values
+decide_conf
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+conf_text > "$WORK/conf"
+sudoers_block > "$WORK/sudoers"
+# The candidate config must be one the helper accepts, before anything is written.
+if ! ( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1 ); then
+    reason="$( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1; printf '%s' "$LAB_CONF_ERROR" )"
+    die "the helper would refuse this config file, so nothing was written: ${reason//$WORK\/conf/the new $INST_CONF}"
+fi
+
+say "ndtwin-lab-install: for user $INST_USER, from $INST_CHECKOUT${INST_ROOT:+ (written under $INST_ROOT: NDTWIN_LAB_INSTALL_ROOT)}"
+say "  P4 power control: $P4_WHY"
+
+put "$INST_HELPER_SRC" "$INST_HELPER" 755 no
+printf '  %-34s %s  sha256 %.8s\n' "$INST_HELPER" "$PUT" "$(sha256sum "$INST_HELPER_SRC")"
+if [[ "$P4_INCLUDED" == yes ]]; then
+    put "$INST_POWER_SRC" "$INST_POWER" 755 no
+    printf '  %-34s %s  sha256 %.8s\n' "$INST_POWER" "$PUT" "$(sha256sum "$INST_POWER_SRC")"
+elif [[ -e "$(dest "$INST_POWER")" ]]; then
+    printf '  %-34s %s\n' "$INST_POWER" "left as it is; the new grants do not name it"
+fi
+
+put "$WORK/conf" "$INST_CONF" 644 yes
+printf '  %-34s %s\n' "$INST_CONF" "$PUT"
+[[ -z "$OLD_NOTE" ]] || say "    note: $OLD_NOTE"
+for k in "${INST_KEYS[@]}"; do
+    if [[ -n "${VAL[$k]}" ]]; then printf '    %s=%s  (%s)\n' "$k" "${VAL[$k]}" "${FROM[$k]}"
+    else
+        case "$k" in
+            NTG_PY)     printf '    NTG_PY not set: no topology starts without it; give --ntg-py <python>\n' ;;
+            NTG_DIR)    printf '    NTG_DIR not set: the P4 topology does not start without it; give --ntg-dir <dir>\n' ;;
+            ENERGY_DIR) printf '    ENERGY_DIR not set: energy-start refuses; give --energy-dir <dir> to use it\n' ;;
+            SIM_DIR)    printf '    SIM_DIR not set: sim-start refuses; give --sim-dir <dir> to use it\n' ;;
+        esac
+    fi
+done
+[[ -z "${VAL[NTG_PY]}" || -x "${VAL[NTG_PY]}" ]] || say "    warning: NTG_PY=${VAL[NTG_PY]} is not an executable"
+[[ -z "${VAL[NTG_DIR]}" || -f "${VAL[NTG_DIR]}/network_traffic_generator.py" ]] ||
+    say "    warning: NTG_DIR=${VAL[NTG_DIR]} is not a Network-Traffic-Generator checkout; topo-start will refuse it"
+
+had_prev=no; [[ -e "$(dest "$INST_SUDOERS")" ]] && had_prev=yes
+put "$WORK/sudoers" "$INST_SUDOERS" 440 yes visudo_file
+if [[ "$PUT" == unchanged ]]; then
+    printf '  %-34s %s\n' "$INST_SUDOERS" "unchanged"
+else
+    visudo_whole "$had_prev"
+    printf '  %-34s %s, visudo: parsed OK\n' "$INST_SUDOERS" "$PUT"
+fi
+sed -n '2,$p' "$WORK/sudoers" | sed 's/^/    /'
+say "ndtwin-lab-install: done. Check it with 'sudo ndtwin-lab config' and, as $INST_USER, 'ndt status' (its sudo grants row)"

@@ -248,6 +248,12 @@ write_case need-names-no-key "  and it names the key" <<'PAIR'
     die "refusing $verb: a path is not set (config in use: $LAB_CONF_SOURCE).
 PAIR
 
+CASES+=(need-forgets-the-installer)
+write_case need-forgets-the-installer "  and names the installer that writes the file" <<'PAIR'
+  (from the checkout, sudo tools/test_workflow/ndtwin-lab-install writes that file),
+@@@TO@@@
+PAIR
+
 CASES+=(p4-launch-does-not-ask)
 write_case p4-launch-does-not-ask "topo-start with no KERNEL_DIR is refused, nothing launched" <<'PAIR'
     lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR

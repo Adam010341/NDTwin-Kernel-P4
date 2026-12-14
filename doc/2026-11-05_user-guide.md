@@ -133,9 +133,9 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    Then name `/home/<user>/ntg-venv/bin/python` as `NTG_PY` in `/etc/ndtwin-lab.conf` (3.3). An
    interpreter without `nornir` stops the P4 bring-up with `this interpreter has no 'nornir'`.
 
-Then do 3.1 (install the helper), 3.2 (the two sudo grants) and 3.3 (the config file naming this
-checkout) before the first `ndt up`. Without 3.3 it refuses on both planes; without the helper or
-its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What the `ovs-vsctl` grant guards
+Then run the installer of 3.1 before the first `ndt up`: one command installs the helper (3.1), its
+sudo grants (3.2) and the config file naming this checkout (3.3). Without 3.3 it refuses on both
+planes; without the helper or its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What the `ovs-vsctl` grant guards
 is in the table of 3.2.
 
 ### Building bmv2 for realistic throughput
@@ -203,6 +203,27 @@ namespace and nothing else of the host (not its mount namespace, no `mnexec`), s
 `mnexec` grant; one call is at most 600 s of ping. Install it from the checkout, once, and again after you update the checkout:
 
 ```bash
+sudo tools/test_workflow/ndtwin-lab-install
+```
+
+That one command installs the helper as `/usr/local/sbin/ndtwin-lab`, writes the sudo grants of 3.2
+to `/etc/sudoers.d/ndtwin-lab` for the account that ran `sudo` (`--user <name>` names another), and
+writes the config file of 3.3. When the bmv2 binary that `p4_proxy/mininet/bmv2_binary_override`
+names is an executable, it also installs the P4 power helper and its grant ("P4 power control" in
+3.2); `--no-p4-power` leaves them out. `--ovs-power` and `--link-faults` add the optional lines of
+3.2. It checks the grants with `visudo -cf` before it installs them, never edits the file in place,
+and puts the previous file back if `visudo -c` then finds the whole sudo configuration broken; the
+previous files are kept as `/etc/sudoers.d/ndtwin-lab.prev` and `/etc/ndtwin-lab.conf.prev`. It
+prints each file with `installed` or `unchanged`, and run again with nothing changed it changes
+nothing. Check the result with `sudo ndtwin-lab config` and `ndt status` (its `sudo grants` row).
+`tools/test_workflow/ndtwin-lab-install --print-sudoers` prints the grants it would write, without
+root; `sudo tools/test_workflow/ndtwin-lab-install --uninstall` removes the helper, the power helper
+and the grants (`--purge` also the config file). Not yet verified on a live machine: the installer
+has been run only by its tests, into a scratch directory with a stand-in for `visudo`.
+
+To install the helper alone, by hand:
+
+```bash
 sudo install -o root -g root -m 755 tools/test_workflow/ndtwin-lab /usr/local/sbin/ndtwin-lab
 ```
 
@@ -235,7 +256,11 @@ Grant only what you use. The default file below holds the two `ndt` grants. Add 
 that follow it only for the feature they name; they are scoped to what the kernel actually runs, so
 do not widen them to the bare programs.
 
-Write the rule file somewhere safe, let `visudo` check it, and only then install it, so that a typo
+The installer of 3.1 writes this file, with the P4 power line when P4 power control is included and
+the OVS power and link-fault lines when asked (`--ovs-power`, `--link-faults`), naming each program at
+the path sudo finds it. It rewrites `/etc/sudoers.d/ndtwin-lab` whole each time, so put lines of your
+own in a file of your own under `/etc/sudoers.d/`, checked the same way. To write the file by hand
+instead, write it somewhere safe, let `visudo` check it, and only then install it, so that a typo
 cannot lock sudo:
 
 ```bash
@@ -276,8 +301,9 @@ P4 power control. Every power-off of a bmv2 switch, and every power-on of one th
 through the API (§8 of the [API document](2026-01-02_ndt_api.md)) or the Python client's
 `power_off` and `power_on`, makes the kernel run
 `sudo -n /usr/local/sbin/ndtwin-p4-power off|on <switch>`. That program is a root-owned
-copy of `tools/p4_power_helper.py`; nothing installs it for you. Install it once, and again when
-that file changes in a checkout you update:
+copy of `tools/p4_power_helper.py`. The installer of 3.1 installs it and its grant when the bmv2
+binary that `p4_proxy/mininet/bmv2_binary_override` names is an executable (it says which path it
+found); run it again when that file changes in a checkout you update. By hand, install it with
 
 ```bash
 sudo install -o root -g root -m 755 tools/p4_power_helper.py /usr/local/sbin/ndtwin-p4-power
@@ -365,11 +391,18 @@ machine, to a user who may be root there.
 
 ### 3.3 The helper's config file `/etc/ndtwin-lab.conf`
 
-Write this file before the first `ndt up`. The helper has no built-in paths, so `ndt up` refuses
-until the file names your checkout (`KERNEL_DIR`), and the topology does not start until it names
-NTG's interpreter (`NTG_PY`, both planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`). The
-helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR`
-from it too, as your user, under the same trust rules, so keep it mode 644:
+This file must exist before the first `ndt up`. The helper has no built-in paths, so `ndt up`
+refuses until the file names your checkout (`KERNEL_DIR`), and the topology does not start until it
+names NTG's interpreter (`NTG_PY`, both planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`).
+The helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR`
+from it too, as your user, under the same trust rules, so keep it mode 644.
+
+The installer of 3.1 writes it: `KERNEL_DIR` is the checkout you ran it from, and each other key
+comes from its option (`--ntg-py`, `--ntg-dir`, `--energy-dir`, `--sim-dir`), else from the file
+already installed when the helper would use that file, else from the place beside the checkout where
+this guide puts it (`../ntg-venv/bin/python`, `../Network-Traffic-Generator`, `../Energy-Saving-App`,
+`../Simulation-Platform-Manager`) when it is there. It prints each key with where it came from, and a
+key it could not fill as `not set`, with the option that sets it. To write the file by hand:
 
 ```bash
 sudo install -o root -g root -m 644 /dev/stdin /etc/ndtwin-lab.conf <<'EOF'
