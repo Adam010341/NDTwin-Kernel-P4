@@ -300,12 +300,16 @@ check "  and does not block anything"            0 "$(rc_of lab_conf_gate topo-s
 
 echo "the environment still does not get a vote"
 
+# [Co-developed with claude code -- Adam] Read from a copy of the helper whose LAB_CONF names a file
+# that does not exist: a trusted /etc/ndtwin-lab.conf that sets KERNEL_DIR would otherwise overwrite
+# the exported value and keep this green whatever the helper did with the environment. With no
+# config file and no built-in tree, the only right answer is an empty KERNEL_DIR.
+NOCONF_LAB="$TMPROOT/ndtwin-lab.noconf"
+sed 's|^LAB_CONF=/etc/ndtwin-lab.conf$|LAB_CONF=/nonexistent/NDT-TEST-FIXTURE/ndtwin-lab.conf|' "$LAB" > "$NOCONF_LAB"
+check "  (the copy reads a config path that does not exist)" 1 "$(grep -c '^LAB_CONF=/nonexistent/NDT-TEST-FIXTURE/ndtwin-lab.conf$' "$NOCONF_LAB")"
+envout_copy="$(KERNEL_DIR=/tmp/attacker bash -c 'source "$1" >/dev/null 2>&1; echo "$KERNEL_DIR"' _ "$NOCONF_LAB")"
+check "an exported KERNEL_DIR is ignored"        "" "$envout_copy"
 envout="$(KERNEL_DIR=/tmp/attacker LAB_CONF=/tmp/attacker.conf bash -c 'source "$1" >/dev/null 2>&1; echo "$KERNEL_DIR|$LAB_CONF"' _ "$LAB")"
-# [Co-developed with claude code -- Adam] Compared with the same reading taken without the export,
-# not with a path written here: the answer without it is this machine's (its config file, or no
-# tree at all), and the export must not change it.
-noenv="$(env -u KERNEL_DIR -u LAB_CONF bash -c 'source "$1" >/dev/null 2>&1; echo "$KERNEL_DIR|$LAB_CONF"' _ "$LAB")"
-check "an exported KERNEL_DIR is ignored"        "$noenv" "$envout"
 check "  and the config path stays the fixed one" "/etc/ndtwin-lab.conf" "${envout#*|}"
 
 check "no 'source' of the config anywhere"       0 "$(grep -cE '^\s*(source|\.)\s+"?\$(conf|LAB_CONF)' "$LAB" || true)"

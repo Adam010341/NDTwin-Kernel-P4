@@ -469,11 +469,26 @@ m=$(mutant m38 "$NDT" \
 report "M38 (widening): an end before the start is accepted" "$m" \
        "🔴 a log older than the pidfile does not invert the window"
 
+# --- moving KERNEL_DIR keeps the config's other lines; a refused config points at its reason ------
+# [Co-developed with claude code -- Adam]
+m=$(mutant m43 "$NDT" \
+    '    err "  other lines (user guide 3.3)."' \
+    '    err "  other lines (user guide 3.3)."
+    err "    sudo install -o root -g root -m 644 /dev/stdin $LAB_CONF <<'"'"'EOF'"'"'"')
+report "M43: the two-trees refusal prints a command that overwrites the config file again" "$m" \
+       "  and prints no command that overwrites the config file"
+
+m=$(mutant m44 "$NDT" \
+    '        [[ "$LAB_KERNEL_DIR_SOURCE" != *REFUSED* ]] || LAB_KERNEL_DIR_SOURCE="${LAB_KERNEL_DIR_SOURCE%)}: '"'"'sudo ndtwin-lab config'"'"' says why)"' \
+    '        :')
+report "M44: a refused config does not point at its reason" "$m" \
+       "🔴 a refused config: the source says 'sudo ndtwin-lab config' says why"
+
 # --- no built-in tree (2026-12-14): "not set", never a blank "built-in default" ------------------
 # [Co-developed with claude code -- Adam]
 m=$(mutant m40 "$NDT" \
-    '    [[ -n "$LAB_DEFAULT_KERNEL_DIR" ]] || LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"' \
-    '    :')
+    '        LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"' \
+    '        :')
 report "M40: an empty default is still called the built-in default" "$m" \
        "  and it says KERNEL_DIR is not set"
 

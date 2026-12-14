@@ -200,6 +200,10 @@ has   "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set" "NTG_DIR not s
 has   "  and says how to set it"                    "Set NTG_DIR=<your NTG checkout> in " "$out"
 hasnt "  and has not 'built-in default'"            "built-in default" "$out"
 check "  rc 1, nothing read or edited"              "RC=1" "$(grep -m1 '^RC=' <<<"$out")"
+# [Co-developed with claude code -- Adam] A refused config (this user owns it): the reason comes first.
+printf 'NTG_DIR=%s\n' "$FIX/ntg" > "$FIX/conf/refused.conf"; chmod 644 "$FIX/conf/refused.conf"
+out="$(FX_CONF="$FIX/conf/refused.conf" inner 'LAB_DEFAULT_NTG_DIR=; cmd_ntg; echo RC=$?')"
+has   "🔴 a refused config: ndt ntg says 'sudo ndtwin-lab config' says why" "was REFUSED: 'sudo ndtwin-lab config' says why)" "$out"
 
 printf 'NTG_DIR=%s\n' "$FIX/ntg-gone" > "$FIX/conf/gone.conf"
 out="$(FX_TRUST=1 FX_CONF="$FIX/conf/gone.conf" inner 'cmd_ntg custom_command; echo RC=$?')"

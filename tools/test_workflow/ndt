@@ -1734,7 +1734,11 @@ lab_kernel_dir() {
     fi
     # [Co-developed with claude code -- Adam] The helper has no built-in tree (2026-12-14), so with
     # an empty default the answer is "not set", never "built-in default" beside an empty path.
-    [[ -n "$LAB_DEFAULT_KERNEL_DIR" ]] || LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"
+    # A refused file comes first: its reason, not a missing line, is what to fix.
+    if [[ -z "$LAB_DEFAULT_KERNEL_DIR" ]]; then
+        LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"
+        [[ "$LAB_KERNEL_DIR_SOURCE" != *REFUSED* ]] || LAB_KERNEL_DIR_SOURCE="${LAB_KERNEL_DIR_SOURCE%)}: 'sudo ndtwin-lab config' says why)"
+    fi
     printf '%s' "$LAB_DEFAULT_KERNEL_DIR"
 }
 
@@ -1773,7 +1777,10 @@ lab_ntg_dir() {
         fi
     fi
     # [Co-developed with claude code -- Adam] As lab_kernel_dir: no built-in NTG_DIR, so "not set".
-    [[ -n "$LAB_DEFAULT_NTG_DIR" ]] || LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"
+    if [[ -z "$LAB_DEFAULT_NTG_DIR" ]]; then
+        LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"
+        [[ "$LAB_NTG_DIR_SOURCE" != *REFUSED* ]] || LAB_NTG_DIR_SOURCE="${LAB_NTG_DIR_SOURCE%)}: 'sudo ndtwin-lab config' says why)"
+    fi
     printf '%s' "$LAB_DEFAULT_NTG_DIR"
 }
 
@@ -1781,8 +1788,8 @@ lab_ntg_dir() {
 #
 # [Co-developed with claude code -- Adam]
 # Measured 2026-09-10. `ndt` derives $REPO from its own location; $LAB is a
-# root-owned COPY whose KERNEL_DIR is a BUILT-IN CONSTANT (ndtwin-lab:98) and is deliberately
-# not readable from the environment -- root executes the bridge script, so letting the caller
+# root-owned COPY whose KERNEL_DIR comes from its root-only config file (no built-in value since
+# 2026-12-14) and is deliberately not readable from the environment -- root executes the bridge script, so letting the caller
 # choose the tree is the escalation that helper's header refuses to allow. Run `ndt` from a
 # worktree and the two are DIFFERENT TREES, and one `ndt up` then builds one stack out of two
 # checkouts: the fabric (ntg_bmv2_topo.py, testbed_topo.py, setting/*.json, the compiled
@@ -1841,12 +1848,9 @@ guard_lab_acts_in_this_tree() {
     err "  and that second path comes from: $src"
     err "  fabric would come from $lab, kernel/proxy from $repo; run ndt from $lab or point the lab at $repo"
     err "  KERNEL_DIR comes from the installed helper's config file and is NOT read from the"
-    err "  environment (ndtwin-lab's header says why: root runs the bridge script). The"
-    err "  supported way to move it is the install-time config file, and it is root's"
-    err "  decision, not this script's -- ndtwin-lab's own header gives the command:"
-    err "    sudo install -o root -g root -m 644 /dev/stdin $LAB_CONF <<'EOF'"
-    err "    KERNEL_DIR=$repo"
-    err "    EOF"
+    err "  environment (ndtwin-lab's header says why: root runs the bridge script). Moving it is"
+    err "  root's decision: change the KERNEL_DIR= line of $LAB_CONF, as root, and keep its"
+    err "  other lines (user guide 3.3)."
     err "  It names ONE tree, so two worktrees cannot both be live at the same time."
     err "  Refused before anything is built: on 09-10 this ran a whole fabric, proxy, kernel"
     err "  and 16256-path convergence first, and then said only that the host count differed."

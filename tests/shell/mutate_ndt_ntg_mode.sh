@@ -498,10 +498,17 @@ m=$(mutant n8 "$NDT" \
     '# lab_ntg_dir -- the NTG checkout `sudo ndtwin-lab` hands the P4 bridge (x). Sets LAB_NTG_DIR_SOURCE.')
 control "N8: a comment-only edit" "$m"
 
+# [Co-developed with claude code -- Adam] A refused config: ndt ntg points at its reason first.
+m=$(mutant n63 "$NDT" \
+    '        [[ "$LAB_NTG_DIR_SOURCE" != *REFUSED* ]] || LAB_NTG_DIR_SOURCE="${LAB_NTG_DIR_SOURCE%)}: '"'"'sudo ndtwin-lab config'"'"' says why)"' \
+    '        :')
+report "N63: a refused config does not point at its reason" "$m" \
+       "🔴 a refused config: ndt ntg says 'sudo ndtwin-lab config' says why"
+
 # [Co-developed with claude code -- Adam] No built-in NTG_DIR (2026-12-14): "not set" and how to set it.
 m=$(mutant n60 "$NDT" \
-    '    [[ -n "$LAB_DEFAULT_NTG_DIR" ]] || LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"' \
-    '    :')
+    '        LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"' \
+    '        :')
 report "N60: an empty NTG_DIR default is still called the built-in default" "$m" \
        "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set"
 
