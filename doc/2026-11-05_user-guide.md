@@ -320,8 +320,18 @@ also described; the line above it is what you need):
                     taught in:  ...
 ```
 
-With `--check`, a refused or untestable grant counts as a problem. Only the two `ndt` grants are
-tested; the kernel's own grants are not.
+When both grants are live the row reads `all 2 granted` and the two lines follow it all the same. The
+helper's line says what that grant amounts to: `sudo: lab        granted -- root-equivalent: ...`,
+naming the verbs that run as root (`topo-start`, `ovs-topo-start` and `ovs-topo-4host`, `topo-cmd`,
+`energy-start` and `sim-start`). When one of the two grants is live, `ndt status` also reads sudo's
+list of your rules (`sudo -n -l`); if that list holds a rule that runs `mnexec` as root without a
+password and names no arguments (the bare line at the end of this section), it adds a yellow line,
+`sudo: mnexec     granted with no limit on its arguments: root-equivalent, and ndt does not need it
+-- ...`, which says to remove that rule unless you run the maintainers' tools that need it. These two
+lines are not yet verified on a live fabric.
+
+With `--check`, a refused or untestable grant counts as a problem; the yellow `mnexec` line does not.
+Only the two `ndt` grants are tested; the kernel's own grants are not.
 
 Pings between hosts need no grant beyond the helper's. `ndt ping h1:h3 --for 60s` (4.12) starts them in
 the background and reads each stream's loss afterwards, and `ndt ping h1:10.0.0.2 --for 2s --wait` is

@@ -67,6 +67,14 @@ base="${1##*/}"
 # [Co-developed with claude code -- Adam] FAKE_SUDO_LOG: every call, as sudo would have been given it.
 [[ -n "${FAKE_SUDO_LOG:-}" ]] && printf '%s\n' "$*" >> "$FAKE_SUDO_LOG"
 [[ -n "${FAKE_SUDO_WARN:-}" ]] && printf '%s\n' "$FAKE_SUDO_WARN" >&2
+# [Co-developed with claude code -- Adam] `sudo -n -l`, sudo's list of this account's rules: printed as
+# FAKE_SUDO_LIST stages it (written in the form sudo 1.9 prints it, not captured from a machine);
+# FAKE_SUDO_LIST_DENY refuses the list in sudo's own wording. Nothing runs.
+if [[ "${1:-}" == -l ]]; then
+    [[ -n "${FAKE_SUDO_LIST_DENY:-}" ]] && { printf '%s\n' "sudo: a password is required" >&2; exit 1; }
+    printf '%s\n' "${FAKE_SUDO_LIST:-}"
+    exit 0
+fi
 # [Co-developed with claude code -- Adam] Only the ndtwin-lab that sits beside this fake may run. The table's own
 # probe names /usr/local/sbin/ndtwin-lab, and this fake runs whatever it does not refuse, so without this a
 # control case (or a mutant of the code under test) would run the helper installed on this machine as this user.
@@ -621,6 +629,114 @@ ndt_sudo_report() { echo "REPORT-SENTINEL"; return 1; };'
 out="$(in_ndt "$ST_STUBS cmd_status --check; echo rc=\$?")"
 has "cmd_status --check reads ndt_sudo_report"                    "REPORT-SENTINEL" "$out"
 has "a refused grant is a --check problem, not a cosmetic line"   "sudo grant"      "$out"
+
+echo "what the grants amount to: the helper's row, and an unrestricted mnexec rule in sudo's list"
+
+# [Co-developed with claude code -- Adam]
+# The real table, with the helper's paths pointed at the fake helper beside the fake sudo, so both rows
+# are granted here and no case asks this machine's helper anything. sudo's list of the account's rules
+# (`sudo -n -l`) is staged: the guide's default file (with its P4 power line), then that file with one
+# more rule. Yellow is made visible as <Y>...</Y>.
+T_TABLE="$(ndt_sudo_rows all | sed "s#/usr/local/sbin/ndtwin-lab#$BIN/ndtwin-lab#g")"; export T_TABLE
+LIST_HEAD='Matching Defaults entries for lab on lab-7:
+    env_reset, mail_badpass, secure_path=/usr/local/sbin\:/usr/local/bin\:/usr/sbin\:/usr/bin\:/sbin\:/bin\:/snap/bin, use_pty
+
+User lab may run the following commands on lab-7:'
+LIST_GUIDE="$LIST_HEAD
+    (root) NOPASSWD: /usr/local/sbin/ndtwin-lab
+    (root) NOPASSWD: /usr/bin/ovs-vsctl
+    (root) NOPASSWD: /usr/local/sbin/ndtwin-p4-power"
+LIST_BARE="$LIST_GUIDE
+    (root) NOPASSWD: /usr/bin/mnexec"
+LIST_REGEX="$LIST_GUIDE
+    (root) NOPASSWD: /usr/bin/mnexec ^-a [0-9]+ ping -c [0-9]+ [0-9]+[.][0-9]+[.][0-9]+[.][0-9]+\$
+    (root) NOPASSWD: /usr/bin/mnexec ^-a [0-9]+ ping -q -c [0-9]+ -i [0-9]+[.][0-9]+ [0-9]+[.][0-9]+[.][0-9]+[.][0-9]+\$"
+LIST_WRAPPED="$LIST_HEAD
+    (root) NOPASSWD: /usr/local/sbin/ndtwin-lab, /usr/bin/ovs-vsctl,
+        /usr/bin/mnexec"
+LIST_PASSWD="$LIST_HEAD
+    (root) NOPASSWD: /usr/local/sbin/ndtwin-lab, /usr/bin/ovs-vsctl, PASSWD: /usr/bin/mnexec"
+LIST_RUNAS="$LIST_GUIDE
+    (lab) NOPASSWD: /usr/bin/mnexec"
+LIST_ALL="$LIST_GUIDE
+    (ALL : ALL) NOPASSWD: /usr/bin/mnexec"
+GLOG="$UPFIX/grants.log"
+
+grants() {   # grants VAR=value... -> the report's lines, then "rc=N listed=M" (M = calls of sudo -n -l)
+    : >"$GLOG"
+    env FAKE_SUDO_LOG="$GLOG" "$@" bash -c 'source "$1" >/dev/null 2>&1; NDT_SUDO_TABLE="$T_TABLE"; Y="<Y>"; N="</Y>"
+        out="$(ndt_sudo_report)"; rc=$?; printf "%s\nrc=%s listed=%s\n" "$out" "$rc" "$(grep -c "^-l$" "$FAKE_SUDO_LOG")"' _ "$SURFACE"
+}
+yellow_of() { grep -c '^sudo: mnexec     <Y>' <<<"$1"; }
+
+# Assert the injection before the response to it: the fake must print the list it is given.
+inj="$(FAKE_SUDO_LIST="$LIST_BARE" sudo -n -l 2>&1)"
+[[ "$inj" == "$LIST_BARE" ]] \
+    && t_ok  "injection took effect: the fake sudo -n -l prints the list it is given" \
+    || t_bad "injection took effect: the fake sudo -n -l prints the list it is given" "[$inj]"
+
+out="$(grants FAKE_SUDO_LIST="$LIST_GUIDE")"
+has "granted: the helper's row says the grant is root-equivalent" \
+    "^sudo: lab        granted -- root-equivalent: " "$out"
+has "granted: the helper's row lists topo-cmd, whose console runs as root" \
+    "topo-cmd types into the topology's console, which runs as root" "$out"
+has "granted: the helper's row lists energy-start and sim-start, which run the apps as root" \
+    "energy-start and sim-start run the two apps as root" "$out"
+check "the guide's file and nothing else: no yellow line, and sudo's list was read" \
+      "yellow=0 rc=0 listed=1" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out")"
+hasnt "the guide's file: the ovs-vsctl row claims nothing it was not measured to be" "ovs-vsctl  granted --" "$out"
+
+out="$(grants FAKE_SUDO_LIST="$LIST_BARE")"
+has "an unrestricted mnexec rule: a yellow line that says it is root-equivalent and ndt does not need it" \
+    "^sudo: mnexec     <Y>granted with no limit on its arguments: root-equivalent, and ndt does not need it" "$out"
+has "an unrestricted mnexec rule: the line names the rule and where the guide says what to do" \
+    "remove the rule that names /usr/bin/mnexec (user guide 3.2)</Y>$" "$out"
+check "an unrestricted mnexec rule: the report still returns 0, so it is no problem for --check" \
+      "yellow=1 rc=0" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out" | cut -d' ' -f1)"
+
+check "the guide's optional mnexec lines, which name the arguments, are not shown as unrestricted" \
+      "yellow=0 listed=1" "yellow=$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_REGEX")") $(grants FAKE_SUDO_LIST="$LIST_REGEX" | tail -1 | cut -d' ' -f2)"
+check "a rule sudo wrapped over two lines, its tag set before the comma: still found" \
+      "1" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_WRAPPED")")"
+check "a rule for any user (ALL : ALL): found" \
+      "1" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_ALL")")"
+# controls: what is not that grant must not be called it
+check "control: a mnexec rule that asks for a password (PASSWD after NOPASSWD) is not shown" \
+      "0" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_PASSWD")")"
+check "control: a mnexec rule that runs as another user, not root, is not shown" \
+      "0" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_RUNAS")")"
+out="$(grants FAKE_SUDO_LIST="$LIST_BARE" FAKE_SUDO_LIST_DENY=1)"
+check "control: sudo refuses the list -- no yellow line, and the report's code is unchanged" \
+      "yellow=0 rc=0" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out" | cut -d' ' -f1)"
+out="$(grants FAKE_SUDO_LIST="$LIST_BARE" FAKE_SUDO_DENY='ndtwin-lab ovs-vsctl')"
+check "control: no row granted -- the list is not asked for" "rc=1 listed=0" "$(tail -1 <<<"$out")"
+hasnt "control: a refused helper's row claims nothing about what it amounts to" "root-equivalent: topo-start" "$out"
+
+# The same through `ndt status`: the helper's row under "all 2 granted", and the yellow line beside a
+# --check whose exit code and problems are those of the same machine without that rule.
+ST_REAL='
+host_count() { echo 4; }; topo_for_hosts() { echo /tmp/x.json; }; sample_rate() { echo 1; };
+rate_label() { echo r; }; bmv2_binary() { echo b; }; bmv2_count() { echo 0; };
+fabric_host_count() { echo 0; }; mn_count() { echo 0; }; topo_session() { return 1; };
+lab_session() { return 1; }; http_get_graph() { :; }; netem_count() { echo 0; };
+app_probe() { APP_STATE=stopped; }; claim_line() { :; }; stale_pipeline() { return 1; };
+port_open() { return 1; }; curl() { return 1; }; foreign_claim() { :; }; in_flight() { :; };
+NDT_SUDO_TABLE="$T_TABLE"; Y="<Y>"; N="</Y>";'
+status_of() {   # status_of <list> -> `ndt status --check`'s whole output, then RC=N
+    ( export FAKE_SUDO_LIST="$1" FAKE_SUDO_LOG="$GLOG"; : >"$GLOG"; in_ndt "$ST_REAL cmd_status --check; echo RC=\$?" )
+}
+s_guide="$(status_of "$LIST_GUIDE")"; s_listed="$(grep -c '^-l$' "$GLOG")"
+s_bare="$(status_of "$LIST_BARE")"
+lab_in_status="$(grep -m1 '^                 sudo: lab ' <<<"$s_guide" | sed 's/^                 //')"
+has "status, all granted: the helper's row is printed under 'all 2 granted' and says root-equivalent" \
+    "^                 sudo: lab        granted -- root-equivalent" "$(grep -A1 '^  sudo grants    all 2 granted$' <<<"$s_guide")"
+check "status, the guide's file only: no yellow line in the sudo block, and sudo's list was read" \
+      "yellow=0 listed=1" "yellow=$(grep -c 'sudo: mnexec' <<<"$s_guide") listed=$s_listed"
+check "status, the helper's row is the report's own line, word for word" \
+      "$(grep -m1 '^sudo: lab ' <<<"$(grants FAKE_SUDO_LIST="$LIST_GUIDE")")" "$lab_in_status"
+check "status --check, an unrestricted mnexec rule: the yellow line, and the same exit code and problems as without it" \
+      "yellow=1 $(grep -E '^RC=|^  - ' <<<"$s_guide" | paste -sd'|' -)" \
+      "yellow=$(grep -c '^                 sudo: mnexec     <Y>granted with no limit' <<<"$s_bare") $(grep -E '^RC=|^  - ' <<<"$s_bare" | paste -sd'|' -)"
 
 echo
 echo "Ran $((PASS+FAIL)) checks, $FAIL failed"

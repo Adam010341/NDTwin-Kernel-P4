@@ -360,6 +360,12 @@ repository.
   not that it will show none: `path` can still show the links a flow was sampled on (that it does
   on a fabric with no route role is not yet verified on a live fabric). The P4 app guide now says
   the same where it describes a table that is shaped like a route but does not bind. (#220)
+- `ndt status` prints the line of each sudo grant under `sudo grants` also when both are granted,
+  and the helper's line says that grant is root-equivalent and names the verbs that run as root. A
+  rule in sudo's list of the account's rules that runs `mnexec` as root without a password and names
+  no arguments gets a yellow line saying it is root-equivalent and not needed by `ndt`, with what to
+  do about it (user guide, section 3.2); it is not a problem for `--check`. Not yet verified on a
+  live fabric. (#N)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line

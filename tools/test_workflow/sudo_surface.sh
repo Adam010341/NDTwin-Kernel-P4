@@ -88,7 +88,7 @@
 
 # --- the table ---------------------------------------------------------------------
 #
-#   key|probe|target|taught_by|consequence
+#   key|probe|target|taught_by|consequence|amounts_to
 #
 # key          what a caller names when it wants a rule or an explanation.
 # probe        a HARMLESS command with the real shape, for reporting whether the grant is
@@ -101,8 +101,10 @@
 # taught_by    where the reader is told to grant it -- or NOWHERE, which is the finding.
 # consequence  what the CALLER answers when the grant is missing. This is the column the code
 #              did not have: every one of these refusals used to arrive as a plausible value.
+# amounts_to   optional: what the grant gives the account on a machine set up from the user guide,
+#              printed after "granted" on the row's line of the report. [Co-developed with claude code -- Adam]
 NDT_SUDO_TABLE="$(cat <<'TABLE'
-lab|/usr/local/sbin/ndtwin-lab status|/usr/local/sbin/ndtwin-lab|NDTwin User Manual > NDTwin Kernel > Operate an Emulated (Software) Network > Native-Linux Excution Environment, step 3, and doc/2026-11-05_user-guide.md section 3.2|lab_session() answers 2, "cannot tell", when `ndtwin-lab status` fails, so `ndt up p4` stops before it touches the fabric (rc 5), `ndt status` prints the topo session as unknown and lists it under --check, `ndt clean` and the rollback say they cannot tell and end non-zero, and `ndt down` still calls topo-stop and cleanup (the missing grant refuses those too, so it says they did not run), counts the unchecked session as part of what it tears down, ends non-zero and keeps the 'ndt up' record, and the forwarding check at the end of `ndt up` and `ndt ping` say they could not run
+lab|/usr/local/sbin/ndtwin-lab status|/usr/local/sbin/ndtwin-lab|NDTwin User Manual > NDTwin Kernel > Operate an Emulated (Software) Network > Native-Linux Excution Environment, step 3, and doc/2026-11-05_user-guide.md section 3.2|lab_session() answers 2, "cannot tell", when `ndtwin-lab status` fails, so `ndt up p4` stops before it touches the fabric (rc 5), `ndt status` prints the topo session as unknown and lists it under --check, `ndt clean` and the rollback say they cannot tell and end non-zero, and `ndt down` still calls topo-stop and cleanup (the missing grant refuses those too, so it says they did not run), counts the unchecked session as part of what it tears down, ends non-zero and keeps the 'ndt up' record, and the forwarding check at the end of `ndt up` and `ndt ping` say they could not run|root-equivalent: topo-start, ovs-topo-start and ovs-topo-4host run the topology scripts as root, topo-cmd types into the topology's console, which runs as root, and energy-start and sim-start run the two apps as root (user guide 3.2)
 ovs-vsctl|ovs-vsctl list-br|/usr/bin/ovs-vsctl|NOWHERE in the website's Installation or User Manual -- doc/2026-11-05_user-guide.md section 3.2 teaches it|with a topo session present and Open vSwitch running, ovs_bridge_count() answers 2, "cannot tell" (it used to answer 0, which is also the answer for "there is no OVS here"), so `ndt up p4` stops with "cannot tell whether an OVS fabric is running under the topo session" (rc 5) before it touches the fabric, unless the session is a running P4 fabric of the size asked for, which it reuses without asking; with Open vSwitch running and no bmv2 switch up, `ndt status` cannot tell the data plane
 TABLE
 )"
@@ -253,17 +255,75 @@ ndt_sudo_probe() {
     return 0
 }
 
+# [Co-developed with claude code -- Adam]
+# ndt_sudo_unlimited <program> -- does sudo's own list of this account's rules (`sudo -n -l`) hold a
+# rule that runs <program> as root, without a password, with no arguments named (sudoers then allows
+# any)? Prints the program's path as the rule names it.
+#   0 such a rule is listed   1 none is listed   2 the list could not be read
+# This reads what the list SAYS; it runs nothing through the rule. The listing is not the probe the
+# header warns about (`sudo -n -l -- <cmd>`): that one answers "may run" whatever the password, and
+# here only a rule tagged NOPASSWD counts. A rule a later line overrides is not worked out.
+# sudo indents each rule by 4 spaces and, when it wraps a long one, the rest by more: those lines
+# are joined back before the rule is read.
+ndt_sudo_unlimited() {
+    local prog="$1" out line rules="" rule item runas ru nopw insec=0
+    out="$(ndt_sudo_capture -l)" || return 2
+    while IFS= read -r line; do
+        if [[ "$line" == *"may run the following commands"* ]]; then insec=1; continue; fi
+        (( insec )) || continue
+        if [[ "$line" =~ ^\ {4}\( ]]; then
+            rules+=$'\n'"${line#    }"
+        elif [[ "$line" =~ ^\ {5,}[^\ ] && -n "$rules" ]]; then
+            rules+=" ${line#"${line%%[! ]*}"}"
+        else
+            insec=0
+        fi
+    done <<<"$out"
+    while IFS= read -r rule; do
+        [[ -z "$rule" ]] && continue
+        runas=""; nopw=0
+        while IFS= read -r item; do
+            item="${item#"${item%%[! ]*}"}"
+            # a "(runas)" in front, then tags (NOPASSWD: ...) and options (CWD=...), each kept for the
+            # commands that follow it in the same rule, as sudoers keeps them
+            if [[ "$item" =~ ^\(([^\)]*)\)\ *(.*)$ ]]; then runas="${BASH_REMATCH[1]}"; item="${BASH_REMATCH[2]}"; fi
+            while [[ "$item" =~ ^([A-Z_]+)(:|=[^\ ]*)\ +(.*)$ ]]; do
+                case "${BASH_REMATCH[1]}${BASH_REMATCH[2]:0:1}" in
+                    NOPASSWD:) nopw=1 ;;
+                    PASSWD:)   nopw=0 ;;
+                esac
+                item="${BASH_REMATCH[3]}"
+            done
+            ru="${runas%%:*}"; ru=",${ru// /},"
+            [[ "$ru" == *",root,"* || "$ru" == *",ALL,"* ]] || continue
+            (( nopw )) || continue
+            [[ "$item" == /*"/$prog" ]] || continue
+            printf '%s\n' "$item"
+            return 0
+        done < <(tr ',' '\n' <<<"$rule")
+    done <<<"$rules"
+    return 1
+}
+
 # ndt_sudo_report -- one line per row, and the explanation for every refusal.
 # Returns 0 when every grant is live, 1 when any is refused, 2 when any could not be tested.
 # "Could not be tested" is a third state on purpose: it is what the caller must not fold into
 # "fine", for the same reason ovs_bridge_count must not fold a refusal into 0.
+# [Co-developed with claude code -- Adam] A granted row says what it amounts to (the table's last
+# column). After the rows, a NOPASSWD rule for mnexec with no arguments named, if sudo's list shows
+# one, gets a line of its own in yellow: ndt makes no mnexec call and the guide's file has no such
+# rule, so the line says what it amounts to and where the guide says what to do. It does not change
+# the return code. The list is asked for only when sudo granted one of the rows above without a
+# password, the case in which `sudo -n -l` answers on a machine set up from the guide.
 ndt_sudo_report() {
-    local key rest rc=0 blind=0
+    local key rest rc=0 blind=0 live=0 amounts wide
     while IFS='|' read -r key rest; do
         [[ -z "$key" ]] && continue
         ndt_sudo_probe "$key"
         case $? in
-            0) printf 'sudo: %-10s granted\n' "$key" ;;
+            0) live=1
+               amounts="$(ndt_sudo_field "$key" 6)"
+               printf 'sudo: %-10s granted%s\n' "$key" "${amounts:+ -- $amounts}" ;;
             1) rc=1
                printf 'sudo: %-10s REFUSED -- %s\n' "$key" "$(ndt_sudo_field "$key" 2)"
                ndt_sudo_explain "$key" ;;
@@ -277,6 +337,11 @@ ndt_sudo_report() {
                fi ;;
         esac
     done < <(ndt_sudo_rows all)
+    if (( live )) && wide="$(ndt_sudo_unlimited mnexec)"; then
+        printf 'sudo: %-10s %s%s%s\n' mnexec "${Y:-}" \
+               "granted with no limit on its arguments: root-equivalent, and ndt does not need it -- unless you run the maintainers' tools that need it, remove the rule that names $wide (user guide 3.2)" \
+               "${N:-}"
+    fi
     (( rc == 1 )) && return 1
     (( blind == 1 )) && return 2
     return 0
