@@ -9,7 +9,7 @@
 # is caught -- a non-unique anchor, a mutation that will not apply, the wrong test going red -- is
 # counted as a SURVIVOR.
 #
-# Short: one test file of about 7 s, run once for the baseline and once per mutation (a few minutes).
+# Short: one test file of about 5 s, run once for the baseline and once per mutation; 23 rows, about two minutes.
 #
 # 🔴 Guards its own baseline: snapshot before the first mutation, EXIT trap restores on any exit,
 # byte-identity asserted at the end. The baseline is the WORKING TREE, not HEAD -- run it in a
@@ -194,10 +194,10 @@ each_mutation() {
     "$m" "6. a schema with another sha256 is written anyway" "$REGEN" \
         '    if got != P4CONFIG_SHA256:
         print(f"refusing: the p4.tmp descriptor built here has sha256 {got}, not the recorded "
-              f"{P4CONFIG_SHA256}; nothing' \
+              f"{P4CONFIG_SHA256}; p4.tmp was not written."' \
         '    if False:
         print(f"refusing: the p4.tmp descriptor built here has sha256 {got}, not the recorded "
-              f"{P4CONFIG_SHA256}; nothing' \
+              f"{P4CONFIG_SHA256}; p4.tmp was not written."' \
         'test_a_schema_that_is_not_the_recorded_one_is_refused_and_nothing_is_written'
 
     # ---- the protobuf 3 path: it reports and never writes ------------------------------------
@@ -213,18 +213,18 @@ each_mutation() {
         'test_on_protobuf_3_with_no_p4_tmp_nothing_is_written_and_the_rebuild_is_pointed_to'
 
     "$m" "16. on protobuf 3 the report exits 1" "$REGEN" \
-        '    return 0  # report only: on protobuf 3.x this script has never failed' \
-        '    return 1  # report only: on protobuf 3.x this script has never failed' \
+        '    return 0  # report only: nothing was written, and a report is not a failure' \
+        '    return 1  # report only: nothing was written, and a report is not a failure' \
         'test_on_protobuf_3_with_no_p4_tmp_nothing_is_written_and_the_rebuild_is_pointed_to'
 
     "$m" "17. on protobuf 3 a valid p4.tmp is reported as not importing" "$REGEN" \
-        '        state = {0: "present with the recorded schema", 3: "present with another schema"}.get(' \
-        '        state = {0: "present and does not import", 3: "present with another schema"}.get(' \
+        '    0: "present with the recorded schema",' \
+        '    0: "present and does not import",' \
         'test_on_protobuf_3_a_valid_p4_tmp_is_reported_present_and_not_rewritten'
 
     "$m" "18. on protobuf 3 another schema is reported as not importing" "$REGEN" \
-        '        state = {0: "present with the recorded schema", 3: "present with another schema"}.get(' \
-        '        state = {0: "present with the recorded schema", 3: "present and does not import"}.get(' \
+        '    3: "present with another schema",' \
+        '    3: "present and does not import",' \
         'test_on_protobuf_3_a_p4_tmp_with_another_schema_is_reported_and_left_alone'
 
     # ---- writing it, and what is already there -------------------------------------------------
@@ -269,6 +269,43 @@ each_mutation() {
         '        if not site_p4.startswith(os.path.realpath(sys.prefix) + os.sep):' \
         '        if False:' \
         'test_running_the_script_refuses_a_p4_package_outside_its_prefix'
+
+    # ---- nothing is written through a link, or over a module imported from elsewhere ----------
+
+    "$m" "19. a symbolic link where p4.tmp goes is written through" "$REGEN" \
+        '    if refusal:
+        print(f"refusing: {refusal}", file=sys.stderr)
+        return 1' \
+        '    if False:
+        print(f"refusing: {refusal}", file=sys.stderr)
+        return 1' \
+        'test_a_dangling_symlink_where_the_module_goes_creates_nothing_at_its_target'
+
+    "$m" "20. a module that imports from elsewhere is replaced" "$REGEN" \
+        '        if rc == 5:' \
+        '        if False:' \
+        'test_a_p4_tmp_that_imports_from_elsewhere_is_refused_and_left_alone'
+
+    # ---- the generated module is checked before anything is copied ---------------------------
+
+    "$m" "21. a generated module that fails its check is copied anyway" "$REGEN" \
+        '    if rc != 0:
+        print("refusing: the generated p4.tmp module' \
+        '    if False:
+        print("refusing: the generated p4.tmp module' \
+        'test_a_generated_module_that_fails_the_check_leaves_the_installed_tree_unchanged'
+
+    # ---- what the protobuf 3 report calls each state ------------------------------------------
+
+    "$m" "22. on protobuf 3 a module imported from elsewhere is reported as not importing" "$REGEN" \
+        '    5: "present but imports from elsewhere",' \
+        '    5: "present and does not import",' \
+        'test_on_protobuf_3_a_module_that_imports_from_elsewhere_or_does_not_round_trip_is_named_so'
+
+    "$m" "23. on protobuf 3 a module that does not round-trip is reported as not importing" "$REGEN" \
+        '    6: "present but does not round-trip",' \
+        '    6: "present and does not import",' \
+        'test_on_protobuf_3_a_module_that_imports_from_elsewhere_or_does_not_round_trip_is_named_so'
 }
 
 # --- run ------------------------------------------------------------------------------------

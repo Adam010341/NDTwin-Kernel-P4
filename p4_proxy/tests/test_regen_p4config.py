@@ -12,7 +12,8 @@ nothing in the real site-packages is written. Every check that matters runs in a
 the default protobuf backend, which is the one the proxy and a controller use.
 
 Needs the P4Runtime protobufs and grpcio-tools (both in p4_proxy/requirements.txt, after the regen
-step); skipped where they are not installed. Run:
+step); the whole class is skipped where they are not installed, and below protobuf 4. The protobuf 3
+path is exercised on a newer interpreter by setting the script's `protobuf_major` to 3. Run:
 
     PYTHONPATH=p4_proxy p4_proxy/venv/bin/python p4_proxy/tests/test_regen_p4config.py -v
 """
@@ -210,12 +211,38 @@ class RegenWritesP4Tmp(unittest.TestCase):
         self.assertIn("is rebuilt by the procedure at the end of p4_proxy/requirements.txt", out.stdout)
         self.assertEqual(_tree_digest(self.p4), before)
 
+    def test_on_protobuf_3_a_module_that_imports_from_elsewhere_or_does_not_round_trip_is_named_so(self):
+        os.makedirs(os.path.dirname(self.dst))
+        with open(self.dst, "w") as f:
+            f.write("# a module\n")
+        before = _tree_digest(self.p4)
+        for code, label in ((5, "present but imports from elsewhere"), (6, "present but does not round-trip")):
+            out = self.drive(prelude="r.protobuf_major = lambda: 3; r._VERIFY_P4CONFIG = "
+                                     "'import sys; sys.exit(%d)'" % code)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("p4.tmp.p4config_pb2: %s." % label, out.stdout)
+        self.assertEqual(_tree_digest(self.p4), before)
+
+    def test_on_protobuf_3_a_p4_package_outside_the_prefix_is_refused_with_exit_2(self):
+        stand_in = os.path.join(self.root, "elsewhere")
+        os.makedirs(os.path.join(stand_in, "p4"))
+        open(os.path.join(stand_in, "p4", "__init__.py"), "w").close()
+        env = _default_env()
+        env["PYTHONPATH"] = stand_in
+        code = ("import sys; sys.path.insert(0, %r); import regen_p4runtime_pb2 as r; "
+                "r.protobuf_major = lambda: 3; sys.exit(r.main())") % PROXY_DIR
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                             cwd=self.root)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("is not inside this interpreter's prefix", out.stderr)
+
     # -- what it refuses -----------------------------------------------------------------------
 
     def test_a_schema_that_is_not_the_recorded_one_is_refused_and_nothing_is_written(self):
         out = self.drive(prelude="r.P4CONFIG_SHA256 = '0' * 64")
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("refusing: the p4.tmp descriptor built here has sha256", out.stderr)
+        self.assertIn("p4.tmp was not written.", out.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.p4, "tmp")))
 
     def test_an_installed_p4_tmp_with_another_schema_is_left_alone(self):
@@ -227,6 +254,8 @@ class RegenWritesP4Tmp(unittest.TestCase):
         out = self.drive()
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("carries another schema than the recorded one", out.stderr)
+        self.assertIn("p4.tmp was not written. Move that file away if it was not put there on purpose, "
+                      "then run this script again.", out.stderr)
         with open(self.dst) as f:
             self.assertEqual(f.read(), text)
 
@@ -240,6 +269,63 @@ class RegenWritesP4Tmp(unittest.TestCase):
         self.assertIn("replaced p4/tmp/p4config_pb2.py", out.stdout)
         check = self.on_default_backend("from p4.tmp import p4config_pb2 as m; m.P4DeviceConfig()")
         self.assertEqual(check.returncode, 0, check.stderr)
+
+    def test_a_p4_tmp_that_imports_from_elsewhere_is_refused_and_left_alone(self):
+        # The child check says the module came from somewhere other than this package (exit 5):
+        # injected, because nothing a user types makes a scratch site do that without a link.
+        os.makedirs(os.path.dirname(self.dst))
+        text = "# some module that imports\n"
+        with open(self.dst, "w") as f:
+            f.write(text)
+        out = self.drive(prelude="r._VERIFY_P4CONFIG = 'import sys; print(\"  imported from elsewhere\"); "
+                                 "sys.exit(5)'")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("imports from somewhere other than", out.stderr)
+        self.assertIn(os.path.realpath(self.dst), out.stderr)
+        with open(self.dst) as f:
+            self.assertEqual(f.read(), text)
+
+    def _another_build_outside(self):
+        """A directory outside the scratch site holding a module that imports (another build of it)."""
+        self.assertEqual(self.drive().returncode, 0)
+        outside = os.path.join(self.root, "outside")
+        shutil.copytree(os.path.join(self.p4, "tmp"), outside, ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(outside, "p4config_pb2.py"), "a") as f:
+            f.write("\n# another build\n")
+        shutil.rmtree(os.path.join(self.p4, "tmp"))
+        return outside
+
+    def test_a_p4_tmp_that_is_a_symlink_is_never_written_through(self):
+        outside = self._another_build_outside()
+        os.symlink(outside, os.path.join(self.p4, "tmp"))
+        before = _tree_digest(outside)
+        out = self.drive()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("p4/tmp is a symbolic link", out.stderr)
+        self.assertIn(os.path.realpath(outside), out.stderr)
+        self.assertEqual(_tree_digest(outside), before)
+        self.assertEqual(sorted(os.listdir(outside)), ["__init__.py", "p4config_pb2.py"])
+
+    def test_a_dangling_symlink_where_the_module_goes_creates_nothing_at_its_target(self):
+        outside = os.path.join(self.root, "outside")
+        os.makedirs(outside)
+        os.makedirs(os.path.dirname(self.dst))
+        os.symlink(os.path.join(outside, "missing.py"), self.dst)
+        out = self.drive()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("p4/tmp/p4config_pb2.py is a symbolic link", out.stderr)
+        self.assertEqual(os.listdir(outside), [])
+        self.assertTrue(os.path.islink(self.dst))
+
+    def test_a_generated_module_that_fails_the_check_leaves_the_installed_tree_unchanged(self):
+        before = _tree_digest(self.p4)
+        out = self.drive(prelude="r._VERIFY_P4CONFIG = 'import sys; sys.exit(4)'")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("refusing: the generated p4.tmp module does not reproduce the recorded schema",
+                      out.stderr)
+        self.assertIn("p4.tmp was not written.", out.stderr)
+        self.assertEqual(_tree_digest(self.p4), before)
+        self.assertFalse(os.path.exists(os.path.join(self.p4, "tmp")))
 
     def test_running_the_script_refuses_a_p4_package_outside_its_prefix(self):
         # No seam here: the script itself, with a p4 package that is not in this interpreter's prefix

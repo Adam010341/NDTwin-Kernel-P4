@@ -11,7 +11,8 @@
 # modules from the descriptors they embed and replaces them only when every descriptor comes out
 # byte-for-byte the same. It is idempotent, and it has to be run again after any reinstall of
 # p4runtime. It also writes p4/tmp/p4config_pb2.py, which the P4 tutorials' controllers import
-# and the p4runtime wheel lacks, so that this venv can run one; no pin here changes for it.
+# and the p4runtime wheel lacks, so that this venv can run one (not yet verified on a live fabric);
+# no pin here changes for it.
 #
 # An EXISTING venv made from this file before protobuf moved to 5.29.6 (it has 3.20.3) is NOT
 # brought up to date by `pip install -r`. Build a new one and swap it in: the procedure and its
@@ -221,14 +222,17 @@ thrift==0.24.0
 #   $ inguard() { [[ ":${NDTWIN_GUARD_HELD:-}:" == *":${LOCK:-/tmp/ndtwin-build.lock}:"* ]]; }
 #   $ inwin() { local e; e=$(sed -n 's/^expires=//p' "$R/.test_run/lab.claim" 2>/dev/null); inguard && grep -qxF "owner=${NDT_OWNER:-}" "$R/.test_run/lab.claim" 2>/dev/null && [ "${e:-0}" -gt "$(( $(date +%s) + 1800 ))" ] || { echo "STOP: not inside step 0's window -- the shell guarded_build.sh opened, and ${NDT_OWNER:-NDT_OWNER}'s claim on $R with 30 minutes or more left"; return 1; }; }
 #   $ users() { local p a d; for p in /proc/[0-9]*; do [ "${p#/proc/}" = "$$" ] && continue; if grep -qF "$1/" "$p/maps" 2>/dev/null; then echo "${p#/proc/} maps it: $(tr '\0' ' ' < "$p/cmdline")"; continue; fi; d=$(readlink "$p/cwd" 2>/dev/null) || continue; while IFS= read -r -d '' a; do a=${a#./}; [[ "$a" == /* ]] || a=$d/$a; [[ "$a" == "$1"/* ]] && { echo "${p#/proc/} runs it: $(tr '\0' ' ' < "$p/cmdline")"; break; }; done < "$p/cmdline" 2>/dev/null; done; true; }
-#   $ suites() { (cd "$R/p4_proxy" && PYTHONPATH=. "$1/bin/python" -m unittest $(ls tests/test_*.py | sed 's#/#.#; s#\.py$##')) 2>&1 | grep -E '^(Ran [0-9]+ tests|OK|FAILED)' | sed 's/ in [0-9.]*s$//'; (h=$(mktemp -d) && cd "$R" && HOME=$h "$1/bin/python" -m unittest discover -s tools/p4_exercise/tests -t tools/p4_exercise/tests; rm -rf "$h") 2>&1 | grep -E '^(Ran [0-9]+ tests|OK|FAILED)' | sed 's/ in [0-9.]*s$//'; }
+#   $ suites() { (cd "$R/p4_proxy" && PYTHONPATH=. "$1/bin/python" -m unittest $(ls tests/test_*.py | grep -v '^tests/test_regen_p4config\.py$' | sed 's#/#.#; s#\.py$##')) 2>&1 | grep -E '^(Ran [0-9]+ tests|OK|FAILED)' | sed 's/ in [0-9.]*s$//'; (h=$(mktemp -d) && cd "$R" && HOME=$h "$1/bin/python" -m unittest discover -s tools/p4_exercise/tests -t tools/p4_exercise/tests; rm -rf "$h") 2>&1 | grep -E '^(Ran [0-9]+ tests|OK|FAILED)' | sed 's/ in [0-9.]*s$//'; }
 #    users() lists every process that maps a file of the venv or names one in its argv (absolute,
 #    or relative to its cwd). It does NOT see: processes of other users (root), whose files it
 #    cannot read; a pure-Python process that reaches the venv only through PYTHONPATH or
 #    VIRTUAL_ENV; a relative path with `..` in it, or one through a symlink. Hence "tell the others".
 #    suites() runs the two suites the way step 3 compares them: the p4_proxy tests named as
 #    modules (named as files, tests/test_psample_sflow_emitter.py in the argv makes the test
-#    process pass for the sFlow emitter, and test_switch_state fails on it), tools/p4_exercise
+#    process pass for the sFlow emitter, and test_switch_state fails on it), without
+#    tests/test_regen_p4config.py (it tests the install script and is skipped whole on protobuf 3,
+#    so with it step 3c would compare a skipped file on the old venv with a run on the new one),
+#    tools/p4_exercise
 #    with an empty HOME (with the real one, a fixture check compares files with ~/tutorials,
 #    which live runs rebuild -- a check of files, not of the venv).
 #
@@ -287,6 +291,9 @@ thrift==0.24.0
 # pins for protobuf, googleapis-common-protos and p4runtime; setuptools stays, and everything else
 # keeps the version it has. That is not the development machine's old venv byte for byte: that one
 # has googleapis-common-protos 1.75.0 (against its declared range) and older transitive packages.
+# It also leaves site-packages/p4/tmp/p4config_pb2.py (written by regen_p4runtime_pb2.py, with an empty
+# __init__.py beside it) behind; that file does not import on protobuf 3 and nothing imports it
+# there, so remove it if the rolled-back venv should match its old state.
 # It refuses while a parked venv exists (use ROLLBACK then), and ends by running the two suites,
 # which must both pass -- against no baseline: there is none left to compare with. A STOP after
 # the first command names the command to resume from. Inside the window, HELPERS pasted, from the

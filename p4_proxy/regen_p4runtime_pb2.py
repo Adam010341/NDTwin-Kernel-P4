@@ -25,8 +25,9 @@ on the DEFAULT backend, from a scratch directory, and each one's FileDescriptorP
 byte-for-byte the one the old module embedded -- the schema cannot change, only the code shape.
 Any difference and nothing is written. Afterwards the installed package is imported once more,
 again on the default backend. On protobuf 4 or newer exit 0 means that the p4 modules and p4.tmp
-import on the default backend from the package this script was run for; on protobuf 3.x the exit is
-always 0 (see below).
+import on the default backend from the package this script was run for. On protobuf 3.x it writes
+nothing and exits 0 after its report, or 2 when it refuses a p4 package outside this interpreter's
+prefix (see below).
 
 Idempotent: on a venv it has already regenerated it finds nothing to replace and says so. A
 `pip install --force-reinstall p4runtime` puts the old modules back; run it again after one.
@@ -44,13 +45,16 @@ sha256 recorded in P4CONFIG_SHA256 (that is the sha256 of the descriptor embedde
 p4/tmp/p4config_pb2.py of a PI installation, read on 2026-12-14), and the module is then compiled with
 the same bundled protoc and checked the way the other modules are. An existing p4/tmp/p4config_pb2.py
 that imports from this package, has that schema and round-trips a message is left alone; one that does
-not import, imports from elsewhere or does not round-trip is replaced; one with another schema stops
-the script.
+not import or does not round-trip is replaced; one with another schema, or one that imports from
+somewhere else, stops the script; so does a p4/tmp or a p4config_pb2.py that is a symbolic link (nothing
+is ever written through a link).
 
-On protobuf 3.x this step reports and never writes, and the exit is 0: it prints one line saying whether
-p4.tmp is present with the recorded schema, absent, present with another schema, or present and does not
-import. For the last three the line says that a venv made before protobuf moved to 5.x is rebuilt by the
-procedure at the end of p4_proxy/requirements.txt ("UPGRADING AN EXISTING VENV"). Nothing is written there
+On protobuf 3.x this step reports and never writes, and the exit is 0 (2 for a p4 package outside the
+prefix, as everywhere): it prints one line saying whether p4.tmp is present with the recorded schema,
+absent, present with another schema, present but imports from elsewhere, present but does not
+round-trip, or present and does not import. Unless it is present with the recorded schema, the line says
+that a venv made before protobuf moved to 5.x is rebuilt by the procedure at the end of
+p4_proxy/requirements.txt ("UPGRADING AN EXISTING VENV"). Nothing is written there
 because the bundled protoc writes modules that need protobuf 5.29 or newer, and such a venv is rebuilt,
 not patched.
 
@@ -92,7 +96,7 @@ from google.protobuf.internal import api_implementation
 bad = 0
 for name, blob in old.items():
     mod = importlib.import_module(name[:-len(".proto")].replace("/", ".") + "_pb2")
-    if want_root and not os.path.realpath(mod.__file__).startswith(os.path.realpath(want_root)):
+    if want_root and not os.path.realpath(mod.__file__).startswith(os.path.realpath(want_root) + os.sep):
         print(f"  {name}: imported from {mod.__file__}, not from {want_root}"); bad += 1; continue
     same = mod.DESCRIPTOR.serialized_pb == blob
     print(f"  {name:30s} descriptor {'identical' if same else 'DIFFERS'} ({len(blob)} bytes)")
@@ -112,7 +116,7 @@ try:
     mod = importlib.import_module("p4.tmp.p4config_pb2")
 except Exception as e:
     print(f"  p4.tmp.p4config_pb2 does not import: {type(e).__name__}: {e}"); sys.exit(4)
-if want_root and not os.path.realpath(mod.__file__).startswith(os.path.realpath(want_root)):
+if want_root and not os.path.realpath(mod.__file__).startswith(os.path.realpath(want_root) + os.sep):
     print(f"  p4.tmp.p4config_pb2: imported from {mod.__file__}, not from {want_root}"); sys.exit(5)
 if mod.DESCRIPTOR.serialized_pb != want:
     print("  p4.tmp.p4config_pb2: descriptor DIFFERS from the recorded one"); sys.exit(3)
@@ -173,6 +177,34 @@ def p4config_descriptor():
     return fdp
 
 
+# What each exit of _VERIFY_P4CONFIG says about a p4.tmp that is there (anything else: it does not import).
+_P4CONFIG_STATE = {
+    0: "present with the recorded schema",
+    3: "present with another schema",
+    5: "present but imports from elsewhere",
+    6: "present but does not round-trip",
+}
+
+
+def p4config_state(rc):
+    return _P4CONFIG_STATE.get(rc, "present and does not import")
+
+
+def p4config_link_refusal(site_p4):
+    """Why p4.tmp must not be written under site_p4, or None. Nothing is ever written through a link."""
+    for shown, path in (("p4/tmp", os.path.join(site_p4, "tmp")),
+                        ("p4/tmp/p4config_pb2.py", os.path.join(site_p4, "tmp", "p4config_pb2.py"))):
+        if os.path.islink(path):   # dangling or not
+            return (f"{shown} is a symbolic link ({path} -> {os.path.realpath(path)}), so p4.tmp was not "
+                    "written. Remove the link or replace it by a real directory or file, then run this "
+                    "script again.")
+    dst = os.path.join(site_p4, "tmp", "p4config_pb2.py")
+    want = os.path.join(os.path.realpath(site_p4), "tmp", "p4config_pb2.py")
+    if os.path.realpath(dst) != want:
+        return (f"{dst} resolves to {os.path.realpath(dst)}, not to {want}, so p4.tmp was not written.")
+    return None
+
+
 def report_p4config(site_p4, work):
     """protobuf 3.x: say what is there for p4.tmp. Never runs protoc, never writes; the exit is 0."""
     blob = p4config_descriptor().SerializeToString()
@@ -187,15 +219,14 @@ def report_p4config(site_p4, work):
     else:
         rc = subprocess.run([sys.executable, "-c", _VERIFY_P4CONFIG, blob.hex(), site_p4],
                             env=default_backend_env(os.path.dirname(site_p4)), cwd=work).returncode
-        state = {0: "present with the recorded schema", 3: "present with another schema"}.get(
-            rc, "present and does not import")
+        state = p4config_state(rc)
     line = f"p4.tmp.p4config_pb2: {state}."
     if state != "present with the recorded schema":
         line += (" This interpreter has protobuf 3.x and this script does not write p4.tmp there; a venv "
                  "made before protobuf moved to 5.x is rebuilt by the procedure at the end of "
                  'p4_proxy/requirements.txt ("UPGRADING AN EXISTING VENV").')
     print(line)
-    return 0  # report only: on protobuf 3.x this script has never failed
+    return 0  # report only: nothing was written, and a report is not a failure
 
 
 def install_p4config(site_p4, work):
@@ -205,7 +236,11 @@ def install_p4config(site_p4, work):
     got = hashlib.sha256(blob).hexdigest()
     if got != P4CONFIG_SHA256:
         print(f"refusing: the p4.tmp descriptor built here has sha256 {got}, not the recorded "
-              f"{P4CONFIG_SHA256}; nothing was written.", file=sys.stderr)
+              f"{P4CONFIG_SHA256}; p4.tmp was not written.", file=sys.stderr)
+        return 1
+    refusal = p4config_link_refusal(site_p4)
+    if refusal:
+        print(f"refusing: {refusal}", file=sys.stderr)
         return 1
     root = os.path.dirname(site_p4)
     dst = os.path.join(site_p4, "tmp", "p4config_pb2.py")
@@ -219,8 +254,13 @@ def install_p4config(site_p4, work):
             print("already current: p4/tmp/p4config_pb2.py has the recorded schema.")
             return 0
         if rc == 3:
-            print(f"refusing: {dst} carries another schema than the recorded one; it was not replaced.",
+            print(f"refusing: {dst} carries another schema than the recorded one; p4.tmp was not written. "
+                  "Move that file away if it was not put there on purpose, then run this script again.",
                   file=sys.stderr)
+            return 1
+        if rc == 5:
+            print(f"refusing: p4.tmp.p4config_pb2 imports from somewhere other than {dst} (which resolves "
+                  f"to {os.path.realpath(dst)}); p4.tmp was not written.", file=sys.stderr)
             return 1
     try:
         import grpc_tools  # noqa: F401
@@ -245,7 +285,7 @@ def install_p4config(site_p4, work):
                         env=default_backend_env(gen), cwd=work).returncode
     if rc != 0:
         print("refusing: the generated p4.tmp module does not reproduce the recorded schema on this "
-              "interpreter's default backend; nothing was replaced.", file=sys.stderr)
+              "interpreter's default backend; p4.tmp was not written.", file=sys.stderr)
         return 1
 
     os.makedirs(os.path.join(site_p4, "tmp"), exist_ok=True)
@@ -258,7 +298,8 @@ def install_p4config(site_p4, work):
     rc = subprocess.run([sys.executable, "-c", _VERIFY_P4CONFIG, blob.hex(), site_p4],
                         env=default_backend_env(root), cwd=work).returncode
     if rc != 0:
-        print("the installed p4.tmp does not import on the default backend.", file=sys.stderr)
+        print(f"the installed p4.tmp failed the check on the default backend: {p4config_state(rc)}.",
+              file=sys.stderr)
         return 1
     return 0
 

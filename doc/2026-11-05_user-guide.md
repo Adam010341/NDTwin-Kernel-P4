@@ -120,8 +120,8 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    section 6). A venv you built from `p4_proxy/requirements.txt` (protobuf 5.x) before the script
    wrote `p4.tmp` needs the third command once more, with no `pip`; a venv that still has protobuf 3.x
    must be rebuilt first (`p4_proxy/requirements.txt`, "UPGRADING AN EXISTING VENV"), and on it the
-   script writes nothing. The script's last line ends `and p4.tmp.` when `p4.tmp` is there, and it
-   prints `replaced p4/tmp/p4config_pb2.py` on the run that adds it.
+   script writes nothing. On a protobuf 5.x venv the script's last line ends `and p4.tmp.` when `p4.tmp`
+   is there, and it prints `replaced p4/tmp/p4config_pb2.py` on the run that adds it.
 4. NTG's Python environment. The helper runs every topology script with the interpreter its
    `NTG_PY` names (3.3), and the P4 topology hands the fabric to NTG in that same process, so that
    interpreter needs NTG's packages. Use Python 3.10 or newer: CI compiles this repository's Python
