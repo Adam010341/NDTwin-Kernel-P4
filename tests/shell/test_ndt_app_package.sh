@@ -1706,17 +1706,20 @@ OUT="$(drive "NDT_TELEMETRY=link; NDT_APP_DIR=$(q "$PKG_BAD"); up_p4")"
 tel_check "🔴 a FAILED pre-flight leaves the telemetry knob alone" "absent" "$OUT"
 rm -f "$PREFLIGHT_FAIL"
 
-# --- `ndt down` does NOT clear it ----------------------------------------------------------
-# 🔴 UNLIKE app_package_override. This knob is not a description of a running fabric -- it is a
-# standing choice about the next one -- and clearing it on teardown would make every round
-# silently revert to `auto`. What that costs is that a round which MOVED it puts it back
-# itself, which drive_exercise.py and live-p1/_common.sh both do.
+# --- `ndt down` and `ndt clean` remove it once the fabric is gone ---------------------------
+# [Co-developed with claude code -- Adam]
+# The knob describes the fabric an `ndt up p4` built, so it goes on the readings that clear
+# .test_run/up.target: none of the fabric left (this fixture has no bmv2, no Mininet process and
+# no topo session). Every `ndt up p4` writes the word it resolves, so no bring-up relied on the
+# file outliving a teardown. A fabric still running keeps it: tests/shell/test_ndt_up_down_robust.sh
+# section 37 has those cells.
 reset_fix
 printf 'link\n' > "$TELKNOB"
 OUT="$(NDT_OWNER=t drive 'cmd_down')"
-tel_check "🔴 'ndt down' leaves the telemetry knob where it is" "link" "$OUT"
+tel_check "🔴 'ndt down' removes the telemetry knob once the fabric is gone" "absent" "$OUT"
+printf 'link\n' > "$TELKNOB"
 OUT="$(NDT_OWNER=t drive 'cmd_clean')"
-tel_check "  and so does 'ndt clean'"                         "link" "$OUT"
+tel_check "  and 'ndt clean' removes it too"                  "absent" "$OUT"
 rm -f "$TELKNOB"
 
 # --- stack.sh's start_bg fingerprint ----------------------------------------------------------

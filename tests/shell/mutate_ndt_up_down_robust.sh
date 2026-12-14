@@ -4953,6 +4953,45 @@ m=$(mutant m397 "$NDT" \
 report "M397: a lost warn line after the rollback is complete leaves an unfinished record" "$m" \
        "🔴 32j3 no unfinished record is left"
 
+# [Co-developed with claude code -- Adam]
+# --- section 37: the telemetry knob goes with the fabric ------------------------------------------
+# M398: `ndt down` leaves the telemetry knob after verifying the fabric gone (the behaviour before).
+m=$(mutant m398 "$NDT" \
+    '    telemetry_knob_settle "'"'"'verify clean'"'"'"' \
+    '    :')
+report "M398: 'ndt down' leaves the telemetry knob over a fabric it verified gone" "$m" \
+       "🔴 37a 'ndt down' that verified the fabric gone removes the telemetry knob"
+
+# M399: the knob is removed whatever the readings found, so a running fabric loses the word it runs under.
+m=$(mutant m399 "$NDT" \
+    '    if [[ -n "$CLEAN_FABRIC_LEFT" ]]; then
+        warn "kept the telemetry knob' \
+    '    if false; then
+        warn "kept the telemetry knob')
+report "M399: the telemetry knob is removed over a fabric still running" "$m" \
+       "🔴 37b bmv2 left after the sweep: the telemetry knob is KEPT"
+
+# M400: a standalone `ndt clean` leaves the knob after finding none of the fabric.
+m=$(mutant m400 "$NDT" \
+    '    (( run_owned )) && telemetry_knob_settle "this check"' \
+    '    :')
+report "M400: 'ndt clean' on its own leaves the telemetry knob over a fabric that is gone" "$m" \
+       "🔴 37h 'ndt clean' that finds none of the fabric removes the telemetry knob"
+
+# M401: the verify step of `ndt down` settles the knob as well, so a kept knob is reported twice.
+m=$(mutant m401 "$NDT" \
+    '    (( run_owned )) && telemetry_knob_settle "this check"' \
+    '    telemetry_knob_settle "this check"')
+report "M401: 'ndt down' settles the telemetry knob twice, once inside its own verify" "$m" \
+       "  37b said once, not again by its own verify step"
+
+# M402: a knob that could not be removed is not said.
+m=$(mutant m402 "$NDT" \
+    '        warn "could NOT remove $(short_repo_path "$f") (it names $w); a P4 topology or proxy started by hand"' \
+    '        :')
+report "M402: a telemetry knob that could not be removed is not said" "$m" \
+       "🔴 37g and the teardown says it could not remove it"
+
 
 
 echo

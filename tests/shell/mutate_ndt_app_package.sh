@@ -1351,18 +1351,18 @@ EOF
 check_fires "M67: an unreadable package is resolved as cooperative" m67 \
             "🔴 an unreadable package resolves to NOTHING, not to a default"
 
-# --- M68: `ndt down` clears the telemetry knob ------------------------------------------------------------------------
-# Every round would then silently revert to `auto`, and the standing choice this file exists to
-# carry would last exactly one bring-up.
+# --- M68: `ndt clean` on its own leaves the telemetry knob over a fabric that is gone ---------------------------------
+# [Co-developed with claude code -- Adam] The behaviour before: `ndt status` went on printing the
+# last bring-up's word after a restore. (Until 2026-12-14 this row was the opposite mutation, a
+# teardown that clears the knob, which is now what the product does.)
 cat > "$A/m68.old" <<'EOF'
-app_knob_clear "this checkout is being put back" || rc=1
+    (( run_owned )) && telemetry_knob_settle "this check"
 EOF
 cat > "$A/m68.new" <<'EOF'
-app_knob_clear "this checkout is being put back" || rc=1
-    rm -f "$(telemetry_knob_path)"
+    :
 EOF
-check_fires "M68: the teardown clears the telemetry knob too" m68 \
-            "  and so does 'ndt clean'"
+check_fires "M68: 'ndt clean' leaves the telemetry knob over a fabric that is gone" m68 \
+            "  and 'ndt clean' removes it too"
 
 # --- M69: a live emitter is not reported as residue ----------------------------------------------------------------------
 # A python process holding a psample netlink group while the fabric under it is gone, and nothing

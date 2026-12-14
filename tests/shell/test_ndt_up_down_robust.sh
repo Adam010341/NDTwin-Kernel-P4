@@ -6166,6 +6166,95 @@ check "🔴 36n and it was recorded once, not again after the marker was release
 clr36
 
 # ==========================================================================================
+section "37. 'ndt down' and 'ndt clean' remove the telemetry knob once the fabric is gone"
+# ==========================================================================================
+# [Co-developed with claude code -- Adam]
+# p4_proxy/mininet/telemetry_override describes the fabric an `ndt up p4` built. A teardown that had verified that fabric
+# gone left it in place, so `ndt status` went on printing the old source, a P4 topology or proxy started by hand read it,
+# and a lab every verb had restored did not match its starting state on that row. It now goes on the same readings that
+# clear .test_run/up.target (none of the fabric left), and stays, said so, while any of the fabric is still there or the
+# readings were not taken.
+K37="$FIX/p4_proxy/mininet/telemetry_override"
+k37() { if [[ -e "$K37" ]]; then sha256sum < "$K37" | cut -c1-16; else echo absent; fi; }
+seed37() { printf '# written by hand\ncooperative\n' > "$K37"; }
+kept37() { grep -F "kept the telemetry knob" <<<"$1"; }
+
+# (a) a teardown that verified the fabric gone removes it, once, naming the word
+reset_fix; rm -f "$DM"; seed37
+OUT="$(drive 'cmd_down')"
+check "🔴 37a 'ndt down' that verified the fabric gone removes the telemetry knob" "absent" "$(k37)"
+has   "  37a and says which word it removed"                                       "telemetry knob cleared: cooperative" "$OUT"
+check "  37a said once, not again by its own verify step"                          "1" "$(grep -c 'telemetry knob cleared' <<<"$OUT")"
+check "  37a the teardown is still rc 0"                                           "0" "$(rc_of_out "$OUT")"
+
+# (b) bmv2 still running after a sweep that ran: kept byte for byte, and said once
+reset_fix; rm -f "$DM"; seed37; S37="$(k37)"
+OUT="$(FX_BMV2=10 drive 'cmd_down')"
+check "🔴 37b bmv2 left after the sweep: the telemetry knob is KEPT"               "$S37" "$(k37)"
+has   "  37b and the line names what is still there"                               "10 bmv2 switch(es)" "$(kept37 "$OUT")"
+check "  37b said once, not again by its own verify step"                          "1" "$(kept37 "$OUT" | grep -c .)"
+check "  37b and the rc is the one the fabric gives (1)"                           "1" "$(rc_of_out "$OUT")"
+
+# (c) a topo session nobody could read may be the fabric: kept
+reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37; S37="$(k37)"
+OUT="$(FX_TOPO_SESSION=refused drive 'cmd_down')"
+check "🔴 37c a topo session it could not read keeps the telemetry knob"           "$S37" "$(k37)"
+has   "  37c and says so"                                                          "a topo session it could not read" "$(kept37 "$OUT")"
+
+# (d) a verify refused by another teardown measured nothing: kept, and the line says why
+reset_fix; rm -f "$DM"; seed37; S37="$(k37)"
+OUT="$(drive 'wait_reaped() { printf "pid=%s\nat=2026-11-06T12:00:00+0800\nby=other\n" "$PPID" > "$(down_marker)"; }; cmd_down')"
+rm -f "$DM"
+check "🔴 37d a verify refused by another teardown keeps the telemetry knob"       "$S37" "$(k37)"
+has   "  37d and the line says the verify was refused"                             "its own 'verify clean' was refused" "$(kept37 "$OUT")"
+
+# (e) a stranger on a port is not the fabric: removed, as the record is
+reset_fix; rm -f "$DM"; seed37
+OUT="$(FX_HELD="8080:777" drive 'cmd_down')"
+check "  37e a stranger on a port is not the fabric: the telemetry knob is removed" "absent" "$(k37)"
+
+# (f) absent before: absent after, no line, rc unchanged
+reset_fix; rm -f "$DM" "$K37"
+OUT="$(drive 'cmd_down')"
+check "  37f (control) a knob absent before 'ndt down' stays absent, rc 0"         "0:absent" "$(rc_of_out "$OUT"):$(k37)"
+hasnt "  37f with no line about it"                                                "telemetry knob" "$OUT"
+
+# (g) a knob that cannot be removed: said, and the exit code does not change
+reset_fix; rm -f "$DM"; seed37; S37="$(k37)"
+OUT="$(drive 'rm() { [[ "${@: -1}" == *telemetry_override ]] && return 1; command rm "$@"; }; cmd_down')"
+check "  37g a knob that cannot be removed is still there"                         "$S37" "$(k37)"
+has   "🔴 37g and the teardown says it could not remove it"                        "could NOT remove p4_proxy/mininet/telemetry_override" "$OUT"
+check "  37g and its rc is unchanged (0)"                                          "0" "$(rc_of_out "$OUT")"
+
+# (h) 'ndt clean' on its own, with none of the fabric: removed; still rc 3
+reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37
+OUT="$(drive 'cmd_clean')"
+check "🔴 37h 'ndt clean' that finds none of the fabric removes the telemetry knob" "absent" "$(k37)"
+has   "  37h and says which word it removed"                                       "telemetry knob cleared: cooperative" "$OUT"
+check "  37h its rc is still 3 (nothing to judge)"                                 "3" "$(rc_of_out "$OUT")"
+
+# (i) 'ndt clean' over a fabric still running: kept, and said
+reset_fix; rm -f "$DM"; seed37; S37="$(k37)"
+OUT="$(FX_BMV2=10 drive 'cmd_clean')"
+check "🔴 37i 'ndt clean' over bmv2 still running keeps the telemetry knob"        "$S37" "$(k37)"
+has   "  37i and says it is kept, naming what is there"                            "10 bmv2 switch(es)" "$(kept37 "$OUT")"
+check "  37i at rc 1"                                                              "1" "$(rc_of_out "$OUT")"
+
+# (j) a refused 'ndt clean' measured nothing and changes nothing
+reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37; S37="$(k37)"
+printf 'pid=%s\nat=2026-09-12T12:00:00+0800\nby=other-owner\n' "$$" > "$DM"
+OUT="$(drive 'cmd_clean')"
+rm -f "$DM"
+check "  37j a refused 'ndt clean' (rc 5) leaves the telemetry knob as it was"     "5:$S37" "$(rc_of_out "$OUT"):$(k37)"
+
+# (k) absent before 'ndt clean': absent after, no line
+reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"
+OUT="$(drive 'cmd_clean')"
+check "  37k (control) a knob absent before 'ndt clean' stays absent, rc 3"        "3:absent" "$(rc_of_out "$OUT"):$(k37)"
+hasnt "  37k with no line about it"                                                "telemetry knob" "$OUT"
+rm -f "$K37"
+
+# ==========================================================================================
 # The skip count has its own line and the summary below keeps its shape: tools/test_workflow/
 # l1_unit_tests.sh reads "N passed, M failed" anchored at both ends, and counts a line that starts
 # with "SKIP:" as a skipped suite, so neither is changed here. A skipped cell is never in PASS.

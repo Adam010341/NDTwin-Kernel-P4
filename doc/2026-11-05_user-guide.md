@@ -566,7 +566,11 @@ ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-1
   not ignored arguments. With `--app`, the word is also given to the package's pre-flight: a program
   that cannot do `cooperative` is refused there (rc 5: nothing is started, and no knob file,
   `.test_run/up.target` or claim note is written; an exercise has already been converted into its
-  package under `.test_run/packages/generated/`), not after the fabric is built.
+  package under `.test_run/packages/generated/`), not after the fabric is built. The word is kept in
+  `p4_proxy/mininet/telemetry_override` (no file means `auto`) while the fabric runs; `ndt down` and
+  `ndt clean` remove it once they find the fabric gone (4.9). Every `ndt up p4` writes its own word, so
+  to start a P4 topology or proxy by hand with a source after `ndt down`, write that word into the file
+  yourself.
 - `--force` goes past somebody else's claim or a measurement in flight, and is written down (4.2).
 
 Progress is printed as numbered steps. P4: `[1/3] bmv2 fabric`, `[2/3] proxy + kernel`,
@@ -1183,6 +1187,16 @@ once the fabric is gone you can remove it yourself (`rm .test_run/up.target`). W
 could not be read, restore the sudo grant `ndt down` printed (3.2) and run `ndt down` again. Anything
 else `verify clean` reports, such as a stranger holding a port, does not keep it.
 
+The telemetry knob (`p4_proxy/mininet/telemetry_override`, the word `ndt up p4 --telemetry` or the
+package chose, 4.3) follows the same readings. `ndt down` removes it when `verify clean` finds none of
+the fabric (`telemetry knob cleared: <word> ...`), and keeps it, with a line that begins
+`kept the telemetry knob` and names what is still there, when that verify finds the fabric or was
+refused; a standalone `ndt clean` does the same on its own readings. A knob that was absent stays
+absent and nothing is printed about it. A knob that cannot be removed is said
+(`could NOT remove p4_proxy/mininet/telemetry_override ...`) and does not change the exit code. Before
+this, both commands left the file in place, and `ndt status` went on printing the last bring-up's word.
+This has not yet been verified on a live fabric.
+
 An app can end and leave processes it started running: the visualiser is a launcher script and the Java
 programs under it, and killing only the launcher leaves those. For `nsr`, `viz` and `te`, `ndt down`
 looks for such processes by the app's log and by the process group it recorded when it started the app,
@@ -1208,7 +1222,7 @@ listening, held by ...`; `ndt clean` adds `this stack did not start it; to kill 
 and left alone. `ndt down --deep` kills whatever holds any
 port of the table, including processes you did not start; use it only on a machine that is yours.
 `ndt clean` stops nothing and deletes no logs, but it does clear a selected `--app` package (it prints
-`app package cleared: <dir>`). It does not check veths, OVS bridges or namespaces, and nothing in `ndt`
+`app package cleared: <dir>`) and, when it finds none of the fabric, the telemetry knob (above). It does not check veths, OVS bridges or namespaces, and nothing in `ndt`
 removes `.test_run/`. `ndt status` counts leftover netem qdiscs in its `tc netem` row
 (`N qdisc(s) still shaping -- leftover fault injection?`); `ndt down` removes them along with the
 interfaces.

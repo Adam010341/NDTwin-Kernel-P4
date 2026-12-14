@@ -210,40 +210,6 @@ using the lab with `ndt claim` and read `ndt status` before you start a verb fro
 
 Failure direction: optimistic.
 
-### G-66 The telemetry source of a P4 bring-up stays in force after `ndt down` and `ndt clean`
-
-**What you see.** After `ndt up p4 ... --telemetry cooperative` (or `link` or `none`), or `ndt up p4
---app` of a package that declares a `telemetry.source` other than `auto`, followed by `ndt down` and
-`ndt clean`, the file `p4_proxy/mininet/telemetry_override` still holds that word. `ndt status`
-prints it on its `telemetry` row, `<word>   (p4_proxy/mininet/telemetry_override)`, where before the
-bring-up it printed `(p4_proxy/mininet/telemetry_override absent -- auto, then the package)`, and its
-`code` row counts the file among the uncommitted changes. `ndt status --check` does not fail on it
-and lists no problem for it: only the printed rows differ. So the third test of "Deciding that a lab
-was restored" in the user guide (section 4.10: `ndt status --check` agrees with the state at the
-start of your work) does not hold on that row, although every `ndt` verb that tears down or checks
-has passed.
-
-**When.** After any `ndt up p4` that settled on a word other than `auto`, until the next `ndt up p4`.
-That bring-up works the word out again (`--telemetry`, else the package's declaration, else `auto`)
-and writes it, removing the file for `auto` (it prints `telemetry    auto   (cleared
-p4_proxy/mininet/telemetry_override -- an absent knob IS auto)`), so the old word never decides a
-fabric that `ndt up p4` builds. A P4 topology or proxy started by hand reads the file and uses the old
-word. `ndt up ovs` does not touch the file.
-
-**Why.** `ndt` is the file's only writer, and only `ndt up p4` writes it (`telemetry_knob_apply`,
-called from `up_p4` in `tools/test_workflow/ndt`). `cmd_down` does not touch it, and `cmd_clean`
-clears the app-package knob (`app_knob_clear`) but not this one. Only a bring-up that does not finish
-puts it back to what it held before: one rolled back after a failure (`rollback_up`, which calls
-`refusal_put_back` on it) and one refused after its writes (`refusal_unwind`). The comment above
-`telemetry_knob_path` records the choice: `ndt down` does not clear it, and every `ndt up p4` applies
-the word it resolved. The `telemetry` row adds a problem only for a word that is not a telemetry
-source or for a link emitter that is dead or unreadable (`telemetry_rows`).
-
-**What to do.** If the file was absent when your work started, remove it once the lab is down, from
-the checkout's root: `rm -f p4_proxy/mininet/telemetry_override`. An absent file means `auto`, which
-is how `telemetry_knob_apply` itself clears it, and `ndt status` then prints the `absent` form again.
-If it held a word then, write that word back instead.
-
 ### G-67 (if `NDTWIN_P4_TOPO_FILE` is set) `ndt up p4 <n>` builds the fabric before that variable's model is checked
 
 **What you see.** With `NDTWIN_P4_TOPO_FILE` exported and naming a model whose host count is not the
