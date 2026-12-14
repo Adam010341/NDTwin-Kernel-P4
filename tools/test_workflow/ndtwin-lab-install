@@ -33,13 +33,12 @@
 # remembered: each run writes the grants its own options ask for, and says which lines it dropped
 # (for a grants file it did not write, or wrote for another account, only how many rule lines).
 #
-# A replaced grants or config file is kept: as <file>.prev when this installer wrote it, else as
-# <file>.orig. Neither is ever overwritten with something else: when a file the installer did not
-# write would replace a taken .orig, or the installer's file would replace a .prev it did not write,
-# the run refuses before anything is written and names the file to move away. --uninstall removes the helper, the power helper
-# and the grants file (only when its first line is this installer's); --purge also removes
-# /etc/ndtwin-lab.conf, only when its first line is this installer's. The .prev and .orig files
-# are never removed.
+# A grants or config file it replaces is first copied beside it to the first free name
+# <file>.keep.1, .keep.2, ... (a copy already kept with the same bytes is reused). Nothing but the
+# live file is ever overwritten, renamed or removed. --uninstall removes the helper, the power
+# helper and the grants file (only when its first line is this installer's, lines added by hand
+# below it included); --purge also removes /etc/ndtwin-lab.conf on the same condition. The .keep
+# files are never removed.
 #
 # Not yet verified on a live machine: run only by tests/shell/test_ndtwin_lab_install.sh.
 #
@@ -50,11 +49,12 @@
 #    anything is written (a broken one is refused) and again after the rename; if that fails the
 #    previous file is put back byte for byte. The kept files have a dot in their names, so sudo
 #    ignores them. A path that is a symbolic link or not a regular file is refused before anything
-#    is written. A grant names a program by its resolved path (every symbolic link followed), and
-#    only when that file and every directory above it are root-owned and not group- or
-#    other-writable; otherwise it names the user guide's path, resolved and checked the same way
-#    (a program not installed yet passes when its directories do), and when neither passes the
-#    run refuses that grant and writes nothing. A file whose
+#    is written. A grant names each program at the path where root's PATH finds it, as found (the
+#    path sudo itself looks up), and only when root alone can change what that path leads to:
+#    every directory on the way, the directory of every symbolic link on the way, and the file are
+#    root-owned and not group- or other-writable. Otherwise it names the user guide's path, checked
+#    the same way, and says why; when that fails too the run refuses and writes nothing. The same
+#    check covers /usr/local/sbin, where the helper goes. A file whose
 #    content and mode are already right is left alone and reported `unchanged`, so a second run
 #    changes nothing.
 #
@@ -169,46 +169,108 @@ resolve_user() {
 }
 
 # --- what the grants name -----------------------------------------------------------------------
-# root_only_path <path> -- print the path resolved (readlink -m: every symbolic link followed), rc 0
-# when nobody but root can change what is there: the resolved file and every directory above it
-# are owned by root and not group- or other-writable. A file that is not there yet passes when the
-# directories above it do, since only root can put it there. A grant names the RESOLVED path: a
-# link a user can repoint would be a grant for whatever the user points it at.
-root_only_path() {
-    local r p
-    r="$(readlink -m "$1" 2>/dev/null)" || return 1
-    [[ "$r" == /* ]] || return 1
-    p="$r"
-    while [[ ! -e "$p" ]]; do p="$(dirname "$p")"; done
-    while :; do
-        [[ "$(stat -c '%u' "$p" 2>/dev/null)" == 0 ]] || return 1
-        (( (0$(stat -c '%a' "$p" 2>/dev/null || echo 777) & 0022) == 0 )) || return 1
-        [[ "$p" == / ]] && break
-        p="$(dirname "$p")"
-    done
-    printf '%s' "$r"
+# root_only_node <path> -- rc 0 when root owns it and neither group nor others can write it.
+# `stat` is called in this one form only (the suite answers it with a stand-in for a fixture tree).
+# On rc 1, ROC_WHY says why and ROC_OBJ names the object.
+root_only_node() {
+    local s
+    ROC_OBJ="$1"
+    s="$(stat -c '%u %a' "$1" 2>/dev/null)" || { ROC_WHY="$1 cannot be read"; return 1; }
+    [[ "${s%% *}" == 0 ]] || { ROC_WHY="$1 is not owned by root"; return 1; }
+    (( (0${s##* } & 0022) == 0 )) || { ROC_WHY="$1 can be written by group or others"; return 1; }
 }
 
-# resolve_prog <var> <program> <fallback> -- the resolved path `command -v` finds, when
-# root_only_path passes it; else the guide's path, resolved and checked the same way, with a note
-# (PROG_NOTES); when neither passes, refuse: nothing has been written yet.
+# root_only_chain <absolute path> [dir] -- rc 0 when only root can change what the path leads to:
+# every directory the kernel passes through to reach it, the directory of every symbolic link on
+# the way (each link is replaced by its target and the walk goes on there, so the directory holding
+# it was already checked), and the file it ends at. A component that is not there passes: every
+# directory above it was checked, so only root can create it. With `dir`, the path may end at a
+# directory. On rc 1, ROC_WHY names the first thing that failed. Call it as a command, not in $(...).
+root_only_chain() {
+    local path="$1" want="${2:-}" cur=/ rest c t hops=0
+    ROC_WHY=""; ROC_OBJ=""
+    [[ "$path" == /* ]] || { ROC_WHY="$path is not an absolute path"; ROC_OBJ="$path"; return 1; }
+    root_only_node / || return 1
+    rest="${path#/}"
+    while [[ -n "$rest" ]]; do
+        c="${rest%%/*}"
+        if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+        case "$c" in
+            ""|.) continue ;;
+            ..)   cur="$(dirname "$cur")"; continue ;;   # cur holds no link, so its parent was checked
+        esac
+        t="${cur%/}/$c"
+        if [[ -L "$t" ]]; then
+            (( ++hops <= 40 )) || { ROC_WHY="too many symbolic links at $t"; ROC_OBJ="$t"; return 1; }
+            c="$(readlink "$t")" || { ROC_WHY="$t cannot be read"; ROC_OBJ="$t"; return 1; }
+            [[ "$c" != /* ]] || cur=/
+            rest="${c#/}${rest:+/$rest}"
+            continue
+        fi
+        [[ -e "$t" ]] || return 0
+        root_only_node "$t" || return 1
+        if [[ -d "$t" ]]; then cur="$t"; continue; fi
+        [[ -z "$rest" ]] || { ROC_WHY="$t is not a directory"; ROC_OBJ="$t"; return 1; }
+        return 0
+    done
+    [[ "$want" == dir ]] && return 0
+    ROC_WHY="$path is a directory"; ROC_OBJ="$path"; return 1
+}
+
+# resolve_prog <var> <program> <guide's path> -- which path the grant for <program> names (the
+# machine of the design): the first hit on the PATH (`type -P`), as found, when it can be written in
+# a rule (absolute, only the characters [A-Za-z0-9._+/-], which sudo reads literally) and
+# root_only_chain passes it; else the guide's path, as the guide spells it, under the same check,
+# with a note that gives the reason (absent included); else refuse. Nothing has been written yet.
+# Never a resolved path: a rule's last component must be the name ndt and the kernel call, or the
+# call does not match, and a link to a multi-call binary must not become a grant for all of it.
 PROG_NOTES=()
+PROG_NAME_RE='^/[A-Za-z0-9._+/-]*$'
 resolve_prog() {
-    local var="$1" prog="$2" fallback="$3" p r
-    p="$(command -v "$prog" 2>/dev/null || true)"
-    if [[ "$p" == /* && -e "$p" ]] && r="$(root_only_path "$p")"; then
-        printf -v "$var" '%s' "$r"
-        [[ "$r" == "$p" ]] || PROG_NOTES+=("note: $p (where $prog was found) resolves to $r; the grants name $r")
+    local var="$1" prog="$2" g="$3" p r why="" msg
+    p="$(type -P "$prog" 2>/dev/null || true)"
+    while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
+    if [[ -z "$p" ]]; then why=absent
+    elif ! [[ "$p" =~ $PROG_NAME_RE ]]; then why=unnamable
+    elif root_only_chain "$p"; then
+        printf -v "$var" '%s' "$p"
+        r="$(readlink -f "$p" 2>/dev/null || true)"
+        [[ -z "$r" || "$r" == "$p" ]] || PROG_NOTES+=("note: $p (where $prog was found) resolves to $r; the grants name $p")
+        return 0
+    else why="unsafe:$ROC_WHY"
+    fi
+    if root_only_chain "$g"; then
+        printf -v "$var" '%s' "$g"
+        case "$why" in
+            absent)    PROG_NOTES+=("note: $prog was not found on the PATH; the grants name $g, and work once it is installed there") ;;
+            unnamable) PROG_NOTES+=("note: $p (where $prog was found) cannot be written in a grant (it is relative, or has a character sudo reads specially), so the grants name $g; sudo runs $prog for $INST_USER only when the one it finds is that file") ;;
+            unsafe:*)  PROG_NOTES+=("note: $p (where $prog was found) is not a path only root can change (${why#unsafe:}), so the grants name $g; sudo runs $prog for $INST_USER only when the one it finds is that file") ;;
+        esac
         return 0
     fi
-    if r="$(root_only_path "$fallback")"; then
-        printf -v "$var" '%s' "$r"
-        [[ "$p" == /* ]] &&
-            PROG_NOTES+=("note: $p (where $prog was found) resolves to $(readlink -m "$p"), which, or a directory above it, is not root-owned or can be written by group or others, so the grants name $r")
-        return 0
+    msg="refusing to grant $prog: $g, the path the user guide shows, is not a path only root can change ($ROC_WHY)"
+    case "$why" in
+        unsafe:*)  msg+=", and neither is $p (${why#unsafe:})" ;;
+        unnamable) msg+=", and $p cannot be written in a grant" ;;
+    esac
+    die "$msg; nothing was written"
+}
+
+# helper_dir_refuse <path> -- what a helper path whose directory is not root's alone does to the
+# run. ONE place: the owner may make this a warning for a group-writable /usr/local/sbin (some
+# Debian installs ship it root:staff 2775); until then the run refuses.
+helper_dir_refuse() {
+    die "refusing: $1 would not be a path only root can change ($ROC_WHY); nothing was written. Make $ROC_OBJ owned by root and not writable by group or others (chown root $ROC_OBJ; chmod go-w $ROC_OBJ), then run this again"
+}
+
+# helper_paths_ok -- the helper and the power helper are written by this run as root 0755, so only
+# the directories above them are checked, on the real file system also under the test seam.
+helper_paths_ok() {
+    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_refuse "$INST_HELPER"
+    if [[ "$P4_INCLUDED" == yes ]]; then
+        root_only_chain "$(dirname "$INST_POWER")" dir || helper_dir_refuse "$INST_POWER"
     fi
-    [[ -n "$p" ]] || p="(not on the PATH)"
-    die "refusing to grant $prog: neither $p nor $fallback is a path only root can change (the file and every directory above it root-owned and not group- or other-writable); nothing was written"
+    return 0
 }
 
 # The bmv2 binary the override names: its first line that is not blank or a comment.
@@ -328,14 +390,42 @@ conf_text() {
 }
 
 # --- writing one file ---------------------------------------------------------------------------
-# put <candidate> <real path> <mode> <header|""> [validator] -- sets PUT to what happened and BACKUP
-# to the file the replaced one was kept in (empty when none). With a header, the file being
-# replaced is kept: as <target>.prev when it starts with that header (this installer's own
-# previous file), else once as <target>.orig, which no later run overwrites (if .orig is already
-# taken, as .prev). The only validator is visudo_file, and its refusal names what the user would type.
+# Temporary files this run makes beside the targets (all dotted, so sudo skips them); the EXIT trap
+# removes whatever is left, so an exit at any point leaves none behind.
+TEMPS=()
+
+# keep_copy <target> <real path> -- copy the live file to the first free <target>.keep.N before it
+# is replaced, and set BACKUP / BACKUP_REAL. A regular keep file with the same bytes is reused. A
+# name in use (a file, a link, a directory: anything) is skipped, and the copy is made with link(2),
+# which never replaces anything, so no keep file, and nothing a user put at such a name, is ever
+# written over. rc 1 when no copy could be kept.
+keep_copy() {
+    local target="$1" real="$2" k n tmp
+    for k in "$target".keep.*; do
+        [[ -f "$k" && ! -L "$k" && "${k##*.keep.}" =~ ^[0-9]+$ ]] || continue
+        if cmp -s "$target" "$k"; then BACKUP="$k"; BACKUP_REAL="$real.keep.${k##*.keep.}"; return 0; fi
+    done
+    tmp="$(dirname "$target")/.$(basename "$target").keep.$$"
+    TEMPS+=("$tmp")
+    rm -f "$tmp"
+    cp -p "$target" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+    n=1
+    while :; do
+        if [[ -e "$target.keep.$n" || -L "$target.keep.$n" ]]; then n=$((n + 1)); continue; fi
+        if ln "$tmp" "$target.keep.$n" 2>/dev/null; then break; fi
+        if [[ -e "$target.keep.$n" || -L "$target.keep.$n" ]]; then n=$((n + 1)); continue; fi
+        rm -f "$tmp"; return 1
+    done
+    rm -f "$tmp"
+    BACKUP="$target.keep.$n"; BACKUP_REAL="$real.keep.$n"
+}
+
+# put <candidate> <real path> <mode> <keep yes|no> [validator] -- sets PUT to what happened, and
+# BACKUP / BACKUP_REAL to the keep file the replaced one was copied to (empty when none). The only
+# validator is visudo_file, and its refusal names what the user would type.
 PUT=""; BACKUP=""; BACKUP_REAL=""
 put() {
-    local src="$1" real="$2" mode="$3" header="$4" check="${5:-}" target tmp out bk=""
+    local src="$1" real="$2" mode="$3" keep="$4" check="${5:-}" target tmp out
     target="$(dest "$real")"
     if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$src" "$target" &&
        [[ "$(stat -c '%a %u %g' "$target")" == "$mode $INST_UID $INST_GID" ]]; then
@@ -343,6 +433,7 @@ put() {
     fi
     mkdir -p "$(dirname "$target")"
     tmp="$(dirname "$target")/.$(basename "$target").new.$$"
+    TEMPS+=("$tmp")
     rm -f "$tmp"
     install "${INST_OWNER[@]}" -m "$mode" "$src" "$tmp"
     if [[ -n "$check" ]] && ! out="$("$check" "$tmp" 2>&1)"; then
@@ -351,34 +442,12 @@ put() {
 $out"
     fi
     PUT=installed; BACKUP=""; BACKUP_REAL=""
-    if [[ -n "$header" && -f "$target" ]]; then
-        if [[ "$(head -n 1 "$target")" == "$header" ]]; then bk=prev; else bk=orig; fi
-        rm -f "$tmp.keep"
-        cp -p "$target" "$tmp.keep"
-        mv -fT "$tmp.keep" "$target.$bk"
-        BACKUP="$target.$bk"; BACKUP_REAL="$real.$bk"
-        PUT="installed (previous kept as $real.$bk)"
+    if [[ "$keep" == yes && -f "$target" ]]; then
+        # The temp is left to the EXIT trap here.
+        keep_copy "$target" "$real" || die "could not keep a copy of $real, so it was not replaced"
+        PUT="installed (previous kept as $BACKUP_REAL)"
     fi
     mv -fT "$tmp" "$target"
-}
-
-# backup_free <candidate> <real path> <mode> <header> -- before anything is written: when this run
-# will replace the file, refuse if the file it would be kept in holds something this installer
-# must not overwrite. A hand-written file goes to .orig, which is never overwritten, so a taken
-# .orig refuses; the installer's own previous file goes to .prev, which is refused when what is
-# there now was not written by the installer.
-backup_free() {
-    local src="$1" real="$2" mode="$3" header="$4" t; t="$(dest "$real")"
-    [[ -f "$t" ]] || return 0
-    if cmp -s "$src" "$t" && [[ "$(stat -c '%a %u %g' "$t")" == "$mode $INST_UID $INST_GID" ]]; then return 0; fi
-    if [[ "$(head -n 1 "$t")" == "$header" ]]; then
-        if [[ -f "$t.prev" && "$(head -n 1 "$t.prev")" != "$header" ]]; then
-            die "$real.prev holds a file this installer did not write; move it away, then run this again; nothing was written"
-        fi
-    elif [[ -e "$t.orig" ]]; then
-        die "$real.orig already holds an earlier file this installer did not write; move $real or $real.orig away, then run this again; nothing was written"
-    fi
-    return 0
 }
 
 # must_be_regular <real path>... -- refuse, before anything is written, a path that is a symbolic
@@ -403,9 +472,13 @@ visudo_whole() {
         return 0
     fi
     if [[ -n "$BACKUP" ]]; then
-        cp -p "$BACKUP" "$target.restore.$$"
-        mv -fT "$target.restore.$$" "$target"
-        die "visudo -c found the whole sudo configuration broken after the install; the previous $INST_SUDOERS is back:
+        TEMPS+=("$target.restore.$$")
+        if cp -p "$BACKUP" "$target.restore.$$" 2>/dev/null && mv -fT "$target.restore.$$" "$target"; then
+            die "visudo -c found the whole sudo configuration broken after the install; the previous $INST_SUDOERS is back:
+$out"
+        fi
+        rm -f "$target"
+        die "visudo -c found the whole sudo configuration broken after the install, and the previous file could not be put back, so $INST_SUDOERS was removed; the previous one is $BACKUP_REAL:
 $out"
     fi
     rm -f "$target"
@@ -420,7 +493,7 @@ $out"
 # describing the status of sudoers"; it does not promise a line per included file. sudoers(5): an
 # `@includedir /etc/sudoers.d` line (`#includedir` is the older spelling of the same directive) makes
 # sudo read each file in it, "skipping file names that end in ~ or contain a . character" -- which
-# is also why the .prev and .new files this writes are inert.
+# is also why the .keep and .new files this writes are inert.
 includes_dir() {
     local f; f="$(dest /etc/sudoers)"
     [[ -r "$f" ]] || { say "  warning: cannot read /etc/sudoers to see whether it reads /etc/sudoers.d, where $INST_SUDOERS is"; return 0; }
@@ -474,7 +547,7 @@ resolve_progs() {
 }
 
 if [[ "$MODE" == print ]]; then
-    resolve_user; decide_p4; resolve_progs
+    resolve_user; decide_p4; resolve_progs; helper_paths_ok
     for n in "${PROG_NOTES[@]}"; do printf '%s\n' "$n" >&2; done
     sudoers_block; exit 0
 fi
@@ -503,8 +576,8 @@ if [[ "$MODE" == uninstall ]]; then
         printf '  %-34s kept: this installer did not write it (its first line is not the installer'"'"'s)\n' "$INST_CONF"
     fi
     # The earlier files are the user's; an uninstall never takes them.
-    for f in "$INST_SUDOERS.prev" "$INST_SUDOERS.orig" "$INST_CONF.prev" "$INST_CONF.orig"; do
-        if [[ -e "$(dest "$f")" ]]; then printf '  %-34s kept (the file this installer replaced)\n' "$f"; fi
+    for f in "$(dest "$INST_SUDOERS")".keep.* "$(dest "$INST_CONF")".keep.*; do
+        if [[ -e "$f" || -L "$f" ]]; then printf '  %-34s kept (a file this installer replaced)\n' "${f#"$INST_ROOT"}"; fi
     done
     say "ndtwin-lab-install: done"
     exit 0
@@ -517,13 +590,17 @@ decide_p4
 old_values
 decide_conf
 resolve_progs
-# Every path this run writes, and every file it keeps a replaced one in, is a regular file or absent.
-must_be_regular "$INST_HELPER" "$INST_CONF" "$INST_CONF.prev" "$INST_CONF.orig" \
-    "$INST_SUDOERS" "$INST_SUDOERS.prev" "$INST_SUDOERS.orig"
+helper_paths_ok
+# Every path this run writes is a regular file or absent, and a file it replaces can be read (so a
+# copy of it can be kept).
+must_be_regular "$INST_HELPER" "$INST_CONF" "$INST_SUDOERS"
 [[ "$P4_INCLUDED" == no ]] || must_be_regular "$INST_POWER"
+for f in "$INST_CONF" "$INST_SUDOERS"; do
+    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written"; fi
+done
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK"; rm -f "${TEMPS[@]}"' EXIT
 conf_text > "$WORK/conf"
 sudoers_block > "$WORK/sudoers"
 # The candidate config must be one the helper accepts, before anything is written.
@@ -531,10 +608,6 @@ if ! ( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1 ); then
     reason="$( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1; printf '%s' "$LAB_CONF_ERROR" )"
     die "the helper would refuse this config file, so nothing was written: ${reason//$WORK\/conf/the new $INST_CONF}"
 fi
-
-# Where a replaced file would be kept must be free, before anything is written.
-backup_free "$WORK/conf" "$INST_CONF" 644 "$INST_CONF_HEADER"
-backup_free "$WORK/sudoers" "$INST_SUDOERS" 440 "$INST_SUDOERS_HEADER"
 
 # A configuration that is already broken is not this run's to repair, and a rollback after the
 # rename would blame the install for it: refuse first.
@@ -547,16 +620,16 @@ say "ndtwin-lab-install: for user $INST_USER, from $INST_CHECKOUT${INST_ROOT:+ (
 say "  P4 power control: $P4_WHY"
 for n in "${PROG_NOTES[@]}"; do say "  $n"; done
 
-put "$INST_HELPER_SRC" "$INST_HELPER" 755 ""
+put "$INST_HELPER_SRC" "$INST_HELPER" 755 no
 printf '  %-34s %s  sha256 %.8s\n' "$INST_HELPER" "$PUT" "$(sha256sum "$INST_HELPER_SRC")"
 if [[ "$P4_INCLUDED" == yes ]]; then
-    put "$INST_POWER_SRC" "$INST_POWER" 755 ""
+    put "$INST_POWER_SRC" "$INST_POWER" 755 no
     printf '  %-34s %s  sha256 %.8s\n' "$INST_POWER" "$PUT" "$(sha256sum "$INST_POWER_SRC")"
 elif [[ -e "$(dest "$INST_POWER")" ]]; then
     printf '  %-34s %s\n' "$INST_POWER" "left as it is; the new grants do not name it"
 fi
 
-put "$WORK/conf" "$INST_CONF" 644 "$INST_CONF_HEADER"
+put "$WORK/conf" "$INST_CONF" 644 yes
 printf '  %-34s %s\n' "$INST_CONF" "$PUT"
 [[ -z "$OLD_NOTE" ]] || say "    note: $OLD_NOTE"
 for k in "${INST_KEYS[@]}"; do
@@ -575,7 +648,7 @@ done
     say "    warning: NTG_DIR=${VAL[NTG_DIR]} is not a Network-Traffic-Generator checkout; topo-start will refuse it"
 
 [[ ! -f "$(dest "$INST_SUDOERS")" ]] || cp "$(dest "$INST_SUDOERS")" "$WORK/sudoers.before" 2>/dev/null || true
-put "$WORK/sudoers" "$INST_SUDOERS" 440 "$INST_SUDOERS_HEADER" visudo_file
+put "$WORK/sudoers" "$INST_SUDOERS" 440 yes visudo_file
 if [[ "$PUT" == unchanged ]]; then
     printf '  %-34s %s\n' "$INST_SUDOERS" "unchanged"
 else

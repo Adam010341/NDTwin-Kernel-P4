@@ -107,9 +107,8 @@ report "I2: the target is written in place instead of renamed over" "$m" \
 
 # The whole-configuration check fails and the new file stays.
 m=$(mutant i3 "$INST" \
-    '        cp -p "$BACKUP" "$target.restore.$$"
-        mv -fT "$target.restore.$$" "$target"' \
-    '        :')
+    '        if cp -p "$BACKUP" "$target.restore.$$" 2>/dev/null && mv -fT "$target.restore.$$" "$target"; then' \
+    '        if false; then')
 report "I3: the previous grants file is not put back" "$m" \
        "🔴 the previous grants file is back after visudo -c fails"
 
@@ -206,10 +205,10 @@ report "I15: nothing checks that /etc/sudoers reads /etc/sudoers.d" "$m" \
        "🔴 an /etc/sudoers without @includedir /etc/sudoers.d is warned about"
 
 m=$(mutant i16 "$INST" \
-    "        if [[ -e \"\$(dest \"\$f\")\" ]]; then printf '  %-34s kept (the file this installer replaced)\\n' \"\$f\"; fi" \
-    '        rm -f "$(dest "$f")"')
-report "I16: an uninstall deletes the earlier files" "$m" \
-       "🔴 the helper, the power helper and the grants are gone; the config and the .prev stay"
+    "        if [[ -e \"\$f\" || -L \"\$f\" ]]; then printf '  %-34s kept (a file this installer replaced)\\n' \"\${f#\"\$INST_ROOT\"}\"; fi" \
+    '        rm -rf "$f"')
+report "I16: an uninstall deletes the keep files" "$m" \
+       "🔴 the helper, the power helper and the grants are gone; the config and every keep file stay"
 
 m=$(mutant i17 "$INST" \
     '    elif [[ -f "$c" && ! -L "$c" && "$(head -n 1 "$c")" == "$INST_CONF_HEADER" ]]; then' \
@@ -256,12 +255,6 @@ m=$(mutant i23 "$INST" \
 report "I23: a directory at a written path is written into" "$m" \
        "🔴 a directory at the helper path is refused"
 
-m=$(mutant i24 "$INST" \
-    '    if [[ "$p" == /* && -e "$p" ]] && r="$(root_only_path "$p")"; then' \
-    '    if [[ "$p" == /* && -e "$p" ]] && r="$(readlink -m "$p")"; then')
-report "I24: a program anyone could replace is named in a grant" "$m" \
-       "🔴 a user-writable ovs-vsctl on PATH is not named; the guide's path is"
-
 m=$(mutant i25 "$INST" \
     'if ! out="$(visudo -c 2>&1)"; then
     die "visudo -c reports that the sudo configuration is already broken' \
@@ -276,32 +269,6 @@ m=$(mutant i26 "$INST" \
 report "I26: --print-sudoers and --uninstall together: the last one wins" "$m" \
        "🔴 --print-sudoers with --uninstall is refused as a usage error"
 
-m=$(mutant i27 "$INST" \
-    '        if [[ "$(head -n 1 "$target")" == "$header" ]]; then bk=prev; else bk=orig; fi' \
-    '        bk=prev')
-report "I27: a hand-written file goes to .prev, where the next run overwrites it" "$m" \
-       "🔴 the hand-written file is kept once as .orig"
-
-m=$(mutant i28 "$INST" \
-    '    elif [[ -e "$t.orig" ]]; then' \
-    '    elif false; then')
-report "I28: a second hand-written file overwrites a taken .orig" "$m" \
-       "🔴 a second hand-written grants file with .orig taken: the run refuses"
-
-m=$(mutant i31 "$INST" \
-    '        if [[ -f "$t.prev" && "$(head -n 1 "$t.prev")" != "$header" ]]; then' \
-    '        if false; then')
-report "I31: a .prev the installer did not write is overwritten" "$m" \
-       "🔴 a .prev this installer did not write is never overwritten: the run refuses"
-
-m=$(mutant i32 "$INST" \
-    '        printf -v "$var" '"'"'%s'"'"' "$r"
-        [[ "$r" == "$p" ]] ||' \
-    '        printf -v "$var" '"'"'%s'"'"' "$p"
-        [[ "$r" == "$p" ]] ||')
-report "I32: the grant names the link it found, not the program it resolves to" "$m" \
-       "🔴 a user-owned link on PATH: the grant names the resolved root-owned program"
-
 m=$(mutant i29 "$INST" \
     '    lost_rules "$WORK/sudoers.before" "$WORK/sudoers"' \
     '    :')
@@ -312,7 +279,103 @@ m=$(mutant i30 "$INST" \
     '    grep -v -e '"'"'^[[:space:]]*#'"'"' -e '"'"'^[[:space:]]*$'"'"' "$old" | awk -v u="$INST_USER" '"'"'$1 != u {f=1} END {exit f ? 0 : 1}'"'"'' \
     '    return 1')
 report "I30: a file written for another account is taken as this account's" "$m" \
-       "🔴 a file written for another account: the count is said, kept as .prev"
+       "🔴 a file written for another account: the count is said, and the keep file named"
+
+# --- which path a grant names (machine A) -------------------------------------------------------
+# [Co-developed with claude code -- Adam]
+m=$(mutant ar1 "$INST" \
+    '    elif root_only_chain "$p"; then' \
+    '    elif true; then')
+report "A-r1: the found path is accepted without the walk" "$m" \
+       "🔴 P8 a directory another user owns: the guide's path"
+
+m=$(mutant ar2 "$INST" \
+    '        printf -v "$var" '"'"'%s'"'"' "$p"
+        r="$(readlink -f "$p" 2>/dev/null || true)"' \
+    '        printf -v "$var" '"'"'%s'"'"' "$(readlink -f "$p")"
+        r="$(readlink -f "$p" 2>/dev/null || true)"')
+report "A-r2: the grant names the resolved path" "$m" \
+       "🔴 P3 a link to a differently named program is named as found, never as that program"
+
+m=$(mutant ar3 "$INST" \
+    '    [[ "${s%% *}" == 0 ]] || { ROC_WHY="$1 is not owned by root"; return 1; }' \
+    '    :')
+report "A-r3: the owner test always passes" "$m" \
+       "🔴 P8 a directory another user owns: the guide's path"
+
+m=$(mutant ar4 "$INST" \
+    '    (( (0${s##* } & 0022) == 0 )) || { ROC_WHY="$1 can be written by group or others"; return 1; }' \
+    '    :')
+report "A-r4: the mode test always passes" "$m" \
+       "🔴 P6 a group-writable root-owned directory on PATH: the guide's path"
+
+m=$(mutant ar5 "$INST" \
+    '            c="$(readlink "$t")" || { ROC_WHY="$t cannot be read"; ROC_OBJ="$t"; return 1; }' \
+    '            c="$(readlink -f "$t")" || { ROC_WHY="$t cannot be read"; ROC_OBJ="$t"; return 1; }')
+report "A-r5: a link jumps to its resolved target instead of walking it" "$m" \
+       "🔴 P5 a middle link in a group-writable directory: the guide's path"
+
+m=$(mutant ar6 "$INST" \
+    '    if root_only_chain "$g"; then' \
+    '    if true; then')
+report "A-r6: the guide's path is accepted without the walk" "$m" \
+       "🔴 P12 not on the PATH and the guide's directory not root's alone: refused"
+
+m=$(mutant ar7 "$INST" \
+    '    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_refuse "$INST_HELPER"' \
+    '    :')
+report "A-r7: the helper's directory is not checked" "$m" \
+       "🔴 P14 a group-writable /usr/local/sbin: refused, nothing written"
+
+m=$(mutant ar8 "$INST" \
+    '    elif ! [[ "$p" =~ $PROG_NAME_RE ]]; then why=unnamable' \
+    '    elif false; then why=unnamable')
+report "A-r8: the character test is removed" "$m" \
+       "P13 a found path sudo would read specially: the guide's path, and the note says why"
+
+m=$(mutant ar9 "$INST" \
+    '            absent)    PROG_NOTES+=("note: $prog was not found on the PATH; the grants name $g, and work once it is installed there") ;;' \
+    '            absent)    : ;;')
+report "A-r9: a missing program gets no note" "$m" \
+       "P11 not on the PATH: the guide's path, and the note says so"
+
+# --- keeping a replaced file (machine B) ----------------------------------------------------------
+m=$(mutant br1 "$INST" \
+    '        if [[ -e "$target.keep.$n" || -L "$target.keep.$n" ]]; then n=$((n + 1)); continue; fi
+        if ln "$tmp" "$target.keep.$n" 2>/dev/null; then break; fi' \
+    '        if ln -f "$tmp" "$target.keep.$n" 2>/dev/null; then break; fi')
+report "B-r1: a keep name in use is written over" "$m" \
+       "🔴 K7 a user's file at keep.1 is left byte for byte"
+
+m=$(mutant br2 "$INST" \
+    '        if cmp -s "$target" "$k"; then BACKUP="$k"; BACKUP_REAL="$real.keep.${k##*.keep.}"; return 0; fi' \
+    '        :')
+report "B-r2: an identical copy is kept again" "$m" \
+       "🔴 K10 going back and forth between two option sets keeps exactly two copies"
+
+m=$(mutant br3 "$INST" \
+    '        keep_copy "$target" "$real" || die "could not keep a copy of $real, so it was not replaced"' \
+    '        :')
+report "B-r3: the replaced file is not kept" "$m" \
+       "🔴 K3 the previous one is kept as ndtwin-lab.keep.1"
+
+m=$(mutant br4 "$INST" \
+    '    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written"; fi' \
+    '    :')
+report "B-r4: an unreadable file is not refused first" "$m" \
+       "🔴 K13 an unreadable grants file is refused, nothing written"
+
+m=$(mutant br5 "$INST" \
+    '        if cp -p "$BACKUP" "$target.restore.$$" 2>/dev/null && mv -fT "$target.restore.$$" "$target"; then' \
+    '        cp -p "$BACKUP" "$target.restore.$$"; mv -fT "$target.restore.$$" "$target"; if true; then')
+report "B-r5: a failed copy back leaves the new grants file in place" "$m" \
+       "🔴 K15 a failed copy back removes the grants file and names the keep file"
+
+m=$(mutant br6 "$INST" \
+    'trap '"'"'rm -rf "$WORK"; rm -f "${TEMPS[@]}"'"'"' EXIT' \
+    'trap '"'"'rm -rf "$WORK"'"'"' EXIT')
+report "B-r6: the EXIT trap leaves the temporary files" "$m" \
+       "  K16 and no temporary file is left"
 
 echo
 echo "control -- a comment-only change must stay green:"

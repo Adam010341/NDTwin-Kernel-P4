@@ -54,7 +54,7 @@ ME="$(id -un)"
 # --- the bin directory: links to what the installer needs, and the stand-ins --------------------
 BIN="$T/bin"; mkdir -p "$BIN"
 for tool in bash env install cmp mv rm cp mkdir cat sed grep stat id getent dirname basename \
-            readlink sha256sum cut head tr mktemp chmod awk sort date touch ls tail wc pwd; do
+            readlink sha256sum cut head tr mktemp chmod awk sort date touch ls tail wc pwd ln; do
     p="$(type -P "$tool" || true)"
     [[ -n "$p" ]] || { echo "  FAILED   this machine has no $tool"; FAIL=1; summary; exit 1; }
     ln -s "$p" "$BIN/$tool"
@@ -82,6 +82,34 @@ echo "sudo: refused by the test stand-in" >&2
 exit 1
 STANDIN
 chmod 755 "$BIN/visudo" "$BIN/sudo"
+# A stand-in for `stat`, put first on PATH only by the runs that ask for it. It answers the one form
+# the installer's path check uses, `stat -c '%u %a' <path>`: "0 777" for the exact paths in
+# STAT_FAKE_WRITABLE, "0 755" for the exact paths in STAT_FAKE_ROOT_EXACT, "0 <real mode>" for
+# anything under STAT_FAKE_ROOT_UNDER, and the real answer otherwise; every other call goes to the
+# real stat. So a fixture tree under $T/rootfs stands for root-owned files with their real modes,
+# and fixtures elsewhere under $T for another user's, without root and without a seam in the product.
+STATBIN="$T/statbin"; mkdir -p "$STATBIN"
+cat > "$STATBIN/stat" <<STANDIN
+#!/bin/bash
+if [[ "\$1" == -c && "\$2" == '%u %a' && \$# == 3 ]]; then
+    p="\$3"
+    IFS=: read -ra L <<<"\${STAT_FAKE_WRITABLE:-}"; for x in "\${L[@]}"; do [[ -n "\$x" && "\$p" == "\$x" ]] && { echo "0 777"; exit 0; }; done
+    IFS=: read -ra L <<<"\${STAT_FAKE_ROOT_EXACT:-}"; for x in "\${L[@]}"; do [[ -n "\$x" && "\$p" == "\$x" ]] && { echo "0 755"; exit 0; }; done
+    u="\${STAT_FAKE_ROOT_UNDER:-}"
+    if [[ -n "\$u" && ( "\$p" == "\$u" || "\$p" == "\$u"/* ) ]]; then m="\$($(type -P stat) -c '%a' "\$p")" || exit 1; echo "0 \$m"; exit 0; fi
+fi
+exec $(type -P stat) "\$@"
+STANDIN
+chmod 755 "$STATBIN/stat"
+# A stand-in for `cp` that fails when its destination matches CP_FAIL_DEST (a shell pattern).
+CPBIN="$T/cpbin"; mkdir -p "$CPBIN"
+cat > "$CPBIN/cp" <<STANDIN
+#!/bin/bash
+last="\${@: -1}"
+case "\$last" in \$CP_FAIL_DEST) echo "cp: the stand-in refuses \$last" >&2; exit 1 ;; esac
+exec $(type -P cp) "\$@"
+STANDIN
+chmod 755 "$CPBIN/cp"
 # For every run that is not under a stage (each one a refusal): only what the refusals need --
 # bash, env, readlink, dirname, stat -- and the visudo stand-in, which writes only to this suite's
 # own log. No tool that writes a file is there, so an installer that failed to refuse could not
@@ -150,6 +178,21 @@ new_stage() { local d; d="$(mktemp -d "$T/stage.XXXXXX")"; chmod 755 "$d"; mkdir
               : > "$VLOG"; printf '%s' "$d"; }
 files_in() { ( cd "$1" && find . -type f -o -type l | grep -vx './etc/sudoers' | sort | tr '\n' ' ' ); }
 rules() { grep -v '^#' "$1"; }
+keeps_in() { ( cd "$1" && find . -name '*.keep.*' | sort | tr '\n' ' ' ); }
+# names_ok <rule lines> -- "yes" when the last path component of every command every rule line names
+# is one ndt or the kernel calls it by (P0); else the first offending command.
+names_ok() {
+    local line cmds c w
+    while IFS= read -r line; do
+        [[ "$line" == *"NOPASSWD: "* ]] || continue
+        cmds="${line#*NOPASSWD: }"
+        while IFS= read -r c; do
+            w="${c#"${c%%[![:space:]]*}"}"; w="${w%% *}"
+            case "${w##*/}" in ndtwin-lab|ovs-vsctl|ndtwin-p4-power|ifconfig|tc) ;; *) echo "no: $w"; return ;; esac
+        done < <(tr ',' '\n' <<<"$cmds")
+    done <<<"$1"
+    echo yes
+}
 
 # ==============================================================================================
 echo "1. a fresh install, P4 present, everything beside the checkout"
@@ -187,6 +230,8 @@ check "it says the grants parsed"                  yes "$(has "installed, visudo
 check "it ends with done"                          yes "$(has "ndtwin-lab-install: done." "$out")"
 check "it says it wrote under the stage"           yes "$(has "written under $S1: NDTWIN_LAB_INSTALL_ROOT" "$out")"
 check "🔴 an /etc/sudoers that reads /etc/sudoers.d gives no warning" no "$(has "warning:" "$out")"
+check "P0 every command in the grants is named by what ndt and the kernel call" yes "$(names_ok "$(rules "$S1/etc/sudoers.d/ndtwin-lab")")"
+check "K1 nothing to keep on a first install"       "" "$(keeps_in "$S1")"
 echo "$out" > "$T/first-run.txt"
 
 # ==============================================================================================
@@ -199,17 +244,18 @@ check "🔴 second run: every file keeps its mtime and inode" "$before" \
       "$(stat -c '%n %Y.%y %i' "$S1/usr/local/sbin/ndtwin-lab" "$S1/usr/local/sbin/ndtwin-p4-power" "$S1/etc/ndtwin-lab.conf" "$S1/etc/sudoers.d/ndtwin-lab")"
 check "  and each is reported unchanged"           4 "$(grep -c ' unchanged' <<<"$out")"
 check "  and visudo -cf was not needed"            "-c" "$(cat "$VLOG")"
-check "  and no .prev file was made"               "" "$(ls "$S1/etc" "$S1/etc/sudoers.d" | grep -F .prev)"
+check "K2 and no keep file was made"                "" "$(keeps_in "$S1")"
 
 # ==============================================================================================
-echo "3. a changed grants file replaces the old one by a rename and keeps it as .prev"
+echo "3. a changed grants file replaces the old one by a rename and keeps a copy of it"
 old_sha="$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab")"; old_ino="$(stat -c %i "$S1/etc/sudoers.d/ndtwin-lab")"
 out="$(run_inst "$S1" -- --ovs-power)"
 check "rc 0"                                       0 "$(rc_of "$out")"
 check "🔴 the grants file is replaced by a rename, never written in place" yes \
       "$([[ "$(stat -c %i "$S1/etc/sudoers.d/ndtwin-lab")" != "$old_ino" ]] && echo yes || echo no)"
-check "  the previous one is kept as ndtwin-lab.prev" "$old_sha" "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.prev" 2>/dev/null)"
-check "  and it says so"                           yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.prev" "$out")"
+check "🔴 K3 the previous one is kept as ndtwin-lab.keep.1" "$old_sha" "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.keep.1" 2>/dev/null)"
+check "  and it says so"                           yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.keep.1" "$out")"
+keep1_sha="$old_sha"
 
 # ==============================================================================================
 echo "4. a candidate visudo refuses is never installed"
@@ -231,6 +277,23 @@ out="$(run_inst "$S1" VISUDO_C_FAIL_ON=2 -- --link-faults)"
 check "rc 1"                                       1 "$(rc_of "$out")"
 check "🔴 the previous grants file is back after visudo -c fails" "$before" "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab")"
 check "  and it says so"                           yes "$(has "the previous /etc/sudoers.d/ndtwin-lab is back" "$out")"
+check "K14 and the keep file made on the way is there with those bytes" "$before" "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.keep.2" 2>/dev/null)"
+keep2_sha="$before"
+# K15: the copy back fails too (a cp stand-in refuses the restore temp): the grants file is removed,
+# so sudo is as it was before the run, and the message names where the previous file is.
+S5k="$(new_stage)"; run_inst "$S5k" >/dev/null
+k15_before="$(sha256sum < "$S5k/etc/sudoers.d/ndtwin-lab")"
+out="$(run_inst "$S5k" PATH="$CPBIN:$BIN" CP_FAIL_DEST='*.restore.*' VISUDO_C_FAIL_ON=2 -- --ovs-power)"
+check "🔴 K15 a failed copy back removes the grants file and names the keep file" "1 no yes" \
+      "$(rc_of "$out") $([[ -e "$S5k/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no) $(has "the previous file could not be put back, so /etc/sudoers.d/ndtwin-lab was removed; the previous one is /etc/sudoers.d/ndtwin-lab.keep.1" "$out")"
+check "  and the keep file holds the previous bytes" "$k15_before" "$(sha256sum < "$S5k/etc/sudoers.d/ndtwin-lab.keep.1" 2>/dev/null)"
+check "  K15 and no temporary file is left"        "" "$( cd "$S5k/etc/sudoers.d" && ls -A | grep -E '\.(new|restore|keep)\.[0-9]+$' | grep '^\.' )"
+# K16: no copy can be kept (a cp stand-in refuses the keep temp): the file is not replaced.
+S5k="$(new_stage)"; run_inst "$S5k" >/dev/null; k16_before="$(sha256sum < "$S5k/etc/sudoers.d/ndtwin-lab")"
+out="$(run_inst "$S5k" PATH="$CPBIN:$BIN" CP_FAIL_DEST='*.keep.*' -- --link-faults)"
+check "🔴 K16 when no copy can be kept the file is not replaced" "1 yes $k16_before" \
+      "$(rc_of "$out") $(has "could not keep a copy of /etc/sudoers.d/ndtwin-lab, so it was not replaced" "$out") $(sha256sum < "$S5k/etc/sudoers.d/ndtwin-lab")"
+check "  K16 and no temporary file is left"        "" "$( cd "$S5k/etc/sudoers.d" && ls -A | grep '^\.' )"
 S5="$(new_stage)"
 out="$(run_inst "$S5" VISUDO_C_FAIL_ON=2)"
 check "with no previous file, the new one is removed again" no "$([[ -e "$S5/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no)"
@@ -308,17 +371,14 @@ check "🔴 the installed file's other paths are kept" yes "$(has "NTG_PY=/opt/n
 check "  SIM_DIR too"                              yes "$(has "SIM_DIR=/opt/sim" "$conf")"
 check "  and it says where each came from"         yes "$(has "NTG_PY=/opt/ntg/bin/python  (kept from the installed file)" "$out")"
 check "  and warns that NTG_PY is not an executable" yes "$(has "warning: NTG_PY=/opt/ntg/bin/python is not an executable" "$out")"
-check "  the hand-written file is kept as .orig"   yes "$(has "NTG_DIR=/opt/ntg-checkout" "$(cat "$S8/etc/ndtwin-lab.conf.orig" 2>/dev/null)")"
+check "  the hand-written file is kept as keep.1"  yes "$(has "NTG_DIR=/opt/ntg-checkout" "$(cat "$S8/etc/ndtwin-lab.conf.keep.1" 2>/dev/null)")"
 # A trusted file that names another kernel tree: the installer still writes this checkout.
 mkdir -p "$WS/other-tree/p4_proxy/mininet"; : > "$WS/other-tree/p4_proxy/mininet/ntg_bmv2_topo.py"
-# (The user moves the earlier hand-written file away first: a taken .orig refuses the run, section 12.)
-rm -f "$S8/etc/ndtwin-lab.conf.orig"
 printf 'KERNEL_DIR=%s\n' "$WS/other-tree" > "$S8/etc/ndtwin-lab.conf"; chmod 644 "$S8/etc/ndtwin-lab.conf"
 run_inst "$S8" >/dev/null
 check "🔴 KERNEL_DIR is always this checkout, whatever the installed file named" "KERNEL_DIR=$CK" \
       "$(grep '^KERNEL_DIR=' "$S8/etc/ndtwin-lab.conf")"
 # A file the helper would not use (group/other-writable): nothing of it is carried over.
-rm -f "$S8/etc/ndtwin-lab.conf.orig"
 printf 'KERNEL_DIR=%s\nNTG_PY=/opt/from-a-writable-file\n' "$CK" > "$S8/etc/ndtwin-lab.conf"
 chmod 666 "$S8/etc/ndtwin-lab.conf"
 out="$(run_inst "$S8")"
@@ -332,10 +392,10 @@ siblings
 echo "9. the optional lines, and the user guide's rule file, are the installer's"
 pr="$(run_inst "$(new_stage)" -- --print-sudoers --user "$ME" --no-p4-power)"
 check "--print-sudoers needs no root and prints the default grants" "$ME ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab
-$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$(grep -v -e '^#' -e '^RC=' <<<"$pr")"
+$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$(grep -v -e '^#' -e '^RC=' -e '^note:' <<<"$pr")"
 guide_default="$(awk '/^cat > "\$tmp" <<EOF$/{f=1; next} f && /^EOF$/{exit} f' "$GUIDE")"
 check "🔴 the guide's default rule file is what the installer writes without P4" \
-      "$(grep -v -e '^#' -e '^RC=' <<<"$pr" | sed "s/^$ME /\$USER /")" "$guide_default"
+      "$(grep -v -e '^#' -e '^RC=' -e '^note:' <<<"$pr" | sed "s/^$ME /\$USER /")" "$guide_default"
 full="$(run_inst "$(new_stage)" -- --print-sudoers --user "$ME" --ovs-power --link-faults)"
 for label in "P4 power control only" "OVS power control only" "link-fault API only"; do
     mine="$(grep -A1 -xF "# $label" <<<"$full" | tail -1 | sed "s/^$ME /\$USER /")"
@@ -375,12 +435,14 @@ check "  a rerun that drops nothing says nothing"     no "$(has "dropped:" "$out
 echo "10. uninstall"
 out="$(run_inst "$S1" -- --uninstall)"
 check "rc 0"                                       0 "$(rc_of "$out")"
-check "🔴 the helper, the power helper and the grants are gone; the config and the .prev stay" \
-      "./etc/ndtwin-lab.conf ./etc/sudoers.d/ndtwin-lab.prev " "$(files_in "$S1")"
-check "  and it says where the earlier file is"    yes "$(has "/etc/sudoers.d/ndtwin-lab.prev     kept (the file this installer replaced)" "$out")"
+check "🔴 the helper, the power helper and the grants are gone; the config and every keep file stay" \
+      "./etc/ndtwin-lab.conf ./etc/sudoers.d/ndtwin-lab.keep.1 ./etc/sudoers.d/ndtwin-lab.keep.2 " "$(files_in "$S1")"
+check "  each keep file with the bytes it was made with" "$keep1_sha $keep2_sha" \
+      "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.keep.1") $(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.keep.2")"
+check "  and it says where the earlier files are"  yes "$(grep -qE '/etc/sudoers.d/ndtwin-lab.keep.2 +kept \(a file this installer replaced\)' <<<"$out" && echo yes || echo no)"
 out="$(run_inst "$S1" -- --uninstall --purge)"
-check "--purge removes the config file the installer wrote, and still keeps the .prev" \
-      "./etc/sudoers.d/ndtwin-lab.prev " "$(files_in "$S1")"
+check "--purge removes the config file the installer wrote, and still keeps the keep files" \
+      "./etc/sudoers.d/ndtwin-lab.keep.1 ./etc/sudoers.d/ndtwin-lab.keep.2 " "$(files_in "$S1")"
 out="$(run_inst "$S1" -- --uninstall)"
 check "  with nothing left it says the config file is absent, not kept" yes "$(has "/etc/ndtwin-lab.conf               absent" "$out")"
 S10h="$(new_stage)"; run_inst "$S10h" >/dev/null
@@ -396,8 +458,8 @@ check "🔴 uninstall refuses a grants file it did not write" 1 "$(rc_of "$out")
 check "  and removes nothing"                      "$before" "$(files_in "$S10")"
 
 # ==============================================================================================
-echo "12. an earlier file the installer did not write, or wrote for another account"
-# (a) a hand-written grants file with the OVS power and link-fault lines, then a plain run.
+echo "12. keeping a replaced file: every one is kept, nothing kept is ever written over"
+# (K4) a hand-written grants file with the OVS power and link-fault lines, then a plain run.
 S12="$(new_stage)"; mkdir -p "$S12/etc/sudoers.d"
 { printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n' "$ME"
   printf '%s ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl\n' "$ME"
@@ -406,54 +468,95 @@ S12="$(new_stage)"; mkdir -p "$S12/etc/sudoers.d"
 hand="$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab")"
 out="$(run_inst "$S12" -- --no-p4-power)"
 check "🔴 a hand-written grants file: the count of its rule lines the new file lacks is said" yes \
-      "$(has "the earlier /etc/sudoers.d/ndtwin-lab had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.orig" "$out")"
+      "$(has "the earlier /etc/sudoers.d/ndtwin-lab had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.keep.1" "$out")"
 check "  and none of its rule text is echoed"       no "$(has "ifconfig" "$out")"
-check "🔴 the hand-written file is kept once as .orig" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
-# A second run that changes the file: .orig still holds the hand-written bytes, .prev the installer's.
+check "🔴 K4 the hand-written file is kept as keep.1" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.1" 2>/dev/null)"
+# (K5) a changing run: keep.2 = the installer's earlier file; keep.1 still H1.
+inst1="$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab")"
 out="$(run_inst "$S12" -- --no-p4-power --ovs-power)"
-check "🔴 a later run that changes the file leaves .orig as it was" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
-check "  and keeps the installer's previous file as .prev" yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.prev" "$out")"
-out="$(run_inst "$S12" -- --uninstall)"
-check "an uninstall says the .orig is kept"         yes "$(has "/etc/sudoers.d/ndtwin-lab.orig     kept (the file this installer replaced)" "$out")"
-run_inst "$S12" -- --no-p4-power --ovs-power >/dev/null
-# Edited by hand again (H2) while .orig holds H1: the run refuses, and H1 and H2 are both as they were.
+check "K5 a changing run keeps the installer's earlier file as keep.2" "$inst1" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.2" 2>/dev/null)"
+check "  and keep.1 is still the hand-written file" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.1" 2>/dev/null)"
+# (K6) H2 written by hand, then a run: kept as a new keep file, no refusal, the earlier ones untouched.
 rm -f "$S12/etc/sudoers.d/ndtwin-lab"; printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n' "$ME" > "$S12/etc/sudoers.d/ndtwin-lab"
-hand2="$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab")"; before="$(files_in "$S12")"
+hand2="$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab")"
 out="$(run_inst "$S12" -- --no-p4-power)"
-check "🔴 a second hand-written grants file with .orig taken: the run refuses" "1 yes" \
-      "$(rc_of "$out") $(has "/etc/sudoers.d/ndtwin-lab.orig already holds an earlier file this installer did not write; move /etc/sudoers.d/ndtwin-lab or /etc/sudoers.d/ndtwin-lab.orig away, then run this again; nothing was written" "$out")"
-check "  H1 in .orig is as it was"                  "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
-check "  H2, the live file, is as it was"           "$hand2" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab" 2>/dev/null)"
-check "  and nothing else was written"              "$before" "$(files_in "$S12")"
-# The same for the config file, on a stage of its own.
+check "🔴 K6 a second hand-written file is kept too, with no refusal" "0 $hand2 no" \
+      "$(rc_of "$out") $(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.3" 2>/dev/null) $(has "refusing" "$out")"
+check "  and keep.1 and keep.2 are as they were"    "$hand $inst1" \
+      "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.1") $(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.2")"
+# (K17) uninstall lists every keep file and removes none.
+out="$(run_inst "$S12" -- --uninstall)"
+check "K17 an uninstall lists every keep file as kept" "3" \
+      "$(grep -cE '/etc/sudoers.d/ndtwin-lab.keep.[123] +kept \(a file this installer replaced\)' <<<"$out")"
+check "  and they are all still there"              "$hand $inst1 $hand2" \
+      "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.1") $(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.2") $(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.3")"
+# (K7) a user's own file already at keep.1: left byte for byte, the replaced file goes to keep.2.
+S12e="$(new_stage)"; run_inst "$S12e" -- --no-p4-power >/dev/null
+printf 'a file of the user\n' > "$S12e/etc/sudoers.d/ndtwin-lab.keep.1"; usr="$(sha256sum < "$S12e/etc/sudoers.d/ndtwin-lab.keep.1")"
+prev="$(sha256sum < "$S12e/etc/sudoers.d/ndtwin-lab")"
+run_inst "$S12e" -- --no-p4-power --ovs-power >/dev/null
+check "🔴 K7 a user's file at keep.1 is left byte for byte" "$usr" "$(sha256sum < "$S12e/etc/sudoers.d/ndtwin-lab.keep.1")"
+check "  and the replaced file is in keep.2"        "$prev" "$(sha256sum < "$S12e/etc/sudoers.d/ndtwin-lab.keep.2" 2>/dev/null)"
+# (K8) a symbolic link at keep.1, pointing at a regular file: still a link, its target unchanged.
+S12f="$(new_stage)"; run_inst "$S12f" -- --no-p4-power >/dev/null
+printf 'what the link points at\n' > "$T/k8-target"; k8="$(sha256sum < "$T/k8-target")"
+ln -s "$T/k8-target" "$S12f/etc/sudoers.d/ndtwin-lab.keep.1"
+prev="$(sha256sum < "$S12f/etc/sudoers.d/ndtwin-lab")"
+run_inst "$S12f" -- --no-p4-power --ovs-power >/dev/null
+check "🔴 K8 a link at keep.1 stays a link, its target unchanged" "yes $k8" \
+      "$([[ -L "$S12f/etc/sudoers.d/ndtwin-lab.keep.1" ]] && echo yes || echo no) $(sha256sum < "$T/k8-target")"
+check "  and the replaced file is in keep.2"        "$prev" "$(sha256sum < "$S12f/etc/sudoers.d/ndtwin-lab.keep.2" 2>/dev/null)"
+# (K9) a directory at keep.1: untouched and empty; keep.2 used.
+S12g="$(new_stage)"; run_inst "$S12g" -- --no-p4-power >/dev/null; mkdir "$S12g/etc/sudoers.d/ndtwin-lab.keep.1"
+prev="$(sha256sum < "$S12g/etc/sudoers.d/ndtwin-lab")"
+run_inst "$S12g" -- --no-p4-power --ovs-power >/dev/null
+check "K9 a directory at keep.1 is left empty, and keep.2 is used" "yes  $prev" \
+      "$([[ -d "$S12g/etc/sudoers.d/ndtwin-lab.keep.1" ]] && echo yes || echo no) $(ls -A "$S12g/etc/sudoers.d/ndtwin-lab.keep.1") $(sha256sum < "$S12g/etc/sudoers.d/ndtwin-lab.keep.2" 2>/dev/null)"
+# (K10) A, B, A, B: a copy already kept is not made twice.
+S12h="$(new_stage)"
+for opts in "--no-p4-power" "--no-p4-power --ovs-power" "--no-p4-power" "--no-p4-power --ovs-power"; do
+    # shellcheck disable=SC2086
+    run_inst "$S12h" -- $opts >/dev/null
+done
+check "🔴 K10 going back and forth between two option sets keeps exactly two copies" \
+      "./etc/sudoers.d/ndtwin-lab.keep.1 ./etc/sudoers.d/ndtwin-lab.keep.2 " "$(keeps_in "$S12h")"
+# (K11) the installer's file with a rule line added by hand, header kept; then two changing runs.
+S12i="$(new_stage)"; run_inst "$S12i" -- --no-p4-power >/dev/null
+cp "$S12i/etc/sudoers.d/ndtwin-lab" "$T/k11"; rm -f "$S12i/etc/sudoers.d/ndtwin-lab"
+{ cat "$T/k11"; printf '%s ALL=(root) NOPASSWD: /usr/bin/true\n' "$ME"; } > "$S12i/etc/sudoers.d/ndtwin-lab"
+edited="$(sha256sum < "$S12i/etc/sudoers.d/ndtwin-lab")"
+run_inst "$S12i" -- --no-p4-power --ovs-power >/dev/null
+run_inst "$S12i" -- --no-p4-power --link-faults >/dev/null
+check "🔴 K11 a hand edit under the installer's header is still kept after two changing runs" yes \
+      "$(for k in "$S12i"/etc/sudoers.d/ndtwin-lab.keep.*; do [[ "$(sha256sum < "$k")" == "$edited" ]] && echo yes; done | head -n 1)"
+# (K12) the config file the same: H1, a changing run, H2.
 S12c="$(new_stage)"
 printf 'KERNEL_DIR=%s\nSIM_DIR=/opt/hand-sim\n' "$CK" > "$S12c/etc/ndtwin-lab.conf"; chmod 644 "$S12c/etc/ndtwin-lab.conf"
 chand="$(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
 run_inst "$S12c" -- --no-p4-power >/dev/null
+cinst="$(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
 run_inst "$S12c" -- --no-p4-power --ntg-dir /srv/ntg2 >/dev/null
-check "🔴 a hand-written config file is kept once as .orig, through a later change" "$chand" "$(sha256sum < "$S12c/etc/ndtwin-lab.conf.orig" 2>/dev/null)"
 printf 'KERNEL_DIR=%s\nSIM_DIR=/opt/hand-sim-2\n' "$CK" > "$S12c/etc/ndtwin-lab.conf"; chmod 644 "$S12c/etc/ndtwin-lab.conf"
 chand2="$(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
 out="$(run_inst "$S12c" -- --no-p4-power)"
-check "🔴 a second hand-written config file with .orig taken: the run refuses" "1 yes" \
-      "$(rc_of "$out") $(has "/etc/ndtwin-lab.conf.orig already holds an earlier file this installer did not write" "$out")"
-check "  both config files are as they were"        "$chand $chand2" \
-      "$(sha256sum < "$S12c/etc/ndtwin-lab.conf.orig") $(sha256sum < "$S12c/etc/ndtwin-lab.conf")"
-# A .prev the installer did not write is never overwritten either.
-S12d="$(new_stage)"; run_inst "$S12d" -- --no-p4-power >/dev/null
-printf 'a file of the user\n' > "$S12d/etc/sudoers.d/ndtwin-lab.prev"
-out="$(run_inst "$S12d" -- --no-p4-power --ovs-power)"
-check "🔴 a .prev this installer did not write is never overwritten: the run refuses" "1 yes" \
-      "$(rc_of "$out") $(has "/etc/sudoers.d/ndtwin-lab.prev holds a file this installer did not write; move it away, then run this again; nothing was written" "$out")"
-check "  and the .prev is as it was"                "a file of the user" "$(cat "$S12d/etc/sudoers.d/ndtwin-lab.prev")"
-# (b) a file the installer wrote for another account.
+check "K12 the config file: H1, the installer's earlier file and H2 are each kept" "0 $chand $cinst $chand2" \
+      "$(rc_of "$out") $(sha256sum < "$S12c/etc/ndtwin-lab.conf.keep.1" 2>/dev/null) $(sha256sum < "$S12c/etc/ndtwin-lab.conf.keep.2" 2>/dev/null) $(sha256sum < "$S12c/etc/ndtwin-lab.conf.keep.3" 2>/dev/null)"
+# (K13) a grants file that cannot be read is refused before anything is written.
+S12k="$(new_stage)"; run_inst "$S12k" -- --no-p4-power >/dev/null; chmod 000 "$S12k/etc/sudoers.d/ndtwin-lab"
+before="$(files_in "$S12k")"
+out="$(run_inst "$S12k" -- --no-p4-power --ovs-power)"
+check "🔴 K13 an unreadable grants file is refused, nothing written" "1 yes" \
+      "$(rc_of "$out") $(has "cannot read /etc/sudoers.d/ndtwin-lab; nothing was written" "$out")"
+check "  and every file is as it was"               "$before" "$(files_in "$S12k")"
+chmod 600 "$S12k/etc/sudoers.d/ndtwin-lab"
+# A file the installer wrote for another account: the count, and the keep file it is in.
 S12b="$(new_stage)"; mkdir -p "$S12b/etc/sudoers.d"
 { printf '# /etc/sudoers.d/ndtwin-lab -- written by tools/test_workflow/ndtwin-lab-install; run it again instead of editing this file\n'
   printf 'someoneelse ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n'
   printf 'someoneelse ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl\n'; } > "$S12b/etc/sudoers.d/ndtwin-lab"
 out="$(run_inst "$S12b" -- --no-p4-power)"
-check "🔴 a file written for another account: the count is said, kept as .prev" yes \
-      "$(has "had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.prev" "$out")"
+check "🔴 a file written for another account: the count is said, and the keep file named" yes \
+      "$(has "had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.keep.1" "$out")"
 check "  and the other account's name is not echoed" no "$(has "someoneelse" "$out")"
 
 echo "13. hardening"
@@ -483,30 +586,18 @@ S13b="$(new_stage)"; mkdir -p "$S13b/usr/local/sbin/ndtwin-lab"
 out="$(run_inst "$S13b")"
 check "🔴 a directory at the helper path is refused"  yes "$(has "refusing: /usr/local/sbin/ndtwin-lab exists and is not a regular file" "$out")"
 check "  before anything was written"              "" "$(files_in "$S13b")"
-S13c="$(new_stage)"; run_inst "$S13c" >/dev/null; ln -s "$T/elsewhere" "$S13c/etc/sudoers.d/ndtwin-lab.prev"
-out="$(run_inst "$S13c" -- --ovs-power)"
-check "🔴 a symbolic link at the .prev path is refused" yes "$(has "refusing: /etc/sudoers.d/ndtwin-lab.prev is a symbolic link" "$out")"
-# A program found on PATH in a directory its user can write is not named in a grant.
+# P16, real ownership (no stand-in): a program in this suite's own directory is not named, and the
+# first object the walk refuses is /tmp itself (1777).
 mkdir -p "$T/userbin"; printf '#!/bin/sh\n' > "$T/userbin/ovs-vsctl"; chmod 755 "$T/userbin/ovs-vsctl"
 out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin" -- --print-sudoers --user "$ME")"
 check "🔴 a user-writable ovs-vsctl on PATH is not named; the guide's path is" yes "$(has "$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$out")"
-check "  and it says why"                          yes "$(has "note: $T/userbin/ovs-vsctl (where ovs-vsctl was found) resolves to $T/userbin/ovs-vsctl, which, or a directory above it, is not root-owned" "$out")"
-# A user-owned link to a root-owned program: the grant names the program, never the link.
-ROOTPROG="$(readlink -m /usr/bin/true)"
-mkdir -p "$T/userbin2"; ln -s /usr/bin/true "$T/userbin2/ovs-vsctl"
-out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin2" -- --print-sudoers --user "$ME")"
-check "🔴 a user-owned link on PATH: the grant names the resolved root-owned program" yes "$(has "$ME ALL=(root) NOPASSWD: $ROOTPROG" "$out")"
-check "  and never the link"                       no "$(has "NOPASSWD: $T/userbin2" "$out")"
-# A link whose target a user owns: the guide's path, with the note naming the target.
-mkdir -p "$T/userbin3"; printf '#!/bin/sh\n' > "$T/userfile"; chmod 755 "$T/userfile"; ln -s "$T/userfile" "$T/userbin3/ovs-vsctl"
-out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin3" -- --print-sudoers --user "$ME")"
-check "🔴 a link to a user-owned file: the guide's path, and the note names the target" "yes yes" \
-      "$(has "$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$out") $(has "resolves to $T/userfile, which, or a directory above it, is not root-owned" "$out")"
-if [[ -x /sbin/tc ]] && [[ "$(stat -L -c %u /sbin/tc)" == 0 ]]; then
+check "  and it says why"                          yes "$(has "note: $T/userbin/ovs-vsctl (where ovs-vsctl was found) is not a path only root can change (/tmp can be written by group or others), so the grants name /usr/bin/ovs-vsctl" "$out")"
+if [[ -x /sbin/tc && -L /sbin ]] && [[ "$(stat -L -c %u /sbin/tc)" == 0 ]]; then
     out="$(run_inst "$(new_stage)" PATH="$BIN:/sbin" -- --print-sudoers --user "$ME" --link-faults)"
-    check "control: a root-owned tc found on PATH is named by its resolved path" yes "$(has "NOPASSWD: $(readlink -m /sbin/tc) qdisc show" "$out")"
+    check "P16 a root-owned tc found through a linked directory is named as found" yes "$(has "NOPASSWD: /sbin/tc qdisc show" "$out")"
+    check "  and the note says what it resolves to"  yes "$(has "note: /sbin/tc (where tc was found) resolves to $(readlink -f /sbin/tc); the grants name /sbin/tc" "$out")"
 else
-    echo "  note     no root-owned /sbin/tc here: the acceptance control is not exercised"
+    echo "  note     /sbin is not a link to a root-owned tc here: P16's linked-directory control is not exercised"
 fi
 S13d="$(new_stage)"
 out="$(run_inst "$S13d" VISUDO_C_FAIL_ON=1)"
@@ -516,6 +607,81 @@ check "  and nothing was written"                  "" "$(files_in "$S13d")"
 out="$(run_inst "$(new_stage)" -- --print-sudoers --uninstall)"
 check "🔴 --print-sudoers with --uninstall is refused as a usage error" 2 "$(rc_of "$out")"
 check "  and says why"                             yes "$(has "--print-sudoers and --uninstall do not go together" "$out")"
+
+# ==============================================================================================
+echo "14. which path a grant names (a fixture tree that a stat stand-in reports as root's)"
+R="$T/rootfs"
+mkdir -p "$R/bin" "$R/bin2" "$R/alt" "$R/real" "$R/bin3" "$R/real/sbinx" "$R/bin5" "$R/alt5" "$R/gw" "$R/bin7" \
+         "$R/bin10" "$R/bin15" "$R/st*ar" "$T/userbin2"
+for f in "$R/bin/ovs-vsctl" "$R/real/ovs-vsctl" "$R/real/multicall" "$R/real/sbinx/ovs-vsctl" "$R/gw/ovs-vsctl" \
+         "$R/bin7/ovs-vsctl" "$R/real/ifconfig" "$R/real/tc" "$R/st*ar/ovs-vsctl"; do printf '#!/bin/sh\n' > "$f"; done
+ln -s "$R/alt/ovs-vsctl" "$R/bin2/ovs-vsctl"; ln -s "$R/real/ovs-vsctl" "$R/alt/ovs-vsctl"
+ln -s ../real/multicall "$R/bin3/ovs-vsctl"
+ln -s real/sbinx "$R/lbin"
+ln -s "$R/alt5/ovs-vsctl" "$R/bin5/ovs-vsctl"; ln -s "$R/real/ovs-vsctl" "$R/alt5/ovs-vsctl"
+printf '#!/bin/sh\n' > "$T/userfile"; ln -s "$T/userfile" "$R/bin10/ovs-vsctl"
+ln -s /usr/bin/true "$T/userbin2/ovs-vsctl"
+ln -s ../real/ifconfig "$R/bin15/ifconfig"; ln -s ../real/tc "$R/bin15/tc"
+chmod -R u=rwX,go=rX "$R"; chmod 775 "$R/alt5" "$R/gw"; chmod 775 "$R/bin7/ovs-vsctl"
+# The user's directories are 0755, so only the owner test refuses them (P8, P9).
+chmod 755 "$T/userbin" "$T/userbin2"
+FAKE=(STAT_FAKE_ROOT_EXACT="/tmp:$T" STAT_FAKE_ROOT_UNDER="$R")
+pr() { local dirs="$1"; shift; run_inst "$(new_stage)" PATH="$STATBIN:$BIN${dirs:+:$dirs}" "${FAKE[@]}" "$@" -- --print-sudoers --user "$ME" --no-p4-power; }
+rule_lines() { grep "NOPASSWD:" <<<"$1"; }
+ovs_rule() { grep -m1 "NOPASSWD: .*ovs-vsctl" <<<"$1" | sed 's/.*NOPASSWD: //'; }
+out="$(pr "$R/bin")"
+check "P1 a regular file in a root-only directory is named as found" "$R/bin/ovs-vsctl" "$(ovs_rule "$out")"
+check "  with no note"                             no "$(has "note:" "$out")"
+check "  P0"                                       yes "$(names_ok "$(rule_lines "$out")")"
+out="$(pr "$R/bin2")"
+check "P2 a two-hop link to a same-named program is named as found" "$R/bin2/ovs-vsctl" "$(ovs_rule "$out")"
+check "  and the note says what it resolves to"    yes "$(has "note: $R/bin2/ovs-vsctl (where ovs-vsctl was found) resolves to $R/real/ovs-vsctl; the grants name $R/bin2/ovs-vsctl" "$out")"
+out="$(pr "$R/bin3")"
+check "🔴 P3 a link to a differently named program is named as found, never as that program" "$R/bin3/ovs-vsctl no" \
+      "$(ovs_rule "$out") $(has multicall "$(rule_lines "$out")")"
+check "  P0"                                       yes "$(names_ok "$(rule_lines "$out")")"
+out="$(pr "$R/lbin")"
+check "P4 found through a linked directory: named as found" "$R/lbin/ovs-vsctl" "$(ovs_rule "$out")"
+out="$(pr "$R/bin5")"
+check "🔴 P5 a middle link in a group-writable directory: the guide's path" "/usr/bin/ovs-vsctl" "$(ovs_rule "$out")"
+check "  and the note names that directory"         yes "$(has "($R/alt5 can be written by group or others)" "$out")"
+out="$(pr "$R/gw")"
+check "🔴 P6 a group-writable root-owned directory on PATH: the guide's path" "/usr/bin/ovs-vsctl" "$(ovs_rule "$out")"
+check "  and the note names it"                     yes "$(has "($R/gw can be written by group or others)" "$out")"
+out="$(pr "$R/bin7")"
+check "P7 a group-writable program: the guide's path, the note names the file" "/usr/bin/ovs-vsctl yes" \
+      "$(ovs_rule "$out") $(has "($R/bin7/ovs-vsctl can be written by group or others)" "$out")"
+out="$(pr "$T/userbin")"
+check "🔴 P8 a directory another user owns: the guide's path" "/usr/bin/ovs-vsctl" "$(ovs_rule "$out")"
+check "  and the note says it is not owned by root" yes "$(has "($T/userbin is not owned by root)" "$out")"
+out="$(pr "$T/userbin2")"
+check "P9 a link in a user's directory to a root-owned program: the guide's path" "/usr/bin/ovs-vsctl no no" \
+      "$(ovs_rule "$out") $(has "$T/userbin2" "$(rule_lines "$out")") $(has "/true" "$(rule_lines "$out")")"
+check "  and the note names the link"               yes "$(has "note: $T/userbin2/ovs-vsctl (where ovs-vsctl was found)" "$out")"
+out="$(pr "$R/bin10")"
+check "P10 a root-only link to a user-owned file: the guide's path, the note names the file" "/usr/bin/ovs-vsctl yes" \
+      "$(ovs_rule "$out") $(has "($T/userfile is not owned by root)" "$out")"
+out="$(pr "")"
+check "P11 not on the PATH: the guide's path, and the note says so" "/usr/bin/ovs-vsctl yes" \
+      "$(ovs_rule "$out") $(has "note: ovs-vsctl was not found on the PATH; the grants name /usr/bin/ovs-vsctl, and work once it is installed there" "$out")"
+out="$(pr "" STAT_FAKE_WRITABLE=/usr/bin)"
+check "🔴 P12 not on the PATH and the guide's directory not root's alone: refused" "1 yes" \
+      "$(rc_of "$out") $(has "refusing to grant ovs-vsctl: /usr/bin/ovs-vsctl, the path the user guide shows, is not a path only root can change (/usr/bin can be written by group or others); nothing was written" "$out")"
+S14="$(new_stage)"
+out="$(run_inst "$S14" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_WRITABLE=/usr/bin -- --no-p4-power)"
+check "  and an install run writes nothing"         "1 " "$(rc_of "$out") $(files_in "$S14")"
+out="$(pr "$R/st*ar")"
+check "P13 a found path sudo would read specially: the guide's path, and the note says why" "/usr/bin/ovs-vsctl yes" \
+      "$(ovs_rule "$out") $(has "cannot be written in a grant (it is relative, or has a character sudo reads specially)" "$out")"
+S14b="$(new_stage)"
+out="$(run_inst "$S14b" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_WRITABLE=/usr/local/sbin -- --no-p4-power)"
+check "🔴 P14 a group-writable /usr/local/sbin: refused, nothing written" "1 yes " \
+      "$(rc_of "$out") $(has "refusing: /usr/local/sbin/ndtwin-lab would not be a path only root can change (/usr/local/sbin can be written by group or others); nothing was written" "$out") $(files_in "$S14b")"
+check "  and it names the fix"                      yes "$(has "Make /usr/local/sbin owned by root and not writable by group or others" "$out")"
+out="$(run_inst "$(new_stage)" PATH="$STATBIN:$BIN:$R/bin:$R/bin15" "${FAKE[@]}" -- --print-sudoers --user "$ME" --no-p4-power --ovs-power --link-faults)"
+check "P15 ifconfig and tc found at links are named as found, in every command" "3 5" \
+      "$(rule_lines "$out" | grep -o "$R/bin15/ifconfig" | wc -l | tr -d ' ') $(rule_lines "$out" | grep -o "$R/bin15/tc" | wc -l | tr -d ' ')"
+check "  P0"                                       yes "$(names_ok "$(rule_lines "$out")")"
 
 # ==============================================================================================
 echo "11. it never ran sudo"
