@@ -805,7 +805,7 @@ TEST_F(ObservedPathWalk, ALinkNeverSeenUpDoesNotEndTheWalk)
 }
 
 // A link an operator disabled ends the walk, named by its near end and port; so does the source
-// host's own link when a failure is declared for it.
+// host's own link when a failure is declared for it, and the link into the destination host.
 TEST_F(ObservedPathWalk, ALinkKnownToBeDownEndsTheWalk)
 {
     Fabric f = leafSpine();
@@ -830,6 +830,16 @@ TEST_F(ObservedPathWalk, ALinkKnownToBeDownEndsTheWalk)
     EXPECT_EQ(host.failure.kind, obs::WalkFailureKind::KnownDown);
     EXPECT_EQ(host.failure.key, "known-down:10.0.2.2:0");
     EXPECT_EQ(u.asked[1], 0) << "the walk went past the source host's link known to be down";
+
+    // The link into the destination host: the check comes before the host test, so a walk that
+    // reaches the destination across a link known to be down is not served.
+    Fabric d = leafSpine();
+    d.setState("s2", "h4", false, true, false, true);
+    FakeTables v = chainATables();
+    const obs::WalkResult last = walkOn(d, v);
+    EXPECT_FALSE(last.ok) << "a walk into the destination across a link known down was served";
+    EXPECT_EQ(last.failure.kind, obs::WalkFailureKind::KnownDown);
+    EXPECT_EQ(last.failure.key, "known-down:2:2");
 }
 
 // Only the direction the walk crosses is read: s4 -> s1 declared down does not end a walk from s1

@@ -13,7 +13,7 @@
 # gives, including its rule that EVERY BUILD GOES THROUGH tools/build_guard/guarded_build.sh WITH
 # JOBS=1.
 #
-# 44 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
+# 48 mutations and 4 comment controls (one per file mutated). Some rules refuse the same inputs as
 # another rule: a fork also leaves a sampled link off the chain, and a repeated node is also caught
 # by the step bound. Removing the Fork rule (O1) or the Cycle rule (O12) changes which rule refuses,
 # not whether anything is accepted, so those two are caught only through the rule the tests assert
@@ -22,7 +22,7 @@
 # stamp and the index lookups. Every other mutation is caught by the outcome a user sees; O11
 # included, because without the source-host check a chain is accepted.
 #
-# The walk's mutations (W1-W9, P1) are caught by the walk's own failure (ObservedPathWalk, on a
+# The walk's mutations (W1-W13, P1) are caught by the walk's own failure (ObservedPathWalk, on a
 # hand-made graph) or by the row the running loop serves (ObservedPathLoop). W8 makes every link
 # unusable, so the loop test it names goes red at its setup assertion: the walk never gives chain
 # A at all. W6 is told apart from the fix only because the host's switch is unknown to the fake
@@ -130,6 +130,20 @@ WALK_CHECK='        if (isUnusableForPath(snapshot, from, to, snapshot[edge]))'
 WALK_FAIL='            out.ok = false;
             out.failure = deadElement(snapshot, from, to, snapshot[edge]);'
 WALK_RECORD='            out.failure = deadElement(snapshot, from, to, snapshot[edge]);'
+OTHER_HOST='            if (std::find(ips.begin(), ips.end(), key.dstIP) != ips.end())'
+TABLE_OR_RULE='            if (!knowsSwitch(dpid))'
+FIRST_AT_PORT='firstEdgeAtPort(const Graph& graph, uint64_t dpid, uint32_t port)
+{
+    for (auto [it, end] = boost::edges(graph); it != end; ++it)
+    {
+        const EdgeProperties& edge = graph[*it];
+        if (edge.srcDpid == dpid && edge.srcInterface == port)
+        {
+            return *it;
+        }
+    }
+    return std::nullopt;
+}'
 PASS_SNAPSHOT='        const Graph snapshot = keys.empty() ? Graph{} : m_topologyAndFlowMonitor->getGraph();'
 CONTROL_OBS='// [Co-developed with claude code -- Adam]
 // See ObservedPath.hpp for what is decided here and why.'
@@ -168,6 +182,9 @@ add_anchor "index-unusable"      "$OBS"   "$INDEX_UNUSABLE"
 add_anchor "walk-check"          "$OBS"   "$WALK_CHECK"
 add_anchor "walk-fail"           "$OBS"   "$WALK_FAIL"
 add_anchor "walk-record"         "$OBS"   "$WALK_RECORD"
+add_anchor "other-host"          "$OBS"   "$OTHER_HOST"
+add_anchor "table-or-rule"       "$OBS"   "$TABLE_OR_RULE"
+add_anchor "first-at-port"       "$OBS"   "$FIRST_AT_PORT"
 add_anchor "control-obs"         "$OBS"   "$CONTROL_OBS"
 add_anchor "row-path"            "$COLL"  "$ROW_PATH"
 add_anchor "row-computed"        "$COLL"  "$ROW_COMPUTED"
@@ -565,7 +582,8 @@ mutate "W4 a walk that reaches a dead element is served as far as it got" "$OBS"
 
 mutate "W5 a dead element records no kind and no key" "$OBS" \
 "$WALK_RECORD" \
-'            out.failure = WalkFailure{};' \
+'            out.failure = deadElement(snapshot, from, to, snapshot[edge]);
+            out.failure = WalkFailure{};' \
     ObservedPathWalk.TheHostsOwnSwitchPoweredOffEndsTheWalkBeforeAnyLookup \
     ObservedPathWalk.ALinkKnownToBeDownEndsTheWalk
 
@@ -599,6 +617,38 @@ mutate "P1 the held chains' index ignores a powered-off switch" "$OBS" \
 '            link.knownDown = isKnownDown(edge);' \
     ObservedPathDecide.AHeldChainEndsWhenASwitchOfItIsPoweredOff \
     ObservedPathIndex.ALinkWithAPoweredOffEndReadsKnownDown
+
+mutate "W10 a walk that reaches another host is served as if it reached the destination" "$OBS" \
+"$OTHER_HOST" \
+'            if (true || std::find(ips.begin(), ips.end(), key.dstIP) != ips.end())' \
+    ObservedPathWalk.AWalkThatReachesAnotherHostEndsAtTheLastSwitch
+
+mutate "W11 no flow table and no matching rule are swapped" "$OBS" \
+"$TABLE_OR_RULE" \
+'            if (knowsSwitch(dpid))' \
+    ObservedPathWalk.TheOtherFailuresKeepTheirKeysAndMessages
+
+mutate "W12 the walk takes the last link on a port, not the first" "$OBS" \
+"$FIRST_AT_PORT" \
+'firstEdgeAtPort(const Graph& graph, uint64_t dpid, uint32_t port)
+{
+    std::optional<Graph::edge_descriptor> last;
+    for (auto [it, end] = boost::edges(graph); it != end; ++it)
+    {
+        const EdgeProperties& edge = graph[*it];
+        if (edge.srcDpid == dpid && edge.srcInterface == port)
+        {
+            last = *it;
+        }
+    }
+    return last;
+}' \
+    ObservedPathWalk.TheEdgeTakenIsTheFirstMatchInTheGraphsEdgeOrder
+
+mutate "W13 a link into a host is not checked: the host test serves it first" "$OBS" \
+"$WALK_CHECK" \
+'        if (snapshot[to].dpid != 0 && isUnusableForPath(snapshot, from, to, snapshot[edge]))' \
+    ObservedPathWalk.ALinkKnownToBeDownEndsTheWalk
 
 # --- the ingest (FlowLinkUsageCollector.cpp) ---
 
