@@ -210,35 +210,44 @@ That one command installs the helper as `/usr/local/sbin/ndtwin-lab`, writes the
 to `/etc/sudoers.d/ndtwin-lab` for the account that ran `sudo` (`--user <name>` names another), and
 writes the config file of 3.3. When the bmv2 binary that `p4_proxy/mininet/bmv2_binary_override`
 names is an executable, it also installs the P4 power helper and its grant ("P4 power control" in
-3.2); `--no-p4-power` leaves them out, and when the binary is not there yet it says so with the path
-it looked at: run it again after you build bmv2 ("Building bmv2 for realistic throughput" above).
-`--ovs-power` and `--link-faults` add the optional lines of 3.2. These options are not remembered:
-each run writes the grants its own options ask for, and names any optional grant of the earlier file
-it drops. When the earlier grants file was not written by the installer, or was written for another
-account, it says only how many of its rule lines the new file does not have, and where they are
-kept. It refuses to start when `visudo -c` finds the sudo configuration already broken, checks the
-grants with `visudo -cf` before it installs them, never edits the file in place, and if `visudo -c`
-then finds the whole configuration broken it puts the previous file back, or removes the new one
-when there was none. A grants or config file it replaces is kept beside it as `<file>.keep.1`,
-`.keep.2`, ... (a copy already kept is not made twice); it says which. It never overwrites or
-removes these files. It refuses, before writing anything, a path that is a symbolic link or not a
-regular file, and a grant names each program at the path where root's PATH finds it, the path sudo
-itself looks up, and only when root alone can change what that path leads to: every directory on the
-way, the directory of every symbolic link on the way, and the file are root-owned and not group- or
-other-writable. Otherwise it names the path this guide shows, checked the same way, and says why;
-when that fails too it refuses and writes nothing. It applies the same check to `/usr/local/sbin`,
-and refuses when that directory is not root's alone. Run it with `sudo`, so that it sees the PATH
+3.2); `--no-p4-power` leaves them out, and when the binary is not there yet it says so, with the
+path the override names (or that it names none): run it again after you build bmv2 ("Building bmv2
+for realistic throughput" above). `--ovs-power` and `--link-faults` add the optional lines of 3.2.
+These options are not remembered: each run writes the grants its own options ask for, and names any
+optional grant of the earlier file it drops. When the earlier grants file was not written by the
+installer, or was written for another account, it says only how many of its rule lines the new file
+does not have, and where they are kept. It refuses to start when `visudo -c` finds the sudo
+configuration already broken, checks the grants with `visudo -cf` before it installs them, never
+edits the file in place, and if `visudo -c` then finds the whole configuration broken it puts the
+previous file back, or removes the new one when there was none; if the previous file cannot be put
+back, it removes the grants file, says so, and the previous one stays in its keep file. A grants or
+config file it replaces is kept beside it as `<file>.keep.1`, `.keep.2`, ... (a copy already kept is
+not made twice); it says which. It never overwrites or removes these files. It refuses, before
+writing anything, a path that is a symbolic link or not a regular file, and a grant names each
+program at the path `type -P` finds on the installer's PATH (root's PATH when it runs under `sudo`),
+as found, when that path is absolute and made only of the characters `A-Z a-z 0-9 . _ + / -`, and
+only when root alone can change what it leads to: every directory on the way, the directory of every
+symbolic link on the way, and the file are root-owned and not group- or other-writable. Otherwise it
+names the path this guide shows, checked the same way, and says why; such a grant lets the plain
+`sudo <program>` call through only when that file is the one sudo runs, as the note says. When the
+guide's path fails the check too it refuses and writes nothing. It applies the same check to
+`/usr/local/sbin`. When that directory can be written by group or others it warns and installs
+anyway: a member of that group (any user, when others can write it) can replace the helper that the
+grants run as root, so fix it with `chown root /usr/local/sbin; chmod go-w /usr/local/sbin`. Any
+other failure on that path (an owner other than root, or a directory above it that is not root's
+alone) refuses, and it names which. Run it with `sudo`, so that it looks programs up on the PATH
 sudo uses. It warns when `/etc/sudoers` has no `@includedir /etc/sudoers.d` line, without which sudo
 does not read the grants. It prints each file with `installed` or `unchanged`, and run again with
 nothing changed it changes nothing. Check the result with `sudo ndtwin-lab config` and `ndt status`
 (its `sudo grants` row). `tools/test_workflow/ndtwin-lab-install --print-sudoers` prints the grants
-it would write, without root. `sudo tools/test_workflow/ndtwin-lab-install --uninstall` removes
-`/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and `/etc/sudoers.d/ndtwin-lab` (it
-refuses, and removes nothing, when the grants file was not written by the installer); `--purge` also
-removes `/etc/ndtwin-lab.conf` when the installer wrote it. It never removes the `.keep` files and
-says where they are. A grants or config file whose first line is the installer's is removed whole,
-lines added by hand included. Not yet verified on a live machine: the installer has been run only by
-its tests, into a scratch directory with a stand-in for `visudo`.
+it would write, without root; run without `sudo` it looks programs up on your own PATH, so its paths
+can differ from what a run under `sudo` writes. `sudo tools/test_workflow/ndtwin-lab-install
+--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and
+`/etc/sudoers.d/ndtwin-lab` (it refuses, and removes nothing, when the grants file was not written
+by the installer); `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. It
+never removes the `.keep` files and says where they are. A grants or config file whose first line is
+the installer's is removed whole, lines added by hand included. Not yet verified on a live machine:
+the installer has been run only by its tests, into a scratch directory with a stand-in for `visudo`.
 
 To install the helper alone, by hand:
 

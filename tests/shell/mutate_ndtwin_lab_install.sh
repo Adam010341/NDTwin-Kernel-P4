@@ -205,8 +205,8 @@ report "I15: nothing checks that /etc/sudoers reads /etc/sudoers.d" "$m" \
        "🔴 an /etc/sudoers without @includedir /etc/sudoers.d is warned about"
 
 m=$(mutant i16 "$INST" \
-    "        if [[ -e \"\$f\" || -L \"\$f\" ]]; then printf '  %-34s kept (a file this installer replaced)\\n' \"\${f#\"\$INST_ROOT\"}\"; fi" \
-    '        rm -rf "$f"')
+    "        if [[ \"\${f##*.keep.}\" =~ ^[0-9]+\$ ]] && [[ -e \"\$f\" || -L \"\$f\" ]]; then printf '  %-34s kept (a file this installer replaced)\\n' \"\${f#\"\$INST_ROOT\"}\"" \
+    '        rm -rf "$f"; if false; then :')
 report "I16: an uninstall deletes the keep files" "$m" \
        "🔴 the helper, the power helper and the grants are gone; the config and every keep file stay"
 
@@ -281,7 +281,7 @@ m=$(mutant i30 "$INST" \
 report "I30: a file written for another account is taken as this account's" "$m" \
        "🔴 a file written for another account: the count is said, and the keep file named"
 
-# --- which path a grant names (machine A) -------------------------------------------------------
+# --- which path a grant names -------------------------------------------------------------------
 # [Co-developed with claude code -- Adam]
 m=$(mutant ar1 "$INST" \
     '    elif root_only_chain "$p"; then' \
@@ -322,10 +322,16 @@ report "A-r6: the guide's path is accepted without the walk" "$m" \
        "🔴 P12 not on the PATH and the guide's directory not root's alone: refused"
 
 m=$(mutant ar7 "$INST" \
-    '    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_refuse "$INST_HELPER"' \
+    '    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_warn_or_refuse "$INST_HELPER"' \
     '    :')
-report "A-r7: the helper's directory is not checked" "$m" \
-       "🔴 P14 a group-writable /usr/local/sbin: refused, nothing written"
+report "A-r7: no warning for a group-writable helper directory" "$m" \
+       "🔴 P14 a group-writable /usr/local/sbin: a warning that says what it allows and the fix, and the install completes"
+
+m=$(mutant ar10 "$INST" \
+    '    if [[ "$ROC_OBJ" == "$d" && "$ROC_WHY" == "$d can be written by group or others" ]]; then' \
+    '    if [[ "$ROC_WHY" == *" can be written by group or others" ]]; then')
+report "A-r10: a group-writable directory above the helper's only warns" "$m" \
+       "P14c a group-writable directory above it still refuses, nothing written"
 
 m=$(mutant ar8 "$INST" \
     '    elif ! [[ "$p" =~ $PROG_NAME_RE ]]; then why=unnamable' \
@@ -339,7 +345,13 @@ m=$(mutant ar9 "$INST" \
 report "A-r9: a missing program gets no note" "$m" \
        "P11 not on the PATH: the guide's path, and the note says so"
 
-# --- keeping a replaced file (machine B) ----------------------------------------------------------
+m=$(mutant i33 "$INST" \
+    '        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then' \
+    '        if [[ -e "$f" || -L "$f" ]]; then')
+report "I33: an uninstall calls a user's .keep file the installer's" "$m" \
+       "🔴 a user's ndtwin-lab.keep.mine is listed as left as it is, not as the installer's"
+
+# --- keeping a replaced file --------------------------------------------------------------------
 m=$(mutant br1 "$INST" \
     '        if [[ -e "$target.keep.$n" || -L "$target.keep.$n" ]]; then n=$((n + 1)); continue; fi
         if ln "$tmp" "$target.keep.$n" 2>/dev/null; then break; fi' \
@@ -360,7 +372,7 @@ report "B-r3: the replaced file is not kept" "$m" \
        "🔴 K3 the previous one is kept as ndtwin-lab.keep.1"
 
 m=$(mutant br4 "$INST" \
-    '    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written"; fi' \
+    '    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written. Make it readable by the account that runs this, or move it away, then run this again"; fi' \
     '    :')
 report "B-r4: an unreadable file is not refused first" "$m" \
        "🔴 K13 an unreadable grants file is refused, nothing written"

@@ -181,9 +181,11 @@ repository.
   is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
   installed, and a second run changes nothing. A grants or config file it replaces is kept beside
   it as `<file>.keep.N` and never overwritten or removed. A grant names a program where root's PATH
-  finds it, only when root alone can change that path. `--uninstall` removes
-  `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the grants file it wrote;
-  `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. Not yet verified on a
+  finds it, only when root alone can change that path; it warns, and installs anyway, when
+  `/usr/local/sbin` can be written by group or others, which lets them replace the helper the
+  grants run as root (fix: `chown root /usr/local/sbin; chmod go-w /usr/local/sbin`).
+  `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
+  grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. Not yet verified on a
   live machine. (#N)
 
 #### Python SDK (`sdk/python`, now 1.3.0)

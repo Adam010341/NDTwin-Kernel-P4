@@ -34,11 +34,12 @@
 # (for a grants file it did not write, or wrote for another account, only how many rule lines).
 #
 # A grants or config file it replaces is first copied beside it to the first free name
-# <file>.keep.1, .keep.2, ... (a copy already kept with the same bytes is reused). Nothing but the
-# live file is ever overwritten, renamed or removed. --uninstall removes the helper, the power
-# helper and the grants file (only when its first line is this installer's, lines added by hand
-# below it included); --purge also removes /etc/ndtwin-lab.conf on the same condition. The .keep
-# files are never removed.
+# <file>.keep.1, .keep.2, ... (a copy already kept with the same bytes is reused). Apart from its
+# own dotted temporary files, nothing of those two but the live file is ever overwritten, renamed
+# or removed. --uninstall removes the helper, the power helper and the grants file; when the grants
+# file's first line is not this installer's it refuses and removes nothing. A grants file whose
+# first line is this installer's is removed whole, lines added by hand below it included; --purge
+# also removes /etc/ndtwin-lab.conf on the same condition. The .keep files are never removed.
 #
 # Not yet verified on a live machine: run only by tests/shell/test_ndtwin_lab_install.sh.
 #
@@ -47,14 +48,19 @@
 #    skips), checked with `visudo -cf`, and only then renamed over the target, which is atomic; an
 #    existing file is never edited in place. `visudo -c` checks the whole configuration before
 #    anything is written (a broken one is refused) and again after the rename; if that fails the
-#    previous file is put back byte for byte. The kept files have a dot in their names, so sudo
-#    ignores them. A path that is a symbolic link or not a regular file is refused before anything
-#    is written. A grant names each program at the path where root's PATH finds it, as found (the
-#    path sudo itself looks up), and only when root alone can change what that path leads to:
-#    every directory on the way, the directory of every symbolic link on the way, and the file are
-#    root-owned and not group- or other-writable. Otherwise it names the user guide's path, checked
-#    the same way, and says why; when that fails too the run refuses and writes nothing. The same
-#    check covers /usr/local/sbin, where the helper goes. A file whose
+#    previous file is put back byte for byte, or the new one is removed when there was none, or,
+#    when the copy back fails, the grants file is removed and the previous one stays in its keep
+#    file. The kept files have a dot in their names, so sudo ignores them. A path that is a symbolic
+#    link or not a regular file is refused before anything is written. A grant names each program
+#    at the path `type -P` finds on the installer's PATH (root's PATH when it runs under sudo), as
+#    found, when that path is absolute and made only of the characters [A-Za-z0-9._+/-], and only
+#    when root alone can change what it leads to: every directory on the way, the directory of
+#    every symbolic link on the way, and the file are root-owned and not group- or other-writable.
+#    Otherwise it names the user guide's path, checked the same way, and says why; when that fails
+#    too the run refuses and writes nothing. The same check covers /usr/local/sbin, where the helper
+#    goes: when that directory can be written by group or others, it warns (a member of that group,
+#    or any user, can replace the helper the grants run as root; fix: chown root <dir>; chmod go-w
+#    <dir>) and installs anyway; any other failure on that path refuses. A file whose
 #    content and mode are already right is left alone and reported `unchanged`, so a second run
 #    changes nothing.
 #
@@ -63,7 +69,9 @@
 #
 # Test seam: NDTWIN_LAB_INSTALL_ROOT=<an existing directory> writes every file under that directory
 # instead of /, with no ownership change and no root needed; the paths inside the files stay the
-# real ones. tests/shell/test_ndtwin_lab_install.sh runs it that way with stand-ins for visudo.
+# real ones, and the path checks still read the real PATH and the real directories (so a staged run
+# depends on this machine's /usr/local/sbin and program paths). tests/shell/test_ndtwin_lab_install.sh
+# runs it that way with stand-ins for visudo.
 
 set -euo pipefail
 
@@ -103,6 +111,8 @@ usage: sudo tools/test_workflow/ndtwin-lab-install [--user NAME] [--no-p4-power]
        sudo tools/test_workflow/ndtwin-lab-install --uninstall [--purge]
             tools/test_workflow/ndtwin-lab-install --print-sudoers [--user NAME] [--no-p4-power]
                 [--ovs-power] [--link-faults]
+--print-sudoers run without sudo looks programs up on your own PATH, so its paths can differ
+from what a run under sudo writes. Not yet verified on a live machine (user guide section 3.1).
 USAGE
     exit 2
 }
@@ -217,8 +227,8 @@ root_only_chain() {
     ROC_WHY="$path is a directory"; ROC_OBJ="$path"; return 1
 }
 
-# resolve_prog <var> <program> <guide's path> -- which path the grant for <program> names (the
-# machine of the design): the first hit on the PATH (`type -P`), as found, when it can be written in
+# resolve_prog <var> <program> <guide's path> -- which path the grant for <program> names: the first
+# hit on the PATH (`type -P`), as found, when it can be written in
 # a rule (absolute, only the characters [A-Za-z0-9._+/-], which sudo reads literally) and
 # root_only_chain passes it; else the guide's path, as the guide spells it, under the same check,
 # with a note that gives the reason (absent included); else refuse. Nothing has been written yet.
@@ -253,22 +263,43 @@ resolve_prog() {
         unsafe:*)  msg+=", and neither is $p (${why#unsafe:})" ;;
         unnamable) msg+=", and $p cannot be written in a grant" ;;
     esac
-    die "$msg; nothing was written"
+    die "$msg; nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), or install $prog at $g, then run this again"
 }
 
-# helper_dir_refuse <path> -- what a helper path whose directory is not root's alone does to the
-# run. ONE place: the owner may make this a warning for a group-writable /usr/local/sbin (some
-# Debian installs ship it root:staff 2775); until then the run refuses.
-helper_dir_refuse() {
-    die "refusing: $1 would not be a path only root can change ($ROC_WHY); nothing was written. Make $ROC_OBJ owned by root and not writable by group or others (chown root $ROC_OBJ; chmod go-w $ROC_OBJ), then run this again"
+# fix_for <why> <object> -- the fix a user can follow for one reason root_only_chain gave.
+fix_for() {
+    case "$1" in
+        *" is not owned by root"|*" can be written by group or others")
+            printf 'Make %s owned by root and not writable by group or others (chown root %s; chmod go-w %s)' "$2" "$2" "$2" ;;
+        *)  printf 'Make %s a path that leads through root-owned directories that are not group- or other-writable' "$2" ;;
+    esac
+}
+
+# helper_dir_warn_or_refuse <path> -- what a helper path whose directory is not root's alone does to
+# the run. When the one thing wrong is that the helper's own directory can be written by group or
+# others, it warns, says what that allows and how to fix it, and the run goes on; anything else on
+# the way (an owner other than root, a directory above it a group can write, a path that cannot be
+# read) refuses.
+helper_dir_warn_or_refuse() {
+    local d m who goes="Installing anyway."
+    d="$(dirname "$1")"
+    if [[ "$ROC_OBJ" == "$d" && "$ROC_WHY" == "$d can be written by group or others" ]]; then
+        m="$(stat -c '%u %a' "$d" 2>/dev/null)"; m="${m##* }"
+        if (( (0$m & 0002) != 0 )); then who="any user"; else who="a member of the group that owns $d"; fi
+        [[ "$MODE" != print ]] || goes="The grants are printed anyway."
+        printf 'ndtwin-lab-install: warning: %s can be written by group or others (mode %s), so %s is not a path only root can change: %s can replace %s, which the grants run as root. Fix it with: chown root %s; chmod go-w %s. %s\n' \
+            "$d" "$m" "$1" "$who" "$1" "$d" "$d" "$goes" >&2
+        return 0
+    fi
+    die "refusing: $1 would not be a path only root can change ($ROC_WHY); nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), then run this again"
 }
 
 # helper_paths_ok -- the helper and the power helper are written by this run as root 0755, so only
 # the directories above them are checked, on the real file system also under the test seam.
 helper_paths_ok() {
-    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_refuse "$INST_HELPER"
+    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_warn_or_refuse "$INST_HELPER"
     if [[ "$P4_INCLUDED" == yes ]]; then
-        root_only_chain "$(dirname "$INST_POWER")" dir || helper_dir_refuse "$INST_POWER"
+        root_only_chain "$(dirname "$INST_POWER")" dir || helper_dir_warn_or_refuse "$INST_POWER"
     fi
     return 0
 }
@@ -577,14 +608,16 @@ if [[ "$MODE" == uninstall ]]; then
     fi
     # The earlier files are the user's; an uninstall never takes them.
     for f in "$(dest "$INST_SUDOERS")".keep.* "$(dest "$INST_CONF")".keep.*; do
-        if [[ -e "$f" || -L "$f" ]]; then printf '  %-34s kept (a file this installer replaced)\n' "${f#"$INST_ROOT"}"; fi
+        # Only names this installer's own naming makes are its files; any other name is left as it is.
+        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then printf '  %-34s kept (a file this installer replaced)\n' "${f#"$INST_ROOT"}"
+        elif [[ -e "$f" || -L "$f" ]]; then printf '  %-34s left as it is\n' "${f#"$INST_ROOT"}"; fi
     done
     say "ndtwin-lab-install: done"
     exit 0
 fi
 
 resolve_user
-command -v visudo >/dev/null 2>&1 || die "visudo was not found on root's PATH, so the grants cannot be checked; nothing was written"
+command -v visudo >/dev/null 2>&1 || die "visudo was not found on root's PATH, so the grants cannot be checked; nothing was written. Install the sudo package, which provides visudo, then run this again"
 decide_p4
 [[ "$P4_INCLUDED" == no || -f "$INST_POWER_SRC" ]] || die "no $INST_POWER_SRC in this checkout; nothing was written"
 old_values
@@ -596,7 +629,7 @@ helper_paths_ok
 must_be_regular "$INST_HELPER" "$INST_CONF" "$INST_SUDOERS"
 [[ "$P4_INCLUDED" == no ]] || must_be_regular "$INST_POWER"
 for f in "$INST_CONF" "$INST_SUDOERS"; do
-    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written"; fi
+    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written. Make it readable by the account that runs this, or move it away, then run this again"; fi
 done
 
 WORK="$(mktemp -d)"

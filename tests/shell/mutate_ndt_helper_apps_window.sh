@@ -507,7 +507,7 @@ report "M42: the guard does not name the installer" "$m" \
        "  and names the installer, run from this checkout"
 
 m=$(mutant m45 "$NDT" \
-    '    err "  Or, from $repo:  sudo tools/test_workflow/ndtwin-lab-install  (it keeps the file'"'"'s other keys)."
+    '    err "  Or, from $repo:  sudo tools/test_workflow/ndtwin-lab-install  (it keeps the other keys of a file it can read and trust)."
 ' \
     '')
 report "M45: the two-trees refusal does not name the installer" "$m" \
