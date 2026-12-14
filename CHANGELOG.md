@@ -366,7 +366,8 @@ repository.
   `sample rate` line reads `n/a (package pipeline)`, as in `ndt status`, with one line under it
   saying that the calibration expectation (measured on an OVS fabric, 2026-09-06) was not measured
   with this fabric's pipeline and is not applied here. The ratio, the verdict, the exit codes and the
-  output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified on a live fabric. (#N)
+  output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified
+  on a live fabric. (#221)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line
