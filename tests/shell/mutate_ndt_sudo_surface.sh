@@ -679,7 +679,7 @@ m=$(mutant g10 "$SURFACE" \
 report "G10: a rule for any user (ALL) is not read as root" "$m" \
        "a rule for any user (ALL : ALL): found"
 m=$(mutant g11 "$SURFACE" \
-    '            [[ "$item" == /*"/$prog" ]] || continue' \
+    '            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue' \
     '            [[ "$item" == /*"/$prog"* ]] || continue')
 report "G11: a mnexec rule that names its arguments counts as unrestricted" "$m" \
        "the guide's optional mnexec lines, which name the arguments, are not shown as unrestricted"
@@ -691,8 +691,9 @@ report "G12: a rule sudo wrapped is not joined back" "$m" \
 m=$(mutant g13 "$SURFACE" \
     '            item="${item#"${item%%[! ]*}"}"' \
     '            item="${item#"${item%%[! ]*}"}"; nopw=0')
-report "G13: a tag is not kept for the commands after it in the same rule" "$m" \
-       "a rule sudo wrapped over two lines, its tag set before the comma: still found"
+report_all "G13: a tag is not kept for the commands after it in the same rule" "$m" \
+       "a rule sudo wrapped over two lines, its tag set before the comma: still found" \
+       "a second command in one rule keeps the runas and tag of the first: found"
 m=$(mutant g14 "$NDT" \
     "           [[ -n \"\$sudo_report\" ]] && printf '%s\n' \"\$sudo_report\" | sed 's/^/                 /' ;;" \
     "           : ;;")
@@ -705,6 +706,26 @@ m=$(mutant g15 "$SURFACE" \
     "        done < <(tr ',' '\\n' <<<\"\$rule\")")
 report "G15: a rule is split on every comma, a runas list's included" "$m" \
        "a runas list with a comma, (root, operator): the rule is read whole and found"
+m=$(mutant g16 "$SURFACE" \
+    '            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue' \
+    '            [[ "$item" == /*"/$prog" ]] || continue')
+report "G16: a rule whose last word is mnexec's path counts, whatever program it runs" "$m" \
+       "control: another program whose argument is mnexec's path (chmod 4755 /usr/bin/mnexec) is not shown, and the code is unchanged"
+m=$(mutant g17 "$SURFACE" \
+    '               amounts="$(ndt_sudo_field "$key" 6)"' \
+    '               amounts="$(ndt_sudo_field lab 6)"')
+report "G17: every granted row carries the helper's words" "$m" \
+       "the guide's file: the ovs-vsctl row claims nothing it was not measured to be"
+m=$(mutant g18 "$SURFACE" \
+    '    out="$(ndt_sudo_capture -l)" || return 2' \
+    '    out="$(ndt_sudo_capture -l)" || return 0')
+report "G18: a list sudo refused reads as a rule found" "$m" \
+       "control: sudo refuses the list -- no yellow line, and the report's code is unchanged"
+m=$(mutant g19 "$SURFACE" \
+    '            [[ "$ru" == *"!"* ]] && continue' \
+    '            :')
+report "G19: a runas list that excludes root counts as ALL" "$m" \
+       "control: a runas list that excludes root, (ALL, !root), is not shown"
 t=$(tmutant t5 "$TEST" \
     '    printf '"'"'%s\n'"'"' "${FAKE_SUDO_LIST:-}"' \
     '    :')

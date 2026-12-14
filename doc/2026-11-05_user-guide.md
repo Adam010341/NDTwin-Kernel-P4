@@ -332,8 +332,8 @@ root without a password and names no arguments (the bare line at the end of this
 line, `sudo: mnexec     granted with no limit on its arguments:
 root-equivalent, and ndt does not need it -- ...`, which says to remove that rule unless you run the
 maintainers' tools that need it. That line is yellow on a terminal; through a pipe, or with
-`NO_COLOR` set, it has no colour. The helper's line and the `mnexec` line are not yet verified on a
-live fabric.
+`NO_COLOR` set to a non-empty value, it has no colour. The helper's line and the `mnexec` line are
+not yet verified on a live fabric.
 
 With `--check`, a refused or untestable grant counts as a problem; the `mnexec` line does not.
 Only the two `ndt` grants are tested; the kernel's own grants are not.

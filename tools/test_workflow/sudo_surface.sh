@@ -296,9 +296,13 @@ ndt_sudo_unlimited() {
                 item="${BASH_REMATCH[3]}"
             done
             ru="${runas%%:*}"; ru=",${ru// /},"
+            # a runas list that excludes someone, (ALL, !root), is not read as root
+            [[ "$ru" == *"!"* ]] && continue
             [[ "$ru" == *",root,"* || "$ru" == *",ALL,"* ]] || continue
             (( nopw )) || continue
-            [[ "$item" == /*"/$prog" ]] || continue
+            # the program's path and nothing after it: inside [[ ]] a * also matches spaces, so a rule whose
+            # last word is that path (another program's argument) must not pass
+            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue
             printf '%s\n' "$item"
             return 0
         # split on the commas between commands, not on those inside a "(runas)" list such as (root, operator)

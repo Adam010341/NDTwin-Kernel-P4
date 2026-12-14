@@ -666,6 +666,16 @@ LIST_RUNAS_LIST="$LIST_GUIDE
     (root, operator) NOPASSWD: /usr/bin/mnexec"
 LIST_TWO_CMDS="$LIST_GUIDE
     (ALL : ALL) NOPASSWD: /bin/true, /usr/bin/mnexec"
+# [Co-developed with claude code -- Adam] a rule whose last word is mnexec's path but whose command is another program;
+# a runas list that excludes root; tags and options before the command; mnexec installed elsewhere
+LIST_ARG_PATH="$LIST_GUIDE
+    (root) NOPASSWD: /usr/bin/chmod 4755 /usr/bin/mnexec"
+LIST_NOT_ROOT="$LIST_GUIDE
+    (ALL, !root) NOPASSWD: /usr/bin/mnexec"
+LIST_TAGS="$LIST_GUIDE
+    (root) SETENV: CWD=/x NOPASSWD: /usr/bin/mnexec"
+LIST_LOCAL="$LIST_GUIDE
+    (root) NOPASSWD: /usr/local/bin/mnexec"
 GLOG="$UPFIX/grants.log"
 
 grants() {   # grants VAR=value... -> the report's lines, then "rc=N listed=M" (M = calls of sudo -n -l)
@@ -698,6 +708,9 @@ has "an unrestricted mnexec rule: a yellow line that says it is root-equivalent 
     "^sudo: mnexec     <Y>granted with no limit on its arguments: root-equivalent, and ndt does not need it" "$out"
 has "an unrestricted mnexec rule: the line names the rule and where the guide says what to do" \
     "remove the rule that names /usr/bin/mnexec (user guide 3.2)</Y>$" "$out"
+check "an unrestricted mnexec rule: the yellow line, word for word" \
+      "sudo: mnexec     <Y>granted with no limit on its arguments: root-equivalent, and ndt does not need it -- unless you run the maintainers' tools that need it, remove the rule that names /usr/bin/mnexec (user guide 3.2)</Y>" \
+      "$(grep '^sudo: mnexec ' <<<"$out")"
 check "an unrestricted mnexec rule: the report still returns 0, so it is no problem for --check" \
       "yellow=1 rc=0" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out" | cut -d' ' -f1)"
 
@@ -714,6 +727,15 @@ check "a runas list with a comma, (root, operator): the rule is read whole and f
       "/usr/bin/mnexec rc=0" "$(unl "$LIST_RUNAS_LIST")"
 check "a second command in one rule keeps the runas and tag of the first: found" \
       "/usr/bin/mnexec rc=0" "$(unl "$LIST_TWO_CMDS")"
+check "tags and an option before the command (SETENV:, CWD=/x, NOPASSWD:): found" \
+      "/usr/bin/mnexec rc=0" "$(unl "$LIST_TAGS")"
+check "mnexec installed elsewhere (/usr/local/bin/mnexec): found, and named by that path" \
+      "/usr/local/bin/mnexec rc=0" "$(unl "$LIST_LOCAL")"
+out="$(grants FAKE_SUDO_LIST="$LIST_ARG_PATH")"
+check "control: another program whose argument is mnexec's path (chmod 4755 /usr/bin/mnexec) is not shown, and the code is unchanged" \
+      "yellow=0 rc=0" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out" | cut -d' ' -f1)"
+check "control: a runas list that excludes root, (ALL, !root), is not shown" \
+      "0" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_NOT_ROOT")")"
 # controls: what is not that grant must not be called it
 check "control: a mnexec rule that asks for a password (PASSWD after NOPASSWD) is not shown" \
       "0" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_PASSWD")")"
@@ -724,7 +746,7 @@ check "control: sudo refuses the list -- no yellow line, and the report's code i
       "yellow=0 rc=0" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out" | cut -d' ' -f1)"
 out="$(grants FAKE_SUDO_LIST="$LIST_BARE" FAKE_SUDO_DENY='ndtwin-lab ovs-vsctl')"
 check "control: no row granted -- the list is not asked for" "rc=1 listed=0" "$(tail -1 <<<"$out")"
-hasnt "control: a refused helper's row claims nothing about what it amounts to" "root-equivalent: topo-start" "$out"
+hasnt "control: a refused helper's row claims nothing about what it amounts to" "root-equivalent" "$out"
 
 # The same through `ndt status`: the helper's row under "all 2 granted", and the yellow line beside a
 # --check whose exit code and problems are those of the same machine without that rule.
