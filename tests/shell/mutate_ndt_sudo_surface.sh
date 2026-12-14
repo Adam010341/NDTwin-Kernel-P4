@@ -640,8 +640,9 @@ report "G3: a refused row says what the grant would amount to, as if it were liv
 m=$(mutant g4 "$SURFACE" \
     "        printf 'sudo: %-10s %s%s%s\n' mnexec \"\${Y:-}\" \\" \
     "        printf 'sudo: %-10s %s%s%s\n' mnexec \"\" \\")
-report "G4: the unrestricted mnexec line is not yellow" "$m" \
-       "an unrestricted mnexec rule: a yellow line that says it is root-equivalent and ndt does not need it"
+report_all "G4: the unrestricted mnexec line is not yellow" "$m" \
+       "an unrestricted mnexec rule: a yellow line that says it is root-equivalent and ndt does not need it" \
+       "an unrestricted mnexec rule: the yellow line, word for word"
 m=$(mutant g5 "$SURFACE" \
     '               "${N:-}"
     fi' \
@@ -726,6 +727,16 @@ m=$(mutant g19 "$SURFACE" \
     '            :')
 report "G19: a runas list that excludes root counts as ALL" "$m" \
        "control: a runas list that excludes root, (ALL, !root), is not shown"
+m=$(mutant g20 "$SURFACE" \
+    '            while [[ "$item" =~ ^([A-Z_]+)(:|=[^\ ]*)\ +(.*)$ ]]; do' \
+    '            while [[ "$item" =~ ^([A-Z_]+)(:)\ +(.*)$ ]]; do')
+report "G20: an option before the command (CWD=/x) is not stripped, so its tag is never read" "$m" \
+       "tags and an option before the command (SETENV:, CWD=/x, NOPASSWD:): found"
+m=$(mutant g21 "$SURFACE" \
+    '            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue' \
+    '            [[ "$item" == /usr/bin/"$prog" ]] || continue')
+report "G21: only /usr/bin/mnexec is recognised" "$m" \
+       "mnexec installed elsewhere (/usr/local/bin/mnexec): found, and named by that path"
 t=$(tmutant t5 "$TEST" \
     '    printf '"'"'%s\n'"'"' "${FAKE_SUDO_LIST:-}"' \
     '    :')
