@@ -299,8 +299,12 @@ NDT_DEFAULT="$(sed -n 's/^LAB_DEFAULT_KERNEL_DIR=//p' "$NDT" | head -1)"
 NDT_CONF="$(sed -n 's/^LAB_CONF=//p' "$NDT" | head -1)"
 check "🔴 ndt's default KERNEL_DIR is the helper's default"  "$HELPER_DEFAULT" "$NDT_DEFAULT"
 check "🔴 ndt's config path is the helper's config path"     "$HELPER_CONF"    "$NDT_CONF"
-check "  and neither is empty"                               "yes" \
-      "$(if [[ -n "$HELPER_DEFAULT" && -n "$HELPER_CONF" ]]; then echo yes; else echo no; fi)"
+# [Co-developed with claude code -- Adam] The default itself is empty since 2026-12-14 (no
+# built-in tree); both files must still define it, and the config path must not be empty.
+check "  and both files define the default"                  "1 1" \
+      "$(grep -c '^LAB_DEFAULT_KERNEL_DIR=' "$HELPER") $(grep -c '^LAB_DEFAULT_KERNEL_DIR=' "$NDT")"
+check "  and the config path is not empty"                   "yes" \
+      "$(if [[ -n "$HELPER_CONF" ]]; then echo yes; else echo no; fi)"
 # sim's log path is the helper's too, and this is the line that was read from the wrong tree.
 check "🔴 the helper writes sim's log under its own KERNEL_DIR" \
       'SIM_LOG=$KERNEL_DIR/.test_run/logs/app_sim.log' \

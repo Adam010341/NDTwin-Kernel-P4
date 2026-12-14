@@ -68,6 +68,13 @@ if [[ ! -f "$KERNEL_DIR/p4_proxy/mininet/ntg_bmv2_topo.py" ]]; then
     echo "           on this machine; the launch sections use this checkout ($REPO) instead"
     KERNEL_DIR="$REPO"
 fi
+# [Co-developed with claude code -- Adam] (2026-12-14) The same for the interpreter: the helper has
+# no built-in NTG_PY, and ovs_topo_start refuses an unset one before it launches anything
+# (test_ndtwin_lab_config.sh, section 4). Only the argv is recorded here, so any path will do.
+if [[ -z "$NTG_PY" ]]; then
+    echo "  note     ndtwin-lab's NTG_PY is not set on this machine; the launch sections name a fixture path"
+    NTG_PY=/nonexistent/NDT-TEST-FIXTURE/ntg-python
+fi
 
 # The seam itself is the first check, and it is a check rather than a bail-out because its
 # absence IS the defect: with the launch written inline in the root-only dispatch, nothing short

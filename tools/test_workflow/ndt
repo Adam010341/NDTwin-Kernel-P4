@@ -1633,10 +1633,10 @@ lab_call_verdict() {
 # this. NTG_DIR's value IS copied: `ndt ntg` edits that checkout's NTG config, and it has
 # to be the checkout the P4 bridge imports NTG from (see lab_ntg_dir).
 LAB_CONF=/etc/ndtwin-lab.conf
-LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel
+LAB_DEFAULT_KERNEL_DIR=
 # [Co-developed with claude code -- Adam]
 # The helper's LAB_DEFAULT_NTG_DIR, pinned against its source by tests/shell/test_ndt_ntg_mode.sh.
-LAB_DEFAULT_NTG_DIR=/home/adam/Network-Traffic-Generator
+LAB_DEFAULT_NTG_DIR=
 
 # lab_conf_path_trusted <path> -- root-owned and not group- or other-writable.
 #

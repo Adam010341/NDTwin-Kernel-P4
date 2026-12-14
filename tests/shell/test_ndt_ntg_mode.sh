@@ -150,13 +150,16 @@ ndt_ntg_dir() {   # same arguments, ndt's copy of the rule with the trust gate p
 }
 
 # ==============================================================================================
-section "1. the default is the helper's, and it is the path ndt always edited"
+section "1. the default is the helper's, and it names no checkout"
+# [Co-developed with claude code -- Adam] Since 2026-12-14 neither side has a built-in path (they
+# used to name one developer's home directory); the config file names the real one.
 HELPER_DEFAULT="$(sed -n 's/^LAB_DEFAULT_NTG_DIR=//p' "$LAB" | head -1)"
 NDT_DEFAULT="$(sed -n 's/^LAB_DEFAULT_NTG_DIR=//p' "$NDT" | head -1)"
 check "🔴 ndt's default NTG_DIR is the helper's default"        "$HELPER_DEFAULT" "$NDT_DEFAULT"
-check "  and it is not empty"                                    "yes" "$([[ -n "$HELPER_DEFAULT" ]] && echo yes || echo no)"
-check "  default NTG_DIR = the checkout ndt used before (unchanged where nothing is configured)" \
-      "/home/adam/Network-Traffic-Generator" "$NDT_DEFAULT"
+check "  and both files define it"                               "1 1" \
+      "$(grep -c '^LAB_DEFAULT_NTG_DIR=' "$LAB") $(grep -c '^LAB_DEFAULT_NTG_DIR=' "$NDT")"
+check "  default NTG_DIR = no path at all (the config file names the checkout)" \
+      "" "$NDT_DEFAULT"
 
 # ==============================================================================================
 section "2. ndt ntg reads and edits the YAML under the NTG_DIR in force"

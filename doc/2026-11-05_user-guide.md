@@ -365,12 +365,11 @@ machine, to a user who may be root there.
 
 ### 3.3 The helper's config file `/etc/ndtwin-lab.conf`
 
-Write this file before the first `ndt up`. The helper's built-in defaults point at paths under one
-developer's home directory, so on your machine `ndt up` refuses until the file names your checkout
-(`KERNEL_DIR`), and the topology does not start until it names NTG's interpreter (`NTG_PY`, both
-planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`). The helper reads it as root and uses it
-only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR` from it too, as your user, under the
-same trust rules, so keep it mode 644:
+Write this file before the first `ndt up`. The helper has no built-in paths, so `ndt up` refuses
+until the file names your checkout (`KERNEL_DIR`), and the topology does not start until it names
+NTG's interpreter (`NTG_PY`, both planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`). The
+helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR`
+from it too, as your user, under the same trust rules, so keep it mode 644:
 
 ```bash
 sudo install -o root -g root -m 644 /dev/stdin /etc/ndtwin-lab.conf <<'EOF'
@@ -389,9 +388,9 @@ sudo ndtwin-lab config      # shows what took effect
 | `ENERGY_DIR` | where `energy-start` runs the Energy-Saving-App |
 | `SIM_DIR` | where `sim-start` runs the Simulation-Platform-Manager |
 
-`ENERGY_DIR` and `SIM_DIR` may be omitted; an omitted key keeps its built-in default. `NTG_DIR` may
-be omitted too on a machine that only runs the OVS plane (and does not use `ndt ntg`):
-`ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE` per line, `#`
+`ENERGY_DIR` and `SIM_DIR` may be omitted; an omitted key is not set, and the verb that needs it
+(`energy-start`, `sim-start`) refuses at once and names the key. `NTG_DIR` may be omitted too on a
+machine that only runs the OVS plane (and does not use `ndt ntg`): `ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE` per line, `#`
 comments, values must be absolute paths without `..`, and any other key is an error. Reinstall the
 helper (3.1) before you write `NTG_DIR=`: an older helper does not know the key and refuses the
 whole file.
@@ -400,11 +399,13 @@ The helper refuses to use the file, and says why in red together with `sudo rm /
 when the directory or the file is not owned by root or can be written by group or others (use mode
 644), when the file is a symlink, when a key is unknown or a value is not an absolute path, or when
 `KERNEL_DIR` is not a directory holding the bridge script. A refused file is never half applied. The
-read-only verbs `status` and `config` then still run, on the built-in defaults; every verb that acts
-(`topo-start`, `cleanup`, `*-start`, `*-stop`, ...) refuses to run; `heartbeat stop` and
-`heartbeat status` also still run. Without the file the defaults
-apply. If `NTG_DIR` is not an NTG checkout, `topo-start` stops at once and names the key instead of
-starting a pane that dies.
+read-only verbs `status` and `config` then still run, on the built-in defaults, which set no path;
+every verb that acts (`topo-start`, `cleanup`, `*-start`, `*-stop`, ...) refuses to run;
+`heartbeat stop` and `heartbeat status` also still run. Without the file no path is set: every verb
+that would start something from one (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`,
+`energy-start`, `sim-start`) stops at once with `refusing <verb>: <KEY> is not set`, and
+`sudo ndtwin-lab config` shows `(not set)` for it. If `NTG_DIR` is not an NTG checkout, `topo-start`
+stops at once and names the key instead of starting a pane that dies.
 
 Why a file and not an environment variable: the helper runs as root and starts a script from
 `KERNEL_DIR`, so the choice of tree must belong to whoever administers the machine, not to whatever
