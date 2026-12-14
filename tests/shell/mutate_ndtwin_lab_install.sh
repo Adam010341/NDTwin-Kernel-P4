@@ -304,8 +304,8 @@ report "A-r3: the owner test always passes" "$m" \
        "🔴 P8 a directory another user owns: the guide's path"
 
 m=$(mutant ar4 "$INST" \
-    '    (( (0${s##* } & 0022) == 0 )) || { ROC_WHY="$1 can be written by group or others"; return 1; }' \
-    '    :')
+    '    ROC_WHY="$1 can be written by group or others"; return 1' \
+    '    return 0')
 report "A-r4: the mode test always passes" "$m" \
        "🔴 P6 a group-writable root-owned directory on PATH: the guide's path"
 
@@ -322,16 +322,16 @@ report "A-r6: the guide's path is accepted without the walk" "$m" \
        "🔴 P12 not on the PATH and the guide's directory not root's alone: refused"
 
 m=$(mutant ar7 "$INST" \
-    '    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_warn_or_refuse "$INST_HELPER"' \
-    '    :')
-report "A-r7: no warning for a group-writable helper directory" "$m" \
+    '        for d in "${ROC_WRITABLE[@]}"; do' \
+    '        for d in; do')
+report "A-r7: no warning for a group-writable directory on the helper's path" "$m" \
        "🔴 P14 a group-writable /usr/local/sbin: a warning that says what it allows and the fix, and the install completes"
 
 m=$(mutant ar10 "$INST" \
-    '    if [[ "$ROC_OBJ" == "$d" && "$ROC_WHY" == "$d can be written by group or others" ]]; then' \
-    '    if [[ "$ROC_WHY" == *" can be written by group or others" ]]; then')
-report "A-r10: a group-writable directory above the helper's only warns" "$m" \
-       "P14c a group-writable directory above it still refuses, nothing written"
+    '    [[ "${s%% *}" == 0 ]] || { ROC_WHY="$1 is not owned by root"; return 1; }' \
+    '    [[ "${s%% *}" == 0 ]] || [[ "$ROC_LENIENT" != yes ]] || { ROC_WRITABLE+=("$1 ${s##* }"); return 0; }; [[ "${s%% *}" == 0 ]] || { ROC_WHY="$1 is not owned by root"; return 1; }')
+report "A-r10: a directory on the helper's path that another account owns only warns" "$m" \
+       "🔴 P14d a directory on the helper's path owned by another account: refused, nothing written"
 
 m=$(mutant ar8 "$INST" \
     '    elif ! [[ "$p" =~ $PROG_NAME_RE ]]; then why=unnamable' \

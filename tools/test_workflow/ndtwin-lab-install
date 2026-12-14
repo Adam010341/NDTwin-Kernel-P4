@@ -58,9 +58,10 @@
 #    every symbolic link on the way, and the file are root-owned and not group- or other-writable.
 #    Otherwise it names the user guide's path, checked the same way, and says why; when that fails
 #    too the run refuses and writes nothing. The same check covers /usr/local/sbin, where the helper
-#    goes: when that directory can be written by group or others, it warns (a member of that group,
-#    or any user, can replace the helper the grants run as root; fix: chown root <dir>; chmod go-w
-#    <dir>) and installs anyway; any other failure on that path refuses. A file whose
+#    goes: a directory on the helper's path that root owns but group or others can write gets a
+#    warning (a member of that group, or any user, can replace the helper the grants run as root;
+#    fix: chown root <dir>; chmod go-w <dir>) and the install goes on; an object on that path owned
+#    by another account, or a path that cannot be read, refuses. A file whose
 #    content and mode are already right is left alone and reported `unchanged`, so a second run
 #    changes nothing.
 #
@@ -181,13 +182,17 @@ resolve_user() {
 # --- what the grants name -----------------------------------------------------------------------
 # root_only_node <path> -- rc 0 when root owns it and neither group nor others can write it.
 # `stat` is called in this one form only (the suite answers it with a stand-in for a fixture tree).
-# On rc 1, ROC_WHY says why and ROC_OBJ names the object.
+# On rc 1, ROC_WHY says why and ROC_OBJ names the object. With ROC_LENIENT=yes, an object root owns
+# that group or others can write passes and is added to ROC_WRITABLE as "<path> <mode>".
+ROC_LENIENT=no; ROC_WRITABLE=()
 root_only_node() {
     local s
     ROC_OBJ="$1"
     s="$(stat -c '%u %a' "$1" 2>/dev/null)" || { ROC_WHY="$1 cannot be read"; return 1; }
     [[ "${s%% *}" == 0 ]] || { ROC_WHY="$1 is not owned by root"; return 1; }
-    (( (0${s##* } & 0022) == 0 )) || { ROC_WHY="$1 can be written by group or others"; return 1; }
+    (( (0${s##* } & 0022) == 0 )) && return 0
+    if [[ "$ROC_LENIENT" == yes ]]; then ROC_WRITABLE+=("$1 ${s##* }"); return 0; fi
+    ROC_WHY="$1 can be written by group or others"; return 1
 }
 
 # root_only_chain <absolute path> [dir] -- rc 0 when only root can change what the path leads to:
@@ -275,32 +280,31 @@ fix_for() {
     esac
 }
 
-# helper_dir_warn_or_refuse <path> -- what a helper path whose directory is not root's alone does to
-# the run. When the one thing wrong is that the helper's own directory can be written by group or
-# others, it warns, says what that allows and how to fix it, and the run goes on; anything else on
-# the way (an owner other than root, a directory above it a group can write, a path that cannot be
-# read) refuses.
-helper_dir_warn_or_refuse() {
-    local d m who goes="Installing anyway."
-    d="$(dirname "$1")"
-    if [[ "$ROC_OBJ" == "$d" && "$ROC_WHY" == "$d can be written by group or others" ]]; then
-        m="$(stat -c '%u %a' "$d" 2>/dev/null)"; m="${m##* }"
-        if (( (0$m & 0002) != 0 )); then who="any user"; else who="a member of the group that owns $d"; fi
-        [[ "$MODE" != print ]] || goes="The grants are printed anyway."
-        printf 'ndtwin-lab-install: warning: %s can be written by group or others (mode %s), so %s is not a path only root can change: %s can replace %s, which the grants run as root. Fix it with: chown root %s; chmod go-w %s. %s\n' \
-            "$d" "$m" "$1" "$who" "$1" "$d" "$d" "$goes" >&2
-        return 0
-    fi
-    die "refusing: $1 would not be a path only root can change ($ROC_WHY); nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), then run this again"
-}
-
 # helper_paths_ok -- the helper and the power helper are written by this run as root 0755, so only
-# the directories above them are checked, on the real file system also under the test seam.
+# the directories above them are checked, on the real file system also under the test seam. A
+# directory on the way that root owns but group or others can write gets a warning that says what it
+# allows and how to fix it, and the run goes on; an object owned by another account, or a path that
+# cannot be read, refuses.
 helper_paths_ok() {
-    root_only_chain "$(dirname "$INST_HELPER")" dir || helper_dir_warn_or_refuse "$INST_HELPER"
-    if [[ "$P4_INCLUDED" == yes ]]; then
-        root_only_chain "$(dirname "$INST_POWER")" dir || helper_dir_warn_or_refuse "$INST_POWER"
-    fi
+    local helpers=("$INST_HELPER") h d m who goes="Installing anyway." seen=" "
+    [[ "$P4_INCLUDED" != yes ]] || helpers+=("$INST_POWER")
+    [[ "$MODE" != print ]] || goes="The grants are printed anyway."
+    for h in "${helpers[@]}"; do
+        ROC_LENIENT=yes; ROC_WRITABLE=()
+        if ! root_only_chain "$(dirname "$h")" dir; then
+            ROC_LENIENT=no
+            die "refusing: $h would not be a path only root can change ($ROC_WHY); nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), then run this again"
+        fi
+        ROC_LENIENT=no
+        for d in "${ROC_WRITABLE[@]}"; do
+            m="${d##* }"; d="${d% *}"
+            [[ "$seen" != *" $d|$h "* ]] || continue
+            seen+="$d|$h "
+            if (( (0$m & 0002) != 0 )); then who="any user"; else who="a member of the group that owns $d"; fi
+            printf 'ndtwin-lab-install: warning: %s can be written by group or others (mode %s), so %s is not a path only root can change: %s can replace %s, which the grants run as root. Fix it with: chown root %s; chmod go-w %s. %s\n' \
+                "$d" "$m" "$h" "$who" "$h" "$d" "$d" "$goes" >&2
+        done
+    done
     return 0
 }
 

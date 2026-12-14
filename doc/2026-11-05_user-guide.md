@@ -231,11 +231,12 @@ symbolic link on the way, and the file are root-owned and not group- or other-wr
 names the path this guide shows, checked the same way, and says why; such a grant lets the plain
 `sudo <program>` call through only when that file is the one sudo runs, as the note says. When the
 guide's path fails the check too it refuses and writes nothing. It applies the same check to
-`/usr/local/sbin`. When that directory can be written by group or others it warns and installs
-anyway: a member of that group (any user, when others can write it) can replace the helper that the
-grants run as root, so fix it with `chown root /usr/local/sbin; chmod go-w /usr/local/sbin`. Any
-other failure on that path (an owner other than root, or a directory above it that is not root's
-alone) refuses, and it names which. Run it with `sudo`, so that it looks programs up on the PATH
+`/usr/local/sbin`. A directory on the helper's path that group or others can write
+(`/usr/local/sbin` itself, or one above it such as `/usr/local`) gets a warning, and the install
+goes on: a member of that group (any user, when others can write it) can replace the helper that the
+grants run as root, so fix it with `chown root <dir>; chmod go-w <dir>` for the directory the
+warning names. A directory on that path owned by an account other than root, or a path that cannot
+be read, refuses, and it names which. Run it with `sudo`, so that it looks programs up on the PATH
 sudo uses. It warns when `/etc/sudoers` has no `@includedir /etc/sudoers.d` line, without which sudo
 does not read the grants. It prints each file with `installed` or `unchanged`, and run again with
 nothing changed it changes nothing. Check the result with `sudo ndtwin-lab config` and `ndt status`

@@ -95,6 +95,7 @@ if [[ "\$1" == -c && "\$2" == '%u %a' && \$# == 3 ]]; then
     p="\$3"
     IFS=: read -ra L <<<"\${STAT_FAKE_WRITABLE:-}"; for x in "\${L[@]}"; do [[ -n "\$x" && "\$p" == "\$x" ]] && { echo "0 777"; exit 0; }; done
     IFS=: read -ra L <<<"\${STAT_FAKE_GWRITABLE:-}"; for x in "\${L[@]}"; do [[ -n "\$x" && "\$p" == "\$x" ]] && { echo "0 775"; exit 0; }; done
+    IFS=: read -ra L <<<"\${STAT_FAKE_NOTROOT:-}"; for x in "\${L[@]}"; do [[ -n "\$x" && "\$p" == "\$x" ]] && { echo "1000 755"; exit 0; }; done
     IFS=: read -ra L <<<"\${STAT_FAKE_ROOT_EXACT:-}"; for x in "\${L[@]}"; do [[ -n "\$x" && "\$p" == "\$x" ]] && { echo "0 755"; exit 0; }; done
     u="\${STAT_FAKE_ROOT_UNDER:-}"
     if [[ -n "\$u" && ( "\$p" == "\$u" || "\$p" == "\$u"/* ) ]]; then m="\$($(type -P stat) -c '%a' "\$p")" || exit 1; echo "0 \$m"; exit 0; fi
@@ -696,8 +697,16 @@ check "  --print-sudoers warns the same, and prints the grants" "0 yes yes" \
       "$(rc_of "$out") $(has "a member of the group that owns /usr/local/sbin can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local/sbin; chmod go-w /usr/local/sbin. The grants are printed anyway." "$out") $(has "/usr/bin/ovs-vsctl" "$(rule_lines "$out")")"
 S14d="$(new_stage)"
 out="$(run_inst "$S14d" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local -- --no-p4-power)"
-check "P14c a group-writable directory above it still refuses, nothing written" "1 yes " \
-      "$(rc_of "$out") $(has "refusing: /usr/local/sbin/ndtwin-lab would not be a path only root can change (/usr/local can be written by group or others); nothing was written" "$out") $(files_in "$S14d")"
+check "🔴 P14c a group-writable /usr/local: a warning naming /usr/local, and the install completes" "0 yes no yes" \
+      "$(rc_of "$out") $(has "ndtwin-lab-install: warning: /usr/local can be written by group or others (mode 775), so /usr/local/sbin/ndtwin-lab is not a path only root can change: a member of the group that owns /usr/local can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local; chmod go-w /usr/local. Installing anyway." "$out") $(has "warning: /usr/local/sbin can be written" "$out") $([[ -f "$S14d/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no)"
+S14e="$(new_stage)"
+out="$(run_inst "$S14e" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local:/usr/local/sbin -- --no-p4-power)"
+check "  both writable: one warning for each, and the install completes" "0 2" \
+      "$(rc_of "$out") $(grep -c '^ndtwin-lab-install: warning: /usr/local[a-z/]* can be written by group or others' <<<"$out")"
+S14f="$(new_stage)"
+out="$(run_inst "$S14f" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_NOTROOT=/usr/local/sbin -- --no-p4-power)"
+check "🔴 P14d a directory on the helper's path owned by another account: refused, nothing written" "1 yes no " \
+      "$(rc_of "$out") $(has "refusing: /usr/local/sbin/ndtwin-lab would not be a path only root can change (/usr/local/sbin is not owned by root); nothing was written. Make /usr/local/sbin owned by root and not writable by group or others (chown root /usr/local/sbin; chmod go-w /usr/local/sbin), then run this again" "$out") $(has "warning:" "$out") $(files_in "$S14f")"
 out="$(run_inst "$(new_stage)" PATH="$STATBIN:$BIN:$R/bin:$R/bin15" "${FAKE[@]}" -- --print-sudoers --user "$ME" --no-p4-power --ovs-power --link-faults)"
 check "P15 ifconfig and tc found at links are named as found, in every command" "3 5" \
       "$(rule_lines "$out" | grep -o "$R/bin15/ifconfig" | wc -l | tr -d ' ') $(rule_lines "$out" | grep -o "$R/bin15/tc" | wc -l | tr -d ' ')"
