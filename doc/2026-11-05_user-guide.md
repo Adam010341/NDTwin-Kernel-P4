@@ -114,6 +114,14 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    pipeline. The parentheses around the last command keep its `cd` inside them, so the shell stays
    at the root of the checkout, where every later command of this guide runs (apart from the bmv2 build under
    "Building bmv2 for realistic throughput").
+
+   The third command also writes the `p4.tmp` module that the P4 tutorials' controllers import, so
+   that the same venv can run one (not yet verified on a live fabric; the P4 application guide,
+   section 6). A venv you built from `p4_proxy/requirements.txt` (protobuf 5.x) before the script
+   wrote `p4.tmp` needs the third command once more, with no `pip`; a venv that still has protobuf 3.x
+   must be rebuilt first (`p4_proxy/requirements.txt`, "UPGRADING AN EXISTING VENV"), and on it the
+   script writes nothing. On a protobuf 5.x venv the script's last line ends `and p4.tmp.` when `p4.tmp`
+   is there, and it prints `replaced p4/tmp/p4config_pb2.py` on the run that adds it.
 4. NTG's Python environment. The helper runs every topology script with the interpreter its
    `NTG_PY` names (3.3), and the P4 topology hands the fabric to NTG in that same process, so that
    interpreter needs NTG's packages. Use Python 3.10 or newer: CI compiles this repository's Python
@@ -906,8 +914,8 @@ line says which of three cases it is:
   more traffic or check over a longer window (`NDT_CHECK_SECS`).
 - `twin reads zero; not judged, the sample rate is not known: <reason>`: `ndt check` cannot tell
   the rate the switches sample at, so it does not judge. This is the case under an app package that
-  runs its own pipeline or one it cannot read, when not every switch uses `cooperative` telemetry,
-  on a fabric older than the built pipeline, when no running fabric was identified, or when the
+  runs its own pipeline on at least one switch or one it cannot read, when not every switch uses
+  `cooperative` telemetry, on a fabric older than the built pipeline, when no running fabric was identified, or when the
   rate read is not one number (the reason then quotes the words of the `sample rate` line:
   `SAMPLING DISABLED`, `NO sFlow record on any bridge`, `sFlow records DISAGREE`, `UNREADABLE` or
   `unknown`). The same `not judged` line ends `the interface's packet counter went backwards` when
@@ -915,7 +923,12 @@ line says which of three cases it is:
 
 R is the rate printed on the `sample rate` line under the ratio. When the rate is not known, the
 `sample rate` line can still show a number (read from the built pipeline); these lines did not use
-it. N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
+it. The exception is a fabric brought up from an app package that runs its own pipeline on at least
+one switch: there the line reads `n/a (package pipeline)`, as in `ndt status`, and one line under it
+says that the calibration expectation (the ratio `ndt check` otherwise gives as the expected reading
+for the rate in force, measured on an OVS fabric on 2026-09-06) was not measured with this fabric's
+pipeline and is not applied here. That output has not been verified on a live fabric.
+N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
 reads 5.0 there.
 
 ### 4.6 Sampling rate and the other knobs

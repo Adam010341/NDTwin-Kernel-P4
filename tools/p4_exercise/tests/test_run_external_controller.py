@@ -140,23 +140,36 @@ class Locating(unittest.TestCase):
 
 class Usage(unittest.TestCase):
     # [Co-developed with claude code -- Adam]
-    # The usage text named p4_proxy/venv as the interpreter. That venv has grpc but not the
-    # tutorials' p4runtime_lib dependencies: on a real fabric it stopped at
-    # `from p4.tmp import p4config_pb2` with ModuleNotFoundError before the controller ran.
+    # The usage names ONE interpreter, p4_proxy/venv/bin/python. The controller imports the
+    # tutorials' p4runtime_lib, which needs `p4.tmp` (p4config_pb2) besides grpc; the venv's
+    # regeneration script (p4_proxy/regen_p4runtime_pb2.py) writes that module there. An earlier
+    # text sent the reader to another environment because the venv lacked it.
     def usage_lines(self):
         return [line.strip() for line in adapter.__doc__.splitlines()
                 if "run_external_controller.py" in line]
 
-    def test_the_usage_does_not_name_the_proxy_venv_as_the_interpreter(self):
+    def test_the_usage_names_the_proxy_venv_as_the_interpreter(self):
         lines = self.usage_lines()
         self.assertTrue(lines, "the docstring carries no usage line")
         for line in lines:
-            self.assertFalse(line.startswith("p4_proxy/venv"), line)
+            self.assertTrue(line.startswith("p4_proxy/venv/bin/python "), line)
 
-    def test_the_usage_says_which_interpreter_works_and_which_does_not(self):
+    def test_the_usage_says_the_venv_gets_p4_tmp_from_the_regeneration_script(self):
         doc = " ".join(adapter.__doc__.split())
         self.assertIn("p4.tmp", doc)
-        self.assertIn("not p4_proxy/venv", doc)
+        self.assertIn("p4_proxy/regen_p4runtime_pb2.py writes that module into the venv", doc)
+        self.assertNotIn("not p4_proxy/venv", doc)
+        self.assertNotIn("p4dev", doc)
+
+    def test_the_usage_says_a_live_run_from_the_venv_is_not_yet_verified(self):
+        doc = " ".join(adapter.__doc__.split())
+        self.assertIn("Not yet verified on a live fabric: a tutorials controller has not yet been run "
+                      "from `p4_proxy/venv` against a live switch.", doc)
+
+    def test_the_usage_points_to_the_guide_for_which_venv_needs_what(self):
+        doc = " ".join(adapter.__doc__.split())
+        self.assertIn("the P4 application guide, section 6", doc)
+        self.assertNotIn("a venv made before that runs the script once more", doc)
 
 
 if __name__ == "__main__":

@@ -184,6 +184,61 @@ m=$(mutant p12 "$NDT" \
 report "P12: the measured shortfall is misquoted" "$m" \
        "1/1024"
 
+# [Co-developed with claude code -- Adam]
+# 🔴 A package fabric gets the same lines as NDTwin's own pipeline: the printer ignores the kind
+# it is handed, so the source row and the 0.902 expectation come back.
+m=$(mutant p13 "$NDT" \
+    '    local rate="$1" plane="$2" kind="${3:-none}" ref mean pct n' \
+    '    local rate="$1" plane="$2" kind=none ref mean pct n')
+report "P13: a package fabric is given NDTwin's own calibration text" "$m" \
+       "a package fabric (foreign:1,2,3,4): one line says the expectation is not applied"
+
+# The other direction: NDTwin's own pipeline loses the expectation line.
+m=$(mutant p14 "$NDT" \
+    '        printf '\''      not a healthy one: 1/64 -> 0.977, 1/256 -> 0.902, 1/1024 -> 0.753.\n'\''' \
+    '        :')
+report "P14: NDTwin's own pipeline stops printing the measured curve" "$m" \
+       "  and the 0.902 expectation"
+
+# 'ndt check' stops handing the printer the pipeline kind it read, so the case is never reached.
+m=$(mutant p15 "$NDT" \
+    '    check_rate_lines "$crate" "$cplane" "$hpipe"' \
+    '    check_rate_lines "$crate" "$cplane" none')
+report "P15: 'ndt check' hides the package pipeline from the rate lines" "$m" \
+       "🔴 and hands the printer the pipeline kind it read for the package"
+
+# 🔴 The package branch prints the rate of NDTwin's own build again, above the line that says it
+# is not applied here.
+m=$(mutant p16 "$NDT" \
+    '            printf '\''  sample rate          %s\n'\'' "n/a (package pipeline)"' \
+    '            printf '\''  sample rate          %s\n'\'' "$(rate_label "$rate")"')
+report "P16: a package fabric's sample rate line shows NDTwin's own build's rate" "$m" \
+       "🔴 and not the rate of NDTwin's own build"
+
+# The package branch falls through into the lines of the own pipeline after printing its own: the
+# rate, the source row and the measured curve come back below the line that says they do not apply.
+# The anchor carries the end of the printed line, because `return 0 ;;` alone also occurs in
+# status_rate_rows.
+m=$(mutant p17 "$NDT" \
+    'and is not applied here\n'\''
+            return 0 ;;' \
+    'and is not applied here\n'\''
+            : ;;')
+report "P17: the package branch goes on to print the own-pipeline lines" "$m" \
+       "  and nothing else: the rate line and that one line"
+
+# (widening) A package that could not be read is treated as a package pipeline, as check_host_rate
+# treats it. Satisfies every "package fabric" cell and breaks the one that keeps today's lines for
+# it, which is what `ndt status` does. The anchor carries the next line, because `foreign:*)` alone
+# also occurs in check_host_rate and status_rate_rows.
+m=$(mutant p18 "$NDT" \
+    '        foreign:*)
+            printf '\''  sample rate          %s\n'\'' "n/a (package pipeline)"' \
+    '        foreign:*|unreadable)
+            printf '\''  sample rate          %s\n'\'' "n/a (package pipeline)"')
+report "P18 (widening): a package that could not be read is a package pipeline" "$m" \
+       "a package that could not be read keeps today's lines"
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
