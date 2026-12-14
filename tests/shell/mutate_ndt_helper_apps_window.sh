@@ -506,6 +506,13 @@ m=$(mutant m42 "$NDT" \
 report "M42: the guard does not name the installer" "$m" \
        "  and names the installer, run from this checkout"
 
+m=$(mutant m45 "$NDT" \
+    '    err "  Or, from $repo:  sudo tools/test_workflow/ndtwin-lab-install  (it keeps the file'"'"'s other keys)."
+' \
+    '')
+report "M45: the two-trees refusal does not name the installer" "$m" \
+       "  and names the installer, which keeps the other keys"
+
 # --- the control -------------------------------------------------------------------------------
 # A comment-only edit must NOT turn the suite red. If it does, this gate is measuring "the file
 # changed" rather than "the behaviour changed" and every catch above is uninterpretable.

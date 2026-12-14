@@ -179,10 +179,11 @@ repository.
 - `sudo tools/test_workflow/ndtwin-lab-install` installs the root helper, its sudo grants and
   `/etc/ndtwin-lab.conf` in one command, with the P4 power helper and its grant when the bmv2 binary
   is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
-  installed, and a second run changes nothing. `--uninstall` removes `/usr/local/sbin/ndtwin-lab`,
-  `/usr/local/sbin/ndtwin-p4-power` and the grants file it wrote; `--purge` also removes
-  `/etc/ndtwin-lab.conf` when the installer wrote it; the `.prev` copies of the earlier grants and
-  config are never removed. Not yet verified on a live machine. (#N)
+  installed, and a second run changes nothing. A grants or config file it replaces is kept as
+  `.prev` when the installer wrote it, otherwise once as `.orig`, which no later run overwrites.
+  `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
+  grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it;
+  the `.prev` and `.orig` files are never removed. Not yet verified on a live machine. (#N)
 
 #### Python SDK (`sdk/python`, now 1.3.0)
 

@@ -30,20 +30,26 @@
 # network_traffic_generator.py, D/Energy-Saving-App with an executable energy_saving_app,
 # D/Simulation-Platform-Manager with an executable simulation_platform_manager); else it is left
 # out and said so. The grant options (--no-p4-power, --ovs-power, --link-faults) are not
-# remembered: each run writes the grants its own options ask for, and says which lines it dropped.
+# remembered: each run writes the grants its own options ask for, and says which lines it dropped
+# (for a grants file it did not write, or wrote for another account, only how many rule lines).
 #
-# --uninstall removes the helper, the power helper and the grants file (only when its first line
-# is this installer's); --purge also removes /etc/ndtwin-lab.conf, only when its first line is this
-# installer's. The .prev files (the earlier grants and config) are never removed.
+# A replaced grants or config file is kept: as <file>.prev when this installer wrote it, else once
+# as <file>.orig, which no later run overwrites. --uninstall removes the helper, the power helper
+# and the grants file (only when its first line is this installer's); --purge also removes
+# /etc/ndtwin-lab.conf, only when its first line is this installer's. The .prev and .orig files
+# are never removed.
 #
 # Not yet verified on a live machine: run only by tests/shell/test_ndtwin_lab_install.sh.
 #
 # 🔴 A sudoers file with a syntax error locks sudo, for the administrator too. So the grants are
 #    written to a temporary file beside the target (its name has a dot, which sudo's @includedir
 #    skips), checked with `visudo -cf`, and only then renamed over the target, which is atomic; an
-#    existing file is never edited in place. After the rename `visudo -c` checks the whole
-#    configuration, and if that fails the previous file is put back byte for byte. The previous
-#    file is kept as /etc/sudoers.d/ndtwin-lab.prev (inert: its name has a dot). A file whose
+#    existing file is never edited in place. `visudo -c` checks the whole configuration before
+#    anything is written (a broken one is refused) and again after the rename; if that fails the
+#    previous file is put back byte for byte. The kept files have a dot in their names, so sudo
+#    ignores them. A path that is a symbolic link or not a regular file is refused before anything
+#    is written, and a program is named in a grant only when it and the directories above it are
+#    root-owned and not group- or other-writable (else the user guide's path). A file whose
 #    content and mode are already right is left alone and reported `unchanged`, so a second run
 #    changes nothing.
 #
@@ -98,7 +104,7 @@ USAGE
 
 # --- arguments ----------------------------------------------------------------------------------
 ORIG_ARGS=("$@")
-MODE=install; OPT_USER=""; P4_POWER=yes; OVS_POWER=no; LINK_FAULTS=no; PURGE=no
+MODE=install; OPT_USER=""; P4_POWER=yes; OVS_POWER=no; LINK_FAULTS=no; PURGE=no; SAW_UNINSTALL=no; SAW_PRINT=no
 declare -A OPT_PATH=()
 while (( $# > 0 )); do
     case "$1" in
@@ -110,22 +116,26 @@ while (( $# > 0 )); do
         --ntg-dir)       (( $# >= 2 )) || usage; OPT_PATH[NTG_DIR]="$2"; shift ;;
         --energy-dir)    (( $# >= 2 )) || usage; OPT_PATH[ENERGY_DIR]="$2"; shift ;;
         --sim-dir)       (( $# >= 2 )) || usage; OPT_PATH[SIM_DIR]="$2"; shift ;;
-        --uninstall)     MODE=uninstall ;;
+        --uninstall)     MODE=uninstall; SAW_UNINSTALL=yes ;;
         --purge)         PURGE=yes ;;
-        --print-sudoers) MODE=print ;;
+        --print-sudoers) MODE=print; SAW_PRINT=yes ;;
         -h|--help)       usage ;;
         *)               printf 'ndtwin-lab-install: unknown argument: %s\n' "$1" >&2; usage ;;
     esac
     shift
 done
+[[ "$SAW_UNINSTALL" == no || "$SAW_PRINT" == no ]] || { printf 'ndtwin-lab-install: --print-sudoers and --uninstall do not go together\n' >&2; usage; }
 [[ "$PURGE" == no || "$MODE" == uninstall ]] || { printf 'ndtwin-lab-install: --purge goes with --uninstall\n' >&2; usage; }
 
 # --- where it writes ----------------------------------------------------------------------------
 INST_ROOT="${NDTWIN_LAB_INSTALL_ROOT:-}"
 if [[ -n "$INST_ROOT" ]]; then
-    [[ "$INST_ROOT" == /* && -d "$INST_ROOT" && "$INST_ROOT" != / ]] ||
+    # Decided by what it resolves to, not by its spelling: "//", "/.", "/tmp/.." and a symlink to /
+    # are all / and would make this a real install.
+    [[ "$INST_ROOT" == /* && -d "$INST_ROOT" ]] && ! [[ "$INST_ROOT" -ef / ]] ||
         die "NDTWIN_LAB_INSTALL_ROOT must be an existing directory other than / (got '$INST_ROOT'); unset it to install for real"
-    INST_ROOT="${INST_ROOT%/}"
+    INST_ROOT="$(cd "$INST_ROOT" && pwd -P)"
+    [[ "$INST_ROOT" != / ]] || die "NDTWIN_LAB_INSTALL_ROOT resolves to /; unset it to install for real"
     INST_UID="$(id -u)"; INST_GID="$(id -g)"; INST_OWNER=()
 else
     INST_UID=0; INST_GID=0; INST_OWNER=(-o root -g root)
@@ -154,8 +164,35 @@ resolve_user() {
 }
 
 # --- what the grants name -----------------------------------------------------------------------
-# which <program> <fallback> -- the path sudo will find, else the guide's path for it.
-which_or() { local p; p="$(command -v "$1" 2>/dev/null || true)"; [[ "$p" == /* ]] && printf '%s' "$p" || printf '%s' "$2"; }
+# root_owned_path <path> -- the file, and every directory above it, resolved, owned by root and
+# not group- or other-writable. Anything else can be replaced by someone who is not root, and a
+# NOPASSWD grant naming it would be a grant for whatever they put there.
+root_owned_path() {
+    local p; p="$(readlink -f "$1" 2>/dev/null)" || return 1
+    [[ -n "$p" ]] || return 1
+    while :; do
+        [[ "$(stat -c '%u' "$p" 2>/dev/null)" == 0 ]] || return 1
+        (( (0$(stat -c '%a' "$p" 2>/dev/null || echo 777) & 0022) == 0 )) || return 1
+        [[ "$p" == / ]] && return 0
+        p="$(dirname "$p")"
+    done
+}
+
+# resolve_prog <var> <program> <fallback> -- the path `command -v` finds, when root_owned_path says
+# it may be named in a grant; else the guide's path. A rejected path is said (PROG_NOTES).
+PROG_NOTES=()
+resolve_prog() {
+    local var="$1" prog="$2" fallback="$3" p
+    p="$(command -v "$prog" 2>/dev/null || true)"
+    if [[ "$p" == /* ]] && root_owned_path "$p"; then
+        printf -v "$var" '%s' "$p"
+    else
+        printf -v "$var" '%s' "$fallback"
+        [[ "$p" == /* && "$p" != "$fallback" ]] &&
+            PROG_NOTES+=("note: $p (where $prog was found) or a directory above it is not root-owned or can be written by group or others, so the grants name $fallback")
+    fi
+    return 0
+}
 
 # The bmv2 binary the override names: its first line that is not blank or a comment.
 bmv2_binary() {
@@ -186,18 +223,18 @@ sudoers_block() {
     local u="$INST_USER" ifc tc
     say "$INST_SUDOERS_HEADER"
     say "$u ALL=(root) NOPASSWD: $INST_HELPER"
-    say "$u ALL=(root) NOPASSWD: $(which_or ovs-vsctl /usr/bin/ovs-vsctl)"
+    say "$u ALL=(root) NOPASSWD: $PROG_OVS"
     if [[ "$P4_INCLUDED" == yes ]]; then
         say "# P4 power control only"
         say "$u ALL=(root) NOPASSWD: $INST_POWER"
     fi
     if [[ "$OVS_POWER" == yes ]]; then
-        ifc="$(which_or ifconfig /usr/sbin/ifconfig)"
+        ifc="$PROG_IFC"
         say "# OVS power control only"
         say "$u ALL=(root) NOPASSWD: $ifc s[0-9]*-eth[0-9]* up, $ifc s[0-9]*-eth[0-9]* down, $ifc s[0-9]* * up"
     fi
     if [[ "$LINK_FAULTS" == yes ]]; then
-        tc="$(which_or tc /usr/sbin/tc)"
+        tc="$PROG_TC"
         say "# link-fault API only"
         say "$u ALL=(root) NOPASSWD: $tc qdisc show dev s[0-9]*-eth[0-9]*, $tc qdisc add dev s[0-9]*-eth[0-9]* root netem *, $tc qdisc add dev s[0-9]*-eth[0-9]* parent * netem *, $tc qdisc del dev s[0-9]*-eth[0-9]* root, $tc qdisc del dev s[0-9]*-eth[0-9]* parent *"
     fi
@@ -274,11 +311,14 @@ conf_text() {
 }
 
 # --- writing one file ---------------------------------------------------------------------------
-# put <candidate> <real path> <mode> <keep-prev yes|no> [validator] -- sets PUT to what happened.
-# The only validator is visudo_file, and the refusal below names it as what the user would type.
-PUT=""
+# put <candidate> <real path> <mode> <header|""> [validator] -- sets PUT to what happened and BACKUP
+# to the file the replaced one was kept in (empty when none). With a header, the file being
+# replaced is kept: as <target>.prev when it starts with that header (this installer's own
+# previous file), else once as <target>.orig, which no later run overwrites (if .orig is already
+# taken, as .prev). The only validator is visudo_file, and its refusal names what the user would type.
+PUT=""; BACKUP=""; BACKUP_REAL=""
 put() {
-    local src="$1" real="$2" mode="$3" keep="$4" check="${5:-}" target tmp out
+    local src="$1" real="$2" mode="$3" header="$4" check="${5:-}" target tmp out bk=""
     target="$(dest "$real")"
     if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$src" "$target" &&
        [[ "$(stat -c '%a %u %g' "$target")" == "$mode $INST_UID $INST_GID" ]]; then
@@ -293,28 +333,45 @@ put() {
         die "the new $real failed visudo -cf, so it was not installed and the installed one, if any, is as it was (the files printed above were installed):
 $out"
     fi
-    PUT=installed
-    if [[ -e "$target" || -L "$target" ]]; then
-        if [[ "$keep" == yes ]]; then
-            cp -p --no-dereference "$target" "$tmp.prev"
-            mv -f "$tmp.prev" "$target.prev"
-            PUT="installed (previous kept as $real.prev)"
+    PUT=installed; BACKUP=""; BACKUP_REAL=""
+    if [[ -n "$header" && -f "$target" ]]; then
+        if [[ "$(head -n 1 "$target")" == "$header" ]]; then bk=prev
+        elif [[ ! -e "$target.orig" ]]; then bk=orig
+        else bk=prev
         fi
+        rm -f "$tmp.keep"
+        cp -p "$target" "$tmp.keep"
+        mv -fT "$tmp.keep" "$target.$bk"
+        BACKUP="$target.$bk"; BACKUP_REAL="$real.$bk"
+        PUT="installed (previous kept as $real.$bk)"
     fi
-    mv -f "$tmp" "$target"
+    mv -fT "$tmp" "$target"
+}
+
+# must_be_regular <real path>... -- refuse, before anything is written, a path that is a symbolic
+# link or exists as anything but a regular file: mv would move the new file INTO a directory (or
+# a link to one) and still say "installed", and cp writes through a link.
+must_be_regular() {
+    local real t
+    for real in "$@"; do
+        t="$(dest "$real")"
+        if [[ -L "$t" ]]; then die "refusing: $real is a symbolic link; replace it with a regular file or remove it first. Nothing was written"; fi
+        if [[ -e "$t" && ! -f "$t" ]]; then die "refusing: $real exists and is not a regular file; move it away first. Nothing was written"; fi
+    done
+    return 0
 }
 
 visudo_file() { visudo -cf "$1"; }
 
 # After the rename: the whole configuration must still parse, or the previous file goes back.
 visudo_whole() {
-    local out had_prev="$1" target; target="$(dest "$INST_SUDOERS")"
+    local out target; target="$(dest "$INST_SUDOERS")"
     if out="$(visudo -c 2>&1)"; then
         return 0
     fi
-    if [[ "$had_prev" == yes ]]; then
-        cp -p "$target.prev" "$target.restore.$$"
-        mv -f "$target.restore.$$" "$target"
+    if [[ -n "$BACKUP" ]]; then
+        cp -p "$BACKUP" "$target.restore.$$"
+        mv -fT "$target.restore.$$" "$target"
         die "visudo -c found the whole sudo configuration broken after the install; the previous $INST_SUDOERS is back:
 $out"
     fi
@@ -338,6 +395,25 @@ includes_dir() {
     say "  warning: /etc/sudoers has no @includedir /etc/sudoers.d line, so sudo does not read $INST_SUDOERS"
 }
 
+# foreign_grants <old file> -- rc 0 when the replaced grants file was not this installer's, or was
+# written for another account: its lines are then not the three optional blocks dropped_grants knows.
+foreign_grants() {
+    local old="$1"
+    [[ -r "$old" ]] || return 1
+    [[ "$(head -n 1 "$old")" == "$INST_SUDOERS_HEADER" ]] || return 0
+    grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$old" | awk -v u="$INST_USER" '$1 != u {f=1} END {exit f ? 0 : 1}'
+}
+
+# lost_rules <old file> <new file> -- say HOW MANY rule lines of the replaced file the new one does
+# not have, and where they are kept. Only the count: an earlier file may hold rules nobody should
+# see echoed back (or copied into a log).
+lost_rules() {
+    local old="$1" new="$2" n
+    n="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$old" | grep -cvxF -f "$new" || true)"
+    (( n > 0 )) || return 0
+    say "  note: the earlier $INST_SUDOERS had $n rule line(s) that the new one does not have; they are kept in $BACKUP_REAL"
+}
+
 # dropped_grants <old file> <new file> -- name each optional block the earlier file had and this
 # run leaves out: the options are not remembered.
 dropped_grants() {
@@ -357,8 +433,16 @@ dropped_grants() {
 }
 
 # --- the three modes ----------------------------------------------------------------------------
+resolve_progs() {
+    resolve_prog PROG_OVS ovs-vsctl /usr/bin/ovs-vsctl
+    resolve_prog PROG_IFC ifconfig /usr/sbin/ifconfig
+    resolve_prog PROG_TC tc /usr/sbin/tc
+}
+
 if [[ "$MODE" == print ]]; then
-    resolve_user; decide_p4; sudoers_block; exit 0
+    resolve_user; decide_p4; resolve_progs
+    for n in "${PROG_NOTES[@]}"; do printf '%s\n' "$n" >&2; done
+    sudoers_block; exit 0
 fi
 
 need_root
@@ -368,6 +452,7 @@ if [[ "$MODE" == uninstall ]]; then
     if [[ -e "$s" ]] && [[ "$(head -n 1 "$s")" != "$INST_SUDOERS_HEADER" ]]; then
         die "refusing to remove $INST_SUDOERS: this installer did not write it (its first line is not the installer's), so nothing was removed. Remove it yourself with: sudo rm $INST_SUDOERS"
     fi
+    must_be_regular "$INST_SUDOERS" "$INST_POWER" "$INST_HELPER" "$INST_CONF"
     say "ndtwin-lab-install: uninstalling${INST_ROOT:+ under $INST_ROOT (NDTWIN_LAB_INSTALL_ROOT)}"
     for f in "$INST_SUDOERS" "$INST_POWER" "$INST_HELPER"; do
         if [[ -e "$(dest "$f")" || -L "$(dest "$f")" ]]; then rm -f "$(dest "$f")"; printf '  %-34s removed\n' "$f"
@@ -384,7 +469,7 @@ if [[ "$MODE" == uninstall ]]; then
         printf '  %-34s kept: this installer did not write it (its first line is not the installer'"'"'s)\n' "$INST_CONF"
     fi
     # The earlier files are the user's; an uninstall never takes them.
-    for f in "$INST_SUDOERS.prev" "$INST_CONF.prev"; do
+    for f in "$INST_SUDOERS.prev" "$INST_SUDOERS.orig" "$INST_CONF.prev" "$INST_CONF.orig"; do
         if [[ -e "$(dest "$f")" ]]; then printf '  %-34s kept (the file this installer replaced)\n' "$f"; fi
     done
     say "ndtwin-lab-install: done"
@@ -397,6 +482,11 @@ decide_p4
 [[ "$P4_INCLUDED" == no || -f "$INST_POWER_SRC" ]] || die "no $INST_POWER_SRC in this checkout; nothing was written"
 old_values
 decide_conf
+resolve_progs
+# Every path this run writes, and every file it keeps a replaced one in, is a regular file or absent.
+must_be_regular "$INST_HELPER" "$INST_CONF" "$INST_CONF.prev" "$INST_CONF.orig" \
+    "$INST_SUDOERS" "$INST_SUDOERS.prev" "$INST_SUDOERS.orig"
+[[ "$P4_INCLUDED" == no ]] || must_be_regular "$INST_POWER"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -408,19 +498,27 @@ if ! ( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1 ); then
     die "the helper would refuse this config file, so nothing was written: ${reason//$WORK\/conf/the new $INST_CONF}"
 fi
 
+# A configuration that is already broken is not this run's to repair, and a rollback after the
+# rename would blame the install for it: refuse first.
+if ! out="$(visudo -c 2>&1)"; then
+    die "visudo -c reports that the sudo configuration is already broken, before this run changed anything; nothing was written. Fix what it names first:
+$out"
+fi
+
 say "ndtwin-lab-install: for user $INST_USER, from $INST_CHECKOUT${INST_ROOT:+ (written under $INST_ROOT: NDTWIN_LAB_INSTALL_ROOT)}"
 say "  P4 power control: $P4_WHY"
+for n in "${PROG_NOTES[@]}"; do say "  $n"; done
 
-put "$INST_HELPER_SRC" "$INST_HELPER" 755 no
+put "$INST_HELPER_SRC" "$INST_HELPER" 755 ""
 printf '  %-34s %s  sha256 %.8s\n' "$INST_HELPER" "$PUT" "$(sha256sum "$INST_HELPER_SRC")"
 if [[ "$P4_INCLUDED" == yes ]]; then
-    put "$INST_POWER_SRC" "$INST_POWER" 755 no
+    put "$INST_POWER_SRC" "$INST_POWER" 755 ""
     printf '  %-34s %s  sha256 %.8s\n' "$INST_POWER" "$PUT" "$(sha256sum "$INST_POWER_SRC")"
 elif [[ -e "$(dest "$INST_POWER")" ]]; then
     printf '  %-34s %s\n' "$INST_POWER" "left as it is; the new grants do not name it"
 fi
 
-put "$WORK/conf" "$INST_CONF" 644 yes
+put "$WORK/conf" "$INST_CONF" 644 "$INST_CONF_HEADER"
 printf '  %-34s %s\n' "$INST_CONF" "$PUT"
 [[ -z "$OLD_NOTE" ]] || say "    note: $OLD_NOTE"
 for k in "${INST_KEYS[@]}"; do
@@ -438,16 +536,19 @@ done
 [[ -z "${VAL[NTG_DIR]}" || -f "${VAL[NTG_DIR]}/network_traffic_generator.py" ]] ||
     say "    warning: NTG_DIR=${VAL[NTG_DIR]} is not a Network-Traffic-Generator checkout; topo-start will refuse it"
 
-had_prev=no; [[ -e "$(dest "$INST_SUDOERS")" ]] && had_prev=yes
-[[ "$had_prev" == no ]] || cp "$(dest "$INST_SUDOERS")" "$WORK/sudoers.before" 2>/dev/null || true
-put "$WORK/sudoers" "$INST_SUDOERS" 440 yes visudo_file
+[[ ! -f "$(dest "$INST_SUDOERS")" ]] || cp "$(dest "$INST_SUDOERS")" "$WORK/sudoers.before" 2>/dev/null || true
+put "$WORK/sudoers" "$INST_SUDOERS" 440 "$INST_SUDOERS_HEADER" visudo_file
 if [[ "$PUT" == unchanged ]]; then
     printf '  %-34s %s\n' "$INST_SUDOERS" "unchanged"
 else
-    visudo_whole "$had_prev"
+    visudo_whole
     printf '  %-34s %s, visudo: parsed OK\n' "$INST_SUDOERS" "$PUT"
 fi
 sed -n '2,$p' "$WORK/sudoers" | sed 's/^/    /'
-dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+if [[ "$PUT" != unchanged ]] && foreign_grants "$WORK/sudoers.before"; then
+    lost_rules "$WORK/sudoers.before" "$WORK/sudoers"
+else
+    dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+fi
 includes_dir
 say "ndtwin-lab-install: done. Check it with 'sudo ndtwin-lab config' and, as $INST_USER, 'ndt status' (its sudo grants row)"

@@ -1851,6 +1851,7 @@ guard_lab_acts_in_this_tree() {
     err "  environment (ndtwin-lab's header says why: root runs the bridge script). Moving it is"
     err "  root's decision: change the KERNEL_DIR= line of $LAB_CONF, as root, and keep its"
     err "  other lines (user guide 3.3)."
+    err "  Or, from $repo:  sudo tools/test_workflow/ndtwin-lab-install  (it keeps the file's other keys)."
     err "  It names ONE tree, so two worktrees cannot both be live at the same time."
     err "  Refused before anything is built: on 09-10 this ran a whole fabric, proxy, kernel"
     err "  and 16256-path convergence first, and then said only that the host count differed."

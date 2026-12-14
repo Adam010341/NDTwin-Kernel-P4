@@ -342,6 +342,7 @@ check "🔴 two trees: the guard refuses"                     "1" "$(rc_of "$G2"
 has   "🔴 two trees: it says to change the KERNEL_DIR= line and keep the others" "change the KERNEL_DIR= line of " "$G2"
 hasnt "  and prints no command that overwrites the config file" "/dev/stdin" "$G2"
 hasnt "  and does not say the helper's header gives the command" "header gives the command" "$G2"
+has   "  and names the installer, which keeps the other keys" "sudo tools/test_workflow/ndtwin-lab-install  (it keeps the file's other keys)" "$G2"
 # A refused config: the not-set source sends the user to the reason first.
 printf 'KERNEL_DIR=%s\n' "$FIX/othertree" > "$FIX/conf/refused.conf"; chmod 644 "$FIX/conf/refused.conf"
 has   "🔴 a refused config: the source says 'sudo ndtwin-lab config' says why" \

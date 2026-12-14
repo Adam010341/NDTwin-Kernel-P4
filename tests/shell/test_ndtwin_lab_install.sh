@@ -22,6 +22,8 @@
 # Run:  bash tests/shell/test_ndtwin_lab_install.sh
 # Env:  INSTALLER_UNDER_TEST=<path>  (the mutation gate's copy)
 set -uo pipefail
+# [Co-developed with claude code -- Adam] Never as root: a mistake below could then reach a real install.
+if [[ "$(id -u)" -eq 0 ]]; then echo "refused: this suite does not run as root"; echo "Ran 1 checks, 1 failed"; exit 1; fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -60,12 +62,14 @@ done
 VLOG="$T/visudo.log"; SLOG="$T/sudo.log"
 cat > "$BIN/visudo" <<'STANDIN'
 #!/bin/bash
-# visudo stand-in: records its arguments; VISUDO_CF_RC / VISUDO_C_RC choose the answers.
+# visudo stand-in: records its arguments; VISUDO_CF_RC chooses -cf's answer, and VISUDO_C_FAIL_ON=<n>
+# makes the n-th `visudo -c` of the run fail (1 = the check before anything is written, 2 = after
+# the rename).
 printf '%s\n' "$*" >> "$VISUDO_LOG"
 case "$1" in
     -cf) if [[ "${VISUDO_CF_RC:-0}" == 0 ]]; then echo "$2: parsed OK"; exit 0; fi
          echo "$2:2:5: syntax error near line 2" >&2; exit 1 ;;
-    -c)  if [[ "${VISUDO_C_RC:-0}" == 0 ]]; then echo "/etc/sudoers: parsed OK"
+    -c)  if [[ "$(grep -cx -- '-c' "$VISUDO_LOG")" != "${VISUDO_C_FAIL_ON:-0}" ]]; then echo "/etc/sudoers: parsed OK"
              echo "/etc/sudoers.d/ndtwin-lab: parsed OK"; exit 0; fi
          echo "/etc/sudoers.d/someone-else: syntax error near line 1" >&2; exit 1 ;;
 esac
@@ -78,6 +82,10 @@ echo "sudo: refused by the test stand-in" >&2
 exit 1
 STANDIN
 chmod 755 "$BIN/visudo" "$BIN/sudo"
+# The same with no tool that writes (install, cp, mv, mkdir, rm): for every run below that is not
+# under a stage, so an installer that failed to refuse could not write a real file.
+NOWRITE="$T/bin-nowrite"; mkdir -p "$NOWRITE"
+for f in "$BIN"/*; do case "${f##*/}" in install|cp|mv|mkdir|rm) ;; *) ln -s "$(readlink -f "$f")" "$NOWRITE/${f##*/}" ;; esac; done
 
 # --- a fake checkout, with the things the user guide puts beside it ------------------------------
 WS="$T/ws"; CK="$WS/kernel"
@@ -108,6 +116,7 @@ run_inst() {
     [[ "${1:-}" == -- ]] && shift
     [[ "$stage" == "$T"/stage* && -d "$stage" ]] || { echo "run_inst: refusing a stage outside $T: $stage"; echo "RC=99"; return; }
     local out rc
+    : > "$VLOG"
     # umask 002, a common desktop default: the installer must not let it make a group-writable
     # /etc, which would make the helper refuse the config file in it.
     out="$(umask 002; env -i PATH="$BIN" HOME="$T/home" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
@@ -138,7 +147,6 @@ check "the grants are the helper, ovs-vsctl and the P4 power helper" \
       "$ME ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab
 $ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl
 $ME ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-p4-power" "$(rules "$S1/etc/sudoers.d/ndtwin-lab" 2>/dev/null)"
-check "🔴 no mnexec line"                          0 "$(grep -c mnexec "$S1/etc/sudoers.d/ndtwin-lab" 2>/dev/null)"
 check "  and the first line is the installer's"    yes "$(has "written by tools/test_workflow/ndtwin-lab-install" "$(head -n 1 "$S1/etc/sudoers.d/ndtwin-lab" 2>/dev/null)")"
 check "the config file is mode 644"                644 "$(stat -c %a "$S1/etc/ndtwin-lab.conf" 2>/dev/null)"
 check "🔴 the directories it creates are not group-writable, whatever the caller's umask" "755 755 755" \
@@ -152,8 +160,8 @@ SIM_DIR=$WS/Simulation-Platform-Manager" "$(grep -v '^#' "$S1/etc/ndtwin-lab.con
 accepted="$(bash -c 'source "$1" >/dev/null 2>&1; set +e; KERNEL_DIR=; NTG_PY=; NTG_DIR=; ENERGY_DIR=; SIM_DIR=
     lab_config_parse "$2" >/dev/null 2>&1; echo "rc=$? $KERNEL_DIR"' _ "$HELPER" "$S1/etc/ndtwin-lab.conf")"
 check "🔴 the helper's own parser accepts the config file" "rc=0 $CK" "$accepted"
-check "🔴 visudo checked the candidate before the rename, then the whole configuration" \
-      "-cf $S1/etc/sudoers.d/.ndtwin-lab.new.X|-c" "$(sed -E 's/\.new\.[0-9]+$/.new.X/' "$VLOG" | paste -sd'|')"
+check "🔴 visudo checked the configuration, then the candidate before the rename, then the whole configuration" \
+      "-c|-cf $S1/etc/sudoers.d/.ndtwin-lab.new.X|-c" "$(sed -E 's/\.new\.[0-9]+$/.new.X/' "$VLOG" | paste -sd'|')"
 check "no temporary file is left beside the grants" "./ndtwin-lab" "$( cd "$S1/etc/sudoers.d" && ls -A | sed 's|^|./|' )"
 check "it says P4 power control is included"       yes "$(has "P4 power control: included ($T/bmv2/bin/simple_switch_grpc is an executable" "$out")"
 check "it says the grants parsed"                  yes "$(has "installed, visudo: parsed OK" "$out")"
@@ -171,7 +179,7 @@ check "rc 0"                                       0 "$(rc_of "$out")"
 check "🔴 second run: every file keeps its mtime and inode" "$before" \
       "$(stat -c '%n %Y.%y %i' "$S1/usr/local/sbin/ndtwin-lab" "$S1/usr/local/sbin/ndtwin-p4-power" "$S1/etc/ndtwin-lab.conf" "$S1/etc/sudoers.d/ndtwin-lab")"
 check "  and each is reported unchanged"           4 "$(grep -c ' unchanged' <<<"$out")"
-check "  and visudo was not needed"                "" "$(cat "$VLOG")"
+check "  and visudo -cf was not needed"            "-c" "$(cat "$VLOG")"
 check "  and no .prev file was made"               "" "$(ls "$S1/etc" "$S1/etc/sudoers.d" | grep -F .prev)"
 
 # ==============================================================================================
@@ -200,12 +208,12 @@ check "on a fresh machine it leaves no grants file at all" no "$([[ -e "$S4/etc/
 # ==============================================================================================
 echo "5. a whole configuration that breaks after the rename puts the previous file back"
 before="$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab")"
-out="$(run_inst "$S1" VISUDO_C_RC=1 -- --link-faults)"
+out="$(run_inst "$S1" VISUDO_C_FAIL_ON=2 -- --link-faults)"
 check "rc 1"                                       1 "$(rc_of "$out")"
 check "🔴 the previous grants file is back after visudo -c fails" "$before" "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab")"
 check "  and it says so"                           yes "$(has "the previous /etc/sudoers.d/ndtwin-lab is back" "$out")"
 S5="$(new_stage)"
-out="$(run_inst "$S5" VISUDO_C_RC=1)"
+out="$(run_inst "$S5" VISUDO_C_FAIL_ON=2)"
 check "with no previous file, the new one is removed again" no "$([[ -e "$S5/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no)"
 
 # ==============================================================================================
@@ -243,7 +251,7 @@ check "🔴 a path the helper would refuse is refused before anything is written
 check "  and it says the helper would refuse it"   yes "$(has "the helper would refuse this config file" "$out")"
 check "  and wrote nothing"                        "" "$(files_in "$S7")"
 for bad in / relative; do
-    out="$(env -i PATH="$BIN" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
+    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
            "$CK/tools/test_workflow/ndtwin-lab-install" 2>&1; echo "RC=$?")"
     check "a staging root of '$bad' is refused"    1 "$(rc_of "$out")"
 done
@@ -251,12 +259,12 @@ if [[ "$(id -u)" -eq 0 ]]; then
     echo "  note     running as root: the non-root refusal is not exercised (it would install for real)"
 else
     : > "$VLOG"
-    out="$(env -i PATH="$BIN" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
+    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
            "$CK/tools/test_workflow/ndtwin-lab-install" 2>&1; echo "RC=$?")"
     check "without the staging root, a non-root run is refused" 1 "$(rc_of "$out")"
     check "  and says it must be run as root"      yes "$(has "must be run as root" "$out")"
     check "  before visudo was ever asked"         "" "$(cat "$VLOG")"
-    out="$(env -i PATH="$BIN" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
+    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
            "$CK/tools/test_workflow/ndtwin-lab-install" --uninstall --purge 2>&1; echo "RC=$?")"
     check "🔴 a non-root --uninstall is told the uninstall command, not an install" yes \
           "$(has "must be run as root: sudo tools/test_workflow/ndtwin-lab-install --uninstall --purge" "$out")"
@@ -280,7 +288,7 @@ check "🔴 the installed file's other paths are kept" yes "$(has "NTG_PY=/opt/n
 check "  SIM_DIR too"                              yes "$(has "SIM_DIR=/opt/sim" "$conf")"
 check "  and it says where each came from"         yes "$(has "NTG_PY=/opt/ntg/bin/python  (kept from the installed file)" "$out")"
 check "  and warns that NTG_PY is not an executable" yes "$(has "warning: NTG_PY=/opt/ntg/bin/python is not an executable" "$out")"
-check "  the hand-written file is kept as .prev"   yes "$(has "NTG_DIR=/opt/ntg-checkout" "$(cat "$S8/etc/ndtwin-lab.conf.prev" 2>/dev/null)")"
+check "  the hand-written file is kept as .orig"   yes "$(has "NTG_DIR=/opt/ntg-checkout" "$(cat "$S8/etc/ndtwin-lab.conf.orig" 2>/dev/null)")"
 # A trusted file that names another kernel tree: the installer still writes this checkout.
 mkdir -p "$WS/other-tree/p4_proxy/mininet"; : > "$WS/other-tree/p4_proxy/mininet/ntg_bmv2_topo.py"
 printf 'KERNEL_DIR=%s\n' "$WS/other-tree" > "$S8/etc/ndtwin-lab.conf"; chmod 644 "$S8/etc/ndtwin-lab.conf"
@@ -363,6 +371,92 @@ before="$(files_in "$S10")"
 out="$(run_inst "$S10" -- --uninstall --purge)"
 check "🔴 uninstall refuses a grants file it did not write" 1 "$(rc_of "$out")"
 check "  and removes nothing"                      "$before" "$(files_in "$S10")"
+
+# ==============================================================================================
+echo "12. an earlier file the installer did not write, or wrote for another account"
+# (a) a hand-written grants file with the OVS power and link-fault lines, then a plain run.
+S12="$(new_stage)"; mkdir -p "$S12/etc/sudoers.d"
+{ printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n' "$ME"
+  printf '%s ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl\n' "$ME"
+  printf '%s ALL=(root) NOPASSWD: /usr/sbin/ifconfig s[0-9]*-eth[0-9]* up\n' "$ME"
+  printf '%s ALL=(root) NOPASSWD: /usr/sbin/tc qdisc show dev s[0-9]*-eth[0-9]*\n' "$ME"; } > "$S12/etc/sudoers.d/ndtwin-lab"
+hand="$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab")"
+out="$(run_inst "$S12" -- --no-p4-power)"
+check "🔴 a hand-written grants file: the count of its rule lines the new file lacks is said" yes \
+      "$(has "the earlier /etc/sudoers.d/ndtwin-lab had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.orig" "$out")"
+check "  and none of its rule text is echoed"       no "$(has "ifconfig" "$out")"
+check "🔴 the hand-written file is kept once as .orig" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
+# A second run that changes the file: .orig still holds the hand-written bytes, .prev the installer's.
+out="$(run_inst "$S12" -- --no-p4-power --ovs-power)"
+check "🔴 a later run that changes the file leaves .orig as it was" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
+check "  and keeps the installer's previous file as .prev" yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.prev" "$out")"
+# Edited by hand again, then a run: .orig is taken, so this one goes to .prev and .orig stays.
+rm -f "$S12/etc/sudoers.d/ndtwin-lab"; printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n' "$ME" > "$S12/etc/sudoers.d/ndtwin-lab"
+out="$(run_inst "$S12" -- --no-p4-power)"
+check "🔴 a second hand-written file never overwrites .orig" "$hand" "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.orig" 2>/dev/null)"
+check "  it goes to .prev, and the output says so"  yes "$(has "previous kept as /etc/sudoers.d/ndtwin-lab.prev" "$out")"
+# The same for the config file.
+printf 'KERNEL_DIR=%s\nSIM_DIR=/opt/hand-sim\n' "$CK" > "$S12/etc/ndtwin-lab.conf"; chmod 644 "$S12/etc/ndtwin-lab.conf"
+chand="$(sha256sum < "$S12/etc/ndtwin-lab.conf")"
+run_inst "$S12" -- --no-p4-power >/dev/null
+run_inst "$S12" -- --no-p4-power --ntg-dir /srv/ntg2 >/dev/null
+check "🔴 a hand-written config file is kept once as .orig, through a later change" "$chand" "$(sha256sum < "$S12/etc/ndtwin-lab.conf.orig" 2>/dev/null)"
+# (b) a file the installer wrote for another account.
+S12b="$(new_stage)"; mkdir -p "$S12b/etc/sudoers.d"
+{ printf '# /etc/sudoers.d/ndtwin-lab -- written by tools/test_workflow/ndtwin-lab-install; run it again instead of editing this file\n'
+  printf 'someoneelse ALL=(root) NOPASSWD: /usr/local/sbin/ndtwin-lab\n'
+  printf 'someoneelse ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl\n'; } > "$S12b/etc/sudoers.d/ndtwin-lab"
+out="$(run_inst "$S12b" -- --no-p4-power)"
+check "🔴 a file written for another account: the count is said, kept as .prev" yes \
+      "$(has "had 2 rule line(s) that the new one does not have; they are kept in /etc/sudoers.d/ndtwin-lab.prev" "$out")"
+check "  and the other account's name is not echoed" no "$(has "someoneelse" "$out")"
+out="$(run_inst "$S12" -- --uninstall)"
+check "an uninstall says the .orig is kept"         yes "$(has "/etc/sudoers.d/ndtwin-lab.orig     kept (the file this installer replaced)" "$out")"
+
+echo "13. hardening"
+# These roots ARE /: an installer that let one through would write real files. So they run with a
+# PATH that has no tool that writes (install, cp, mv, mkdir, rm), and the cells want the refusal's
+# own words, not just a failure.
+for bad in // /. /tmp/.. "$T/to-root"; do
+    [[ "$bad" == "$T/to-root" ]] && ln -s / "$T/to-root"
+    out="$(env -i PATH="$NOWRITE" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" NDTWIN_LAB_INSTALL_ROOT="$bad" \
+           "$CK/tools/test_workflow/ndtwin-lab-install" 2>&1; echo "RC=$?")"
+    check "🔴 a staging root that resolves to / ('$bad') is refused" "1 yes" \
+          "$(rc_of "$out") $(has "NDTWIN_LAB_INSTALL_ROOT must be an existing directory other than /" "$out")"
+done
+S13="$(new_stage)"; mkdir -p "$S13/etc/sudoers.d" "$T/elsewhere"; ln -s "$T/elsewhere" "$S13/etc/sudoers.d/ndtwin-lab"
+before="$(files_in "$S13")"
+out="$(run_inst "$S13")"
+check "🔴 a symbolic link at the grants path is refused" 1 "$(rc_of "$out")"
+check "  and says so"                              yes "$(has "refusing: /etc/sudoers.d/ndtwin-lab is a symbolic link" "$out")"
+check "  and nothing was written"                  "$before" "$(files_in "$S13")"
+check "  and nothing went into the linked directory" "" "$(ls -A "$T/elsewhere")"
+S13b="$(new_stage)"; mkdir -p "$S13b/usr/local/sbin/ndtwin-lab"
+out="$(run_inst "$S13b")"
+check "🔴 a directory at the helper path is refused"  yes "$(has "refusing: /usr/local/sbin/ndtwin-lab exists and is not a regular file" "$out")"
+check "  before anything was written"              "" "$(files_in "$S13b")"
+S13c="$(new_stage)"; run_inst "$S13c" >/dev/null; ln -s "$T/elsewhere" "$S13c/etc/sudoers.d/ndtwin-lab.prev"
+out="$(run_inst "$S13c" -- --ovs-power)"
+check "🔴 a symbolic link at the .prev path is refused" yes "$(has "refusing: /etc/sudoers.d/ndtwin-lab.prev is a symbolic link" "$out")"
+# A program found on PATH in a directory its user can write is not named in a grant.
+mkdir -p "$T/userbin"; printf '#!/bin/sh\n' > "$T/userbin/ovs-vsctl"; chmod 755 "$T/userbin/ovs-vsctl"
+out="$(run_inst "$(new_stage)" PATH="$BIN:$T/userbin" -- --print-sudoers --user "$ME")"
+check "🔴 a user-writable ovs-vsctl on PATH is not named; the guide's path is" yes "$(has "$ME ALL=(root) NOPASSWD: /usr/bin/ovs-vsctl" "$out")"
+check "  and it says why"                          yes "$(has "note: $T/userbin/ovs-vsctl (where ovs-vsctl was found) or a directory above it is not root-owned" "$out")"
+if [[ -x /sbin/tc ]] && [[ "$(stat -L -c %u /sbin/tc)" == 0 ]]; then
+    out="$(run_inst "$(new_stage)" PATH="$BIN:/sbin" -- --print-sudoers --user "$ME" --link-faults)"
+    check "control: a root-owned tc found on PATH is named where it was found" yes "$(has "NOPASSWD: /sbin/tc qdisc show" "$out")"
+else
+    echo "  note     no root-owned /sbin/tc here: the acceptance control is not exercised"
+fi
+S13d="$(new_stage)"
+out="$(run_inst "$S13d" VISUDO_C_FAIL_ON=1)"
+check "🔴 an already broken sudo configuration is refused before anything is written" yes \
+      "$(has "visudo -c reports that the sudo configuration is already broken, before this run changed anything; nothing was written" "$out")"
+check "  and nothing was written"                  "" "$(files_in "$S13d")"
+out="$(run_inst "$(new_stage)" -- --print-sudoers --uninstall)"
+check "🔴 --print-sudoers with --uninstall is refused as a usage error" 2 "$(rc_of "$out")"
+check "  and says why"                             yes "$(has "--print-sudoers and --uninstall do not go together" "$out")"
 
 # ==============================================================================================
 echo "11. it never ran sudo"

@@ -17,6 +17,8 @@
 # Exit: 0 every mutant caught and the control green; 1 something survived; 2 refused (harness
 # fault); 3 the subject changed underneath the gate.
 set -uo pipefail
+# [Co-developed with claude code -- Adam] Never as root: a mutant could then reach a real install.
+if [[ "$(id -u)" -eq 0 ]]; then echo "refused: this gate does not run as root"; exit 2; fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -98,15 +100,15 @@ report "I1: the candidate is not checked with visudo -cf" "$m" \
 
 # Written in place: a reader in between sees half a file, and a failure leaves one.
 m=$(mutant i2 "$INST" \
-    '    mv -f "$tmp" "$target"' \
+    '    mv -fT "$tmp" "$target"' \
     '    cat "$tmp" > "$target"; chmod "$mode" "$target"; rm -f "$tmp"')
 report "I2: the target is written in place instead of renamed over" "$m" \
        "🔴 the grants file is replaced by a rename, never written in place"
 
 # The whole-configuration check fails and the new file stays.
 m=$(mutant i3 "$INST" \
-    '        cp -p "$target.prev" "$target.restore.$$"
-        mv -f "$target.restore.$$" "$target"' \
+    '        cp -p "$BACKUP" "$target.restore.$$"
+        mv -fT "$target.restore.$$" "$target"' \
     '        :')
 report "I3: the previous grants file is not put back" "$m" \
        "🔴 the previous grants file is back after visudo -c fails"
@@ -169,13 +171,13 @@ m=$(mutant i11 "$INST" \
 report "I11: uninstall removes a grants file it did not write" "$m" \
        "🔴 uninstall refuses a grants file it did not write"
 
-# An mnexec line in the default grants.
+# A grant beyond the ones asked for, harmless in itself: the exact-match cell must still see it.
 m=$(mutant i12 "$INST" \
     '    say "$u ALL=(root) NOPASSWD: $INST_HELPER"' \
     '    say "$u ALL=(root) NOPASSWD: $INST_HELPER"
-    say "$u ALL=(root) NOPASSWD: /usr/bin/mnexec"')
-report "I12: the default grants gain an mnexec line" "$m" \
-       "🔴 no mnexec line"
+    say "$u ALL=(root) NOPASSWD: /bin/true"')
+report "I12: the default grants gain a rule nobody asked for" "$m" \
+       "the grants are the helper, ovs-vsctl and the P4 power helper"
 
 # The caller's umask decides the directories' modes.
 m=$(mutant i13 "$INST" \
@@ -192,13 +194,13 @@ m=$(mutant i14 "$INST" \
 report "I14: KERNEL_DIR is kept from the installed file" "$m" \
        "🔴 KERNEL_DIR is always this checkout, whatever the installed file named"
 
-# --- 2026-12-14 fix round ----------------------------------------------------------------------
+# --- the include check, earlier files, a non-root run, dropped grants, a missing bmv2 -------------
 # [Co-developed with claude code -- Adam]
 m=$(mutant i15 "$INST" \
-    'dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+    'fi
 includes_dir
 ' \
-    'dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+    'fi
 ')
 report "I15: nothing checks that /etc/sudoers reads /etc/sudoers.d" "$m" \
        "🔴 an /etc/sudoers without @includedir /etc/sudoers.d is warned about"
@@ -222,9 +224,10 @@ report "I18: a non-root run is told the bare install command" "$m" \
        "🔴 a non-root --uninstall is told the uninstall command, not an install"
 
 m=$(mutant i19 "$INST" \
-    'dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+    '    dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
 ' \
-    '')
+    '    :
+')
 report "I19: a rerun drops grants without saying so" "$m" \
        "🔴 a plain rerun names the dropped OVS power grant and the option that keeps it"
 
@@ -233,6 +236,69 @@ m=$(mutant i20 "$INST" \
     ', which is not an executable)')
 report "I20: a missing bmv2 binary gives no hint to run it again" "$m" \
        "🔴 and says to run it again once bmv2 is there"
+
+# --- earlier files kept, foreign grants counted, refusals before anything is written --------------
+m=$(mutant i21 "$INST" \
+    '    [[ "$INST_ROOT" == /* && -d "$INST_ROOT" ]] && ! [[ "$INST_ROOT" -ef / ]] ||' \
+    '    [[ "$INST_ROOT" == /* && -d "$INST_ROOT" && "$INST_ROOT" != / ]] ||')
+report "I21: the staging guard reads the spelling, not what it resolves to" "$m" \
+       "🔴 a staging root that resolves to / ('//') is refused"
+
+m=$(mutant i22 "$INST" \
+    '        if [[ -L "$t" ]]; then die "refusing: $real is a symbolic link; replace it with a regular file or remove it first. Nothing was written"; fi' \
+    '        :')
+report "I22: a symbolic link at a written path is followed" "$m" \
+       "🔴 a symbolic link at the grants path is refused"
+
+m=$(mutant i23 "$INST" \
+    '        if [[ -e "$t" && ! -f "$t" ]]; then die "refusing: $real exists and is not a regular file; move it away first. Nothing was written"; fi' \
+    '        :')
+report "I23: a directory at a written path is written into" "$m" \
+       "🔴 a directory at the helper path is refused"
+
+m=$(mutant i24 "$INST" \
+    '    if [[ "$p" == /* ]] && root_owned_path "$p"; then' \
+    '    if [[ "$p" == /* ]]; then')
+report "I24: a program anyone could replace is named in a grant" "$m" \
+       "🔴 a user-writable ovs-vsctl on PATH is not named; the guide's path is"
+
+m=$(mutant i25 "$INST" \
+    'if ! out="$(visudo -c 2>&1)"; then
+    die "visudo -c reports that the sudo configuration is already broken' \
+    'if false; then
+    die "visudo -c reports that the sudo configuration is already broken')
+report "I25: an already broken sudo configuration is not checked first" "$m" \
+       "🔴 an already broken sudo configuration is refused before anything is written"
+
+m=$(mutant i26 "$INST" \
+    '[[ "$SAW_UNINSTALL" == no || "$SAW_PRINT" == no ]] ||' \
+    'true ||')
+report "I26: --print-sudoers and --uninstall together: the last one wins" "$m" \
+       "🔴 --print-sudoers with --uninstall is refused as a usage error"
+
+m=$(mutant i27 "$INST" \
+    '        elif [[ ! -e "$target.orig" ]]; then bk=orig' \
+    '        elif false; then bk=orig')
+report "I27: a hand-written file goes to .prev, where the next run overwrites it" "$m" \
+       "🔴 the hand-written file is kept once as .orig"
+
+m=$(mutant i28 "$INST" \
+    '        elif [[ ! -e "$target.orig" ]]; then bk=orig' \
+    '        elif true; then bk=orig')
+report "I28: a later run overwrites .orig" "$m" \
+       "🔴 a second hand-written file never overwrites .orig"
+
+m=$(mutant i29 "$INST" \
+    '    lost_rules "$WORK/sudoers.before" "$WORK/sudoers"' \
+    '    :')
+report "I29: rule lines of a foreign grants file are dropped without a word" "$m" \
+       "🔴 a hand-written grants file: the count of its rule lines the new file lacks is said"
+
+m=$(mutant i30 "$INST" \
+    '    grep -v -e '"'"'^[[:space:]]*#'"'"' -e '"'"'^[[:space:]]*$'"'"' "$old" | awk -v u="$INST_USER" '"'"'$1 != u {f=1} END {exit f ? 0 : 1}'"'"'' \
+    '    return 1')
+report "I30: a file written for another account is taken as this account's" "$m" \
+       "🔴 a file written for another account: the count is said, kept as .prev"
 
 echo
 echo "control -- a comment-only change must stay green:"

@@ -213,21 +213,28 @@ names is an executable, it also installs the P4 power helper and its grant ("P4 
 3.2); `--no-p4-power` leaves them out, and when the binary is not there yet it says so with the path
 it looked at: run it again after you build bmv2 ("Building bmv2 for realistic throughput" above).
 `--ovs-power` and `--link-faults` add the optional lines of 3.2. These options are not remembered:
-each run writes the grants its own options ask for, and names any grant line of the earlier file it
-drops. It checks the grants with `visudo -cf` before it installs them, never edits the file in
-place, and if `visudo -c` then finds the whole sudo configuration broken it puts the previous file
-back, or removes the new one when there was none; the previous files are kept as
-`/etc/sudoers.d/ndtwin-lab.prev` and `/etc/ndtwin-lab.conf.prev`. It warns when `/etc/sudoers` has
-no `@includedir /etc/sudoers.d` line, without which sudo does not read the grants. It prints each
-file with `installed` or `unchanged`, and run again with nothing changed it changes nothing. Check
-the result with `sudo ndtwin-lab config` and `ndt status` (its `sudo grants` row).
+each run writes the grants its own options ask for, and names any optional grant of the earlier file
+it drops. When the earlier grants file was not written by the installer, or was written for another
+account, it says only how many of its rule lines the new file does not have, and where they are
+kept. It refuses to start when `visudo -c` finds the sudo configuration already broken, checks the
+grants with `visudo -cf` before it installs them, never edits the file in place, and if `visudo -c`
+then finds the whole configuration broken it puts the previous file back, or removes the new one
+when there was none. A grants or config file it replaces is kept: as `<file>.prev` when the
+installer wrote it, otherwise once as `<file>.orig` (`/etc/sudoers.d/ndtwin-lab.orig`,
+`/etc/ndtwin-lab.conf.orig`), which no later run overwrites; it says which. It refuses, before
+writing anything, a path that is a symbolic link or not a regular file, and it names a program in a
+grant only when the program and the directories above it are root-owned and not group- or
+other-writable (otherwise the path this guide shows, and it says so). It warns when `/etc/sudoers`
+has no `@includedir /etc/sudoers.d` line, without which sudo does not read the grants. It prints
+each file with `installed` or `unchanged`, and run again with nothing changed it changes nothing.
+Check the result with `sudo ndtwin-lab config` and `ndt status` (its `sudo grants` row).
 `tools/test_workflow/ndtwin-lab-install --print-sudoers` prints the grants it would write, without
 root. `sudo tools/test_workflow/ndtwin-lab-install --uninstall` removes
 `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and `/etc/sudoers.d/ndtwin-lab` (it
 refuses, and removes nothing, when the grants file was not written by the installer); `--purge` also
-removes `/etc/ndtwin-lab.conf` when the installer wrote it. It never removes the two `.prev` files
-and says where they are. Not yet verified on a live machine: the installer has been run only by its
-tests, into a scratch directory with a stand-in for `visudo`.
+removes `/etc/ndtwin-lab.conf` when the installer wrote it. It never removes the `.prev` and `.orig`
+files and says where they are. Not yet verified on a live machine: the installer has been run only
+by its tests, into a scratch directory with a stand-in for `visudo`.
 
 To install the helper alone, by hand:
 
