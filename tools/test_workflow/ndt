@@ -3395,18 +3395,20 @@ expected_shortfall() {
 #
 # [Co-developed with claude code -- Adam]
 # <pipeline-kind> is app_pipeline_kind's word, and `foreign:` is the test `status_rate_rows` uses
-# for `n/a (package pipeline)`. Under it the source row and the calibration below describe
+# for `n/a (package pipeline)`. Under it the rate, the source row and the calibration below describe
 # NDTwin's own pipeline (the build of ndtwin_switch.json and the ratios measured with it), which
-# the switches of that fabric did not load, so one line says that instead. Only the printing
-# changes: the ratio, the verdict and the exit code are computed before this is called.
+# the switches of that fabric did not load: the rate line reads what `status` reads there, and one
+# line says the expectation is not applied. Only the printing changes: the ratio, the verdict and
+# the exit code are computed before this is called.
 check_rate_lines() {
     local rate="$1" plane="$2" kind="${3:-none}" ref mean pct n
-    printf '  sample rate          %s\n' "$(rate_label "$rate")"
     case "$kind" in
         foreign:*)
+            printf '  sample rate          %s\n' "n/a (package pipeline)"
             printf '      package pipeline: the calibration expectation belongs to NDTwin'\''s own pipeline and is not applied on this fabric\n'
             return 0 ;;
     esac
+    printf '  sample rate          %s\n' "$(rate_label "$rate")"
     printf '      source           %s\n' "$(rate_source "$plane")"
     if ref="$(expected_shortfall "$rate")"; then
         read -r mean pct n <<<"$ref"
@@ -16952,10 +16954,11 @@ usage: ndt <command>
                   and, where it was measured, the shortfall to expect at it) and a
                   red on that side would fire on the EXPECTED reading.
                   On a fabric brought up from an app package that runs its own
-                  pipeline ('package pipeline' in 'ndt status') the lines under
-                  the ratio say the calibration expectation belongs to NDTwin's
-                  own pipeline and is not applied there. Not yet verified on a
-                  live fabric.
+                  pipeline on at least one switch ('package pipeline' in 'ndt
+                  status') the sample rate line reads n/a (package pipeline),
+                  and one line under it says the calibration expectation
+                  belongs to NDTwin's own pipeline and is not applied there.
+                  Not yet verified on a live fabric.
                   🔴 rc 0 ALSO MEANS "nothing was compared". With
                   under 1 Mbit/s of ground truth crossing the fabric this command
                   prints no ratio and no verdict at all -- it says so -- and exits

@@ -907,7 +907,11 @@ line says which of three cases it is:
 
 R is the rate printed on the `sample rate` line under the ratio. When the rate is not known, the
 `sample rate` line can still show a number (read from the built pipeline); these lines did not use
-it. N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
+it. The exception is a fabric brought up from an app package that runs its own pipeline on at least
+one switch: there the line reads `n/a (package pipeline)`, as in `ndt status`, and one line under it
+says that the calibration expectation (the ratio to expect at that rate) belongs to NDTwin's own
+pipeline and is not applied on this fabric. That output has not been verified on a live fabric.
+N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
 reads 5.0 there.
 
 ### 4.6 Sampling rate and the other knobs

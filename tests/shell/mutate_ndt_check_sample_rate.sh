@@ -207,6 +207,14 @@ m=$(mutant p15 "$NDT" \
 report "P15: 'ndt check' hides the package pipeline from the rate lines" "$m" \
        "🔴 and hands the printer the pipeline kind it read for the package"
 
+# 🔴 The package branch prints the rate of NDTwin's own build again, above the line that says it
+# is not applied here.
+m=$(mutant p16 "$NDT" \
+    '            printf '\''  sample rate          %s\n'\'' "n/a (package pipeline)"' \
+    '            printf '\''  sample rate          %s\n'\'' "$(rate_label "$rate")"')
+report "P16: a package fabric's sample rate line shows NDTwin's own build's rate" "$m" \
+       "🔴 and not the rate of NDTwin's own build"
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
