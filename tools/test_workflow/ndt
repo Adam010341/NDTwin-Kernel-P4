@@ -1831,7 +1831,7 @@ guard_lab_acts_in_this_tree() {
     if [[ -z "$lab" ]]; then
         err "refusing to build: 'sudo $LAB' has no kernel tree to act in."
         err "  $src"
-        err "  Set KERNEL_DIR=$repo in $LAB_CONF (user guide section 3.3), then check it with:  sudo ndtwin-lab config"
+        err "  Set KERNEL_DIR=$repo in $LAB_CONF, or from $repo run:  sudo tools/test_workflow/ndtwin-lab-install  (user guide 3.1); then check it with:  sudo ndtwin-lab config"
         return 1
     fi
 
@@ -15615,7 +15615,7 @@ cmd_ntg() {
     if [[ -z "$ntg_dir" ]]; then
         err "refusing: which NTG checkout the helper uses is not known here -- nothing was read or edited."
         err "  $src"
-        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF (user guide section 3.3), then check it with:  sudo ndtwin-lab config"
+        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF, or run:  sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>  (user guide 3.1); then check it with:  sudo ndtwin-lab config"
         return 1
     fi
     ntg_config probe "$ntg_dir"

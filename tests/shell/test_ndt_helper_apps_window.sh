@@ -332,6 +332,7 @@ G0="$(inner 'LAB=/usr/local/sbin/ndtwin-lab; guard_lab_acts_in_this_tree; echo R
 check "🔴 no tree: the bring-up guard refuses"            "1" "$(rc_of "$G0")"
 has   "🔴 no tree: the guard says KERNEL_DIR is not set"   "KERNEL_DIR not set (no " "$G0"
 has   "  and says how to set it"                          "Set KERNEL_DIR=$FIX in " "$G0"
+has   "  and names the installer, run from this checkout" "or from $FIX run:  sudo tools/test_workflow/ndtwin-lab-install" "$G0"
 hasnt "  and has not 'built-in default'"                  "built-in default" "$G0"
 hasnt "  and prints no empty path"                        "come from      " "$G0"
 # [Co-developed with claude code -- Adam] Two trees: moving KERNEL_DIR keeps the file's other lines.

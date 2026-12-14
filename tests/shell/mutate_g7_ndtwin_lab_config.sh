@@ -250,8 +250,23 @@ PAIR
 
 CASES+=(need-forgets-the-installer)
 write_case need-forgets-the-installer "  and names the installer that writes the file" <<'PAIR'
-  (from the checkout, sudo tools/test_workflow/ndtwin-lab-install writes that file),
+  the installer write it (from the kernel checkout: sudo tools/test_workflow/ndtwin-lab-install):
 @@@TO@@@
+  the installer write it:
+PAIR
+
+CASES+=(need-gives-no-line)
+write_case need-gives-no-line "  and gives the config line for the missing key" <<'PAIR'
+        lines+="$(printf '    %-58s installer: %s' "${kl%%|*}" "${kl#*|}")"$'\n'
+@@@TO@@@
+        :
+PAIR
+
+CASES+=(need-gives-no-option)
+write_case need-gives-no-option "  and names the installer option that sets it" <<'PAIR'
+        NTG_PY)     printf 'NTG_PY=<the Python that runs the topology>|--ntg-py <path>' ;;
+@@@TO@@@
+        NTG_PY)     printf 'NTG_PY=<the Python that runs the topology>|' ;;
 PAIR
 
 CASES+=(p4-launch-does-not-ask)

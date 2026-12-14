@@ -192,6 +192,48 @@ m=$(mutant i14 "$INST" \
 report "I14: KERNEL_DIR is kept from the installed file" "$m" \
        "🔴 KERNEL_DIR is always this checkout, whatever the installed file named"
 
+# --- 2026-12-14 fix round ----------------------------------------------------------------------
+# [Co-developed with claude code -- Adam]
+m=$(mutant i15 "$INST" \
+    'dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+includes_dir
+' \
+    'dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+')
+report "I15: nothing checks that /etc/sudoers reads /etc/sudoers.d" "$m" \
+       "🔴 an /etc/sudoers without @includedir /etc/sudoers.d is warned about"
+
+m=$(mutant i16 "$INST" \
+    "        if [[ -e \"\$(dest \"\$f\")\" ]]; then printf '  %-34s kept (the file this installer replaced)\\n' \"\$f\"; fi" \
+    '        rm -f "$(dest "$f")"')
+report "I16: an uninstall deletes the earlier files" "$m" \
+       "🔴 the helper, the power helper and the grants are gone; the config and the .prev stay"
+
+m=$(mutant i17 "$INST" \
+    '    elif [[ -f "$c" && ! -L "$c" && "$(head -n 1 "$c")" == "$INST_CONF_HEADER" ]]; then' \
+    '    elif true; then')
+report "I17: --purge removes a config file the installer did not write" "$m" \
+       "🔴 a hand-written config file survives --purge"
+
+m=$(mutant i18 "$INST" \
+    '    for a in "${ORIG_ARGS[@]}"; do cmd+=" $(printf '"'"'%q'"'"' "$a")"; done' \
+    '    :')
+report "I18: a non-root run is told the bare install command" "$m" \
+       "🔴 a non-root --uninstall is told the uninstall command, not an install"
+
+m=$(mutant i19 "$INST" \
+    'dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+' \
+    '')
+report "I19: a rerun drops grants without saying so" "$m" \
+       "🔴 a plain rerun names the dropped OVS power grant and the option that keeps it"
+
+m=$(mutant i20 "$INST" \
+    ', which is not an executable; run this again once it is, to add it)' \
+    ', which is not an executable)')
+report "I20: a missing bmv2 binary gives no hint to run it again" "$m" \
+       "🔴 and says to run it again once bmv2 is there"
+
 echo
 echo "control -- a comment-only change must stay green:"
 m=$(mutant c1 "$INST" \

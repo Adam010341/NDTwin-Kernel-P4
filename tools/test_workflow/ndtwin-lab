@@ -361,18 +361,34 @@ die() { echo "ndtwin-lab: $*" >&2; exit 1; }
 # paths, before tmux is asked to start anything: an empty KERNEL_DIR would otherwise
 # make the bridge "/p4_proxy/mininet/ntg_bmv2_topo.py", an empty ENERGY_DIR would start the app in
 # root's working directory, and an empty NTG_PY would hand tmux an empty program name.
+# lab_key_line <KEY> -- "<the config line that sets KEY>|<the installer option that writes it>".
+lab_key_line() {
+    case "$1" in
+        KERNEL_DIR) printf 'KERNEL_DIR=<the kernel checkout the lab runs>|run it from that checkout' ;;
+        NTG_PY)     printf 'NTG_PY=<the Python that runs the topology>|--ntg-py <path>' ;;
+        NTG_DIR)    printf 'NTG_DIR=<the Network-Traffic-Generator checkout>|--ntg-dir <dir>' ;;
+        ENERGY_DIR) printf 'ENERGY_DIR=<the directory with energy_saving_app>|--energy-dir <dir>' ;;
+        SIM_DIR)    printf 'SIM_DIR=<the directory with simulation_platform_manager>|--sim-dir <dir>' ;;
+        *)          printf '%s=<absolute path>|' "$1" ;;
+    esac
+}
+
 lab_need() {
-    local verb="$1" key is=is missing=()
+    local verb="$1" key kl is=is lines="" missing=()
     shift
     for key in "$@"; do
         [[ -n "${!key}" ]] || missing+=("$key")
     done
     (( ${#missing[@]} == 0 )) && return 0
     (( ${#missing[@]} > 1 )) && is=are
+    for key in "${missing[@]}"; do
+        kl="$(lab_key_line "$key")"
+        lines+="$(printf '    %-58s installer: %s' "${kl%%|*}" "${kl#*|}")"$'\n'
+    done
     die "refusing $verb: ${missing[*]} $is not set (config in use: $LAB_CONF_SOURCE).
-  The helper has no built-in paths. Name each in $LAB_CONF as a KEY=/absolute/path line
-  (from the checkout, sudo tools/test_workflow/ndtwin-lab-install writes that file),
-  then check what took effect with:  sudo ndtwin-lab config"
+  The helper has no built-in paths. Set each, as an absolute path, in $LAB_CONF as root, or have
+  the installer write it (from the kernel checkout: sudo tools/test_workflow/ndtwin-lab-install):
+${lines}  then check what took effect with:  sudo ndtwin-lab config"
 }
 
 # [Co-developed with claude code -- Adam]

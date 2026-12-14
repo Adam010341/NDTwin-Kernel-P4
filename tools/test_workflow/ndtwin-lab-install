@@ -25,9 +25,18 @@
 #                                                link-fault lines with --ovs-power / --link-faults
 #
 # A path for the config file comes from its option; else from the config file already installed,
-# when the helper would accept that file; else from the place beside this checkout where the user
-# guide puts it (../Network-Traffic-Generator, ../ntg-venv/bin/python, ../Energy-Saving-App,
-# ../Simulation-Platform-Manager), when it is there; else it is left out and said so.
+# when the helper would accept that file; else from the directory that holds this checkout, when
+# it has the thing in it (D/ntg-venv/bin/python executable, D/Network-Traffic-Generator with
+# network_traffic_generator.py, D/Energy-Saving-App with an executable energy_saving_app,
+# D/Simulation-Platform-Manager with an executable simulation_platform_manager); else it is left
+# out and said so. The grant options (--no-p4-power, --ovs-power, --link-faults) are not
+# remembered: each run writes the grants its own options ask for, and says which lines it dropped.
+#
+# --uninstall removes the helper, the power helper and the grants file (only when its first line
+# is this installer's); --purge also removes /etc/ndtwin-lab.conf, only when its first line is this
+# installer's. The .prev files (the earlier grants and config) are never removed.
+#
+# Not yet verified on a live machine: run only by tests/shell/test_ndtwin_lab_install.sh.
 #
 # 🔴 A sudoers file with a syntax error locks sudo, for the administrator too. So the grants are
 #    written to a temporary file beside the target (its name has a dot, which sudo's @includedir
@@ -88,6 +97,7 @@ USAGE
 }
 
 # --- arguments ----------------------------------------------------------------------------------
+ORIG_ARGS=("$@")
 MODE=install; OPT_USER=""; P4_POWER=yes; OVS_POWER=no; LINK_FAULTS=no; PURGE=no
 declare -A OPT_PATH=()
 while (( $# > 0 )); do
@@ -122,9 +132,13 @@ else
 fi
 dest() { printf '%s%s' "$INST_ROOT" "$1"; }
 
+# need_root -- refuse a real run without root, naming the command with the caller's own options.
 need_root() {
-    [[ -n "$INST_ROOT" || "${EUID:-$(id -u)}" -eq 0 ]] ||
-        die "must be run as root: sudo tools/test_workflow/ndtwin-lab-install; nothing was written"
+    local a cmd="sudo tools/test_workflow/ndtwin-lab-install"
+    [[ -n "$INST_ROOT" || "${EUID:-$(id -u)}" -eq 0 ]] && return 0
+    for a in "${ORIG_ARGS[@]}"; do cmd+=" $(printf '%q' "$a")"; done
+    die "must be run as root: $cmd
+  nothing was written"
 }
 
 # --- the account the grants are for -------------------------------------------------------------
@@ -164,7 +178,7 @@ decide_p4() {
     if [[ "$bin" == /* && -f "$bin" && -x "$bin" ]]; then
         P4_INCLUDED=yes; P4_WHY="included ($bin is an executable; --no-p4-power leaves it out)"
     else
-        P4_WHY="not included (p4_proxy/mininet/bmv2_binary_override names ${bin:-nothing}, which is not an executable)"
+        P4_WHY="not included (p4_proxy/mininet/bmv2_binary_override names ${bin:-nothing}, which is not an executable; run this again once it is, to add it)"
     fi
 }
 
@@ -226,7 +240,7 @@ old_values() {
     clear_keys
 }
 
-# beside <key> -- the place beside this checkout where the user guide puts it, when it is there.
+# beside <key> -- the path in the directory that holds this checkout, when the thing is there.
 beside() {
     local up; up="$(dirname "$INST_CHECKOUT")"
     case "$1" in
@@ -246,7 +260,7 @@ decide_conf() {
     for k in NTG_PY NTG_DIR ENERGY_DIR SIM_DIR; do
         if [[ -n "${OPT_PATH[$k]:-}" ]]; then VAL[$k]="${OPT_PATH[$k]}"; FROM[$k]="option"
         elif [[ -n "${OLD[$k]:-}" ]]; then VAL[$k]="${OLD[$k]}"; FROM[$k]="kept from the installed file"
-        elif v="$(beside "$k")" && [[ -n "$v" ]]; then VAL[$k]="$v"; FROM[$k]="found beside the checkout"
+        elif v="$(beside "$k")" && [[ -n "$v" ]]; then VAL[$k]="$v"; FROM[$k]="found in the directory that holds the checkout"
         else VAL[$k]=""; FROM[$k]=""
         fi
     done
@@ -276,7 +290,7 @@ put() {
     install "${INST_OWNER[@]}" -m "$mode" "$src" "$tmp"
     if [[ -n "$check" ]] && ! out="$("$check" "$tmp" 2>&1)"; then
         rm -f "$tmp"
-        die "the new $real failed visudo -cf, so it was not installed and the installed one is as it was:
+        die "the new $real failed visudo -cf, so it was not installed and the installed one, if any, is as it was (the files printed above were installed):
 $out"
     fi
     PUT=installed
@@ -296,8 +310,6 @@ visudo_file() { visudo -cf "$1"; }
 visudo_whole() {
     local out had_prev="$1" target; target="$(dest "$INST_SUDOERS")"
     if out="$(visudo -c 2>&1)"; then
-        grep -qF "$INST_SUDOERS" <<<"$out" ||
-            say "  warning: visudo -c did not list $INST_SUDOERS, so sudo may not read it (is there an @includedir /etc/sudoers.d line in /etc/sudoers?)"
         return 0
     fi
     if [[ "$had_prev" == yes ]]; then
@@ -309,6 +321,39 @@ $out"
     rm -f "$target"
     die "visudo -c found the whole sudo configuration broken after the install; $INST_SUDOERS was removed again:
 $out"
+}
+
+# includes_dir -- does /etc/sudoers read /etc/sudoers.d at all? Nothing in this file counts if not.
+#
+# Read from /etc/sudoers itself, not from visudo's output: visudo(8) (sudo 1.9.15p5, the
+# version on Ubuntu 24.04) says only that with -c "a message will be printed to the standard output
+# describing the status of sudoers"; it does not promise a line per included file. sudoers(5): an
+# `@includedir /etc/sudoers.d` line (`#includedir` is the older spelling of the same directive) makes
+# sudo read each file in it, "skipping file names that end in ~ or contain a . character" -- which
+# is also why the .prev and .new files this writes are inert.
+includes_dir() {
+    local f; f="$(dest /etc/sudoers)"
+    [[ -r "$f" ]] || { say "  warning: cannot read /etc/sudoers to see whether it reads /etc/sudoers.d, where $INST_SUDOERS is"; return 0; }
+    grep -qE '^[[:space:]]*[@#]includedir[[:space:]]+/etc/sudoers\.d/?[[:space:]]*$' "$f" && return 0
+    say "  warning: /etc/sudoers has no @includedir /etc/sudoers.d line, so sudo does not read $INST_SUDOERS"
+}
+
+# dropped_grants <old file> <new file> -- name each optional block the earlier file had and this
+# run leaves out: the options are not remembered.
+dropped_grants() {
+    local old="$1" new="$2" label how
+    [[ -r "$old" ]] && [[ "$(head -n 1 "$old")" == "$INST_SUDOERS_HEADER" ]] || return 0
+    for label in "P4 power control only" "OVS power control only" "link-fault API only"; do
+        grep -qxF "# $label" "$old" || continue
+        grep -qxF "# $label" "$new" && continue
+        case "$label" in
+            P4*)  how="it comes back when the bmv2 binary is an executable and --no-p4-power is not given" ;;
+            OVS*) how="--ovs-power keeps it" ;;
+            *)    how="--link-faults keeps it" ;;
+        esac
+        say "  dropped: the '$label' grant the earlier file had; $how (options are not remembered)"
+    done
+    return 0
 }
 
 # --- the three modes ----------------------------------------------------------------------------
@@ -324,13 +369,24 @@ if [[ "$MODE" == uninstall ]]; then
         die "refusing to remove $INST_SUDOERS: this installer did not write it (its first line is not the installer's), so nothing was removed. Remove it yourself with: sudo rm $INST_SUDOERS"
     fi
     say "ndtwin-lab-install: uninstalling${INST_ROOT:+ under $INST_ROOT (NDTWIN_LAB_INSTALL_ROOT)}"
-    list=("$INST_SUDOERS" "$INST_SUDOERS.prev" "$INST_POWER" "$INST_HELPER")
-    [[ "$PURGE" == yes ]] && list+=("$INST_CONF" "$INST_CONF.prev")
-    for f in "${list[@]}"; do
+    for f in "$INST_SUDOERS" "$INST_POWER" "$INST_HELPER"; do
         if [[ -e "$(dest "$f")" || -L "$(dest "$f")" ]]; then rm -f "$(dest "$f")"; printf '  %-34s removed\n' "$f"
         else printf '  %-34s absent\n' "$f"; fi
     done
-    [[ "$PURGE" == yes ]] || say "  $INST_CONF is kept (--purge removes it too)"
+    c="$(dest "$INST_CONF")"
+    if [[ ! -e "$c" && ! -L "$c" ]]; then
+        printf '  %-34s absent\n' "$INST_CONF"
+    elif [[ "$PURGE" == no ]]; then
+        printf '  %-34s kept (--purge removes it, when this installer wrote it)\n' "$INST_CONF"
+    elif [[ -f "$c" && ! -L "$c" && "$(head -n 1 "$c")" == "$INST_CONF_HEADER" ]]; then
+        rm -f "$c"; printf '  %-34s removed\n' "$INST_CONF"
+    else
+        printf '  %-34s kept: this installer did not write it (its first line is not the installer'"'"'s)\n' "$INST_CONF"
+    fi
+    # The earlier files are the user's; an uninstall never takes them.
+    for f in "$INST_SUDOERS.prev" "$INST_CONF.prev"; do
+        if [[ -e "$(dest "$f")" ]]; then printf '  %-34s kept (the file this installer replaced)\n' "$f"; fi
+    done
     say "ndtwin-lab-install: done"
     exit 0
 fi
@@ -383,6 +439,7 @@ done
     say "    warning: NTG_DIR=${VAL[NTG_DIR]} is not a Network-Traffic-Generator checkout; topo-start will refuse it"
 
 had_prev=no; [[ -e "$(dest "$INST_SUDOERS")" ]] && had_prev=yes
+[[ "$had_prev" == no ]] || cp "$(dest "$INST_SUDOERS")" "$WORK/sudoers.before" 2>/dev/null || true
 put "$WORK/sudoers" "$INST_SUDOERS" 440 yes visudo_file
 if [[ "$PUT" == unchanged ]]; then
     printf '  %-34s %s\n' "$INST_SUDOERS" "unchanged"
@@ -391,4 +448,6 @@ else
     printf '  %-34s %s, visudo: parsed OK\n' "$INST_SUDOERS" "$PUT"
 fi
 sed -n '2,$p' "$WORK/sudoers" | sed 's/^/    /'
+dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+includes_dir
 say "ndtwin-lab-install: done. Check it with 'sudo ndtwin-lab config' and, as $INST_USER, 'ndt status' (its sudo grants row)"

@@ -32,8 +32,9 @@ repository.
   refused whole (the helper says why, and every verb that acts refuses); in a file that sets it,
   another key it leaves out is not set, and of the helper's verbs the one that needs it
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
-  with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3),
-  or let `sudo tools/test_workflow/ndtwin-lab-install` write it, before you reinstall the helper.
+  with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
+  before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
+  which installs the helper and writes the file in one run (not yet verified on a live machine).
   (#N)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
@@ -178,8 +179,10 @@ repository.
 - `sudo tools/test_workflow/ndtwin-lab-install` installs the root helper, its sudo grants and
   `/etc/ndtwin-lab.conf` in one command, with the P4 power helper and its grant when the bmv2 binary
   is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
-  installed, a second run changes nothing, and `--uninstall` removes what it wrote. Not yet verified
-  on a live machine. (#N)
+  installed, and a second run changes nothing. `--uninstall` removes `/usr/local/sbin/ndtwin-lab`,
+  `/usr/local/sbin/ndtwin-p4-power` and the grants file it wrote; `--purge` also removes
+  `/etc/ndtwin-lab.conf` when the installer wrote it; the `.prev` copies of the earlier grants and
+  config are never removed. Not yet verified on a live machine. (#N)
 
 #### Python SDK (`sdk/python`, now 1.3.0)
 

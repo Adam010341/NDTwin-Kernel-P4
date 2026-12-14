@@ -116,8 +116,11 @@ run_inst() {
     printf '%s\nRC=%s\n' "$out" "$rc"
 }
 rc_of() { sed -n 's/^RC=//p' <<<"$1" | tail -1; }
-new_stage() { local d; d="$(mktemp -d "$T/stage.XXXXXX")"; chmod 755 "$d"; : > "$VLOG"; printf '%s' "$d"; }
-files_in() { ( cd "$1" && find . -type f -o -type l | sort | tr '\n' ' ' ); }
+# A stage holds an /etc/sudoers that reads /etc/sudoers.d, as Ubuntu's does; files_in leaves it out.
+new_stage() { local d; d="$(mktemp -d "$T/stage.XXXXXX")"; chmod 755 "$d"; mkdir -p "$d/etc"; chmod 755 "$d/etc"
+              printf 'root ALL=(ALL:ALL) ALL\n@includedir /etc/sudoers.d\n' > "$d/etc/sudoers"
+              : > "$VLOG"; printf '%s' "$d"; }
+files_in() { ( cd "$1" && find . -type f -o -type l | grep -vx './etc/sudoers' | sort | tr '\n' ' ' ); }
 rules() { grep -v '^#' "$1"; }
 
 # ==============================================================================================
@@ -156,6 +159,7 @@ check "it says P4 power control is included"       yes "$(has "P4 power control:
 check "it says the grants parsed"                  yes "$(has "installed, visudo: parsed OK" "$out")"
 check "it ends with done"                          yes "$(has "ndtwin-lab-install: done." "$out")"
 check "it says it wrote under the stage"           yes "$(has "written under $S1: NDTWIN_LAB_INSTALL_ROOT" "$out")"
+check "🔴 an /etc/sudoers that reads /etc/sudoers.d gives no warning" no "$(has "warning:" "$out")"
 echo "$out" > "$T/first-run.txt"
 
 # ==============================================================================================
@@ -187,7 +191,7 @@ out="$(run_inst "$S1" VISUDO_CF_RC=1 -- --link-faults)"
 check "rc 1"                                       1 "$(rc_of "$out")"
 check "🔴 a candidate visudo refuses leaves the installed file byte-identical" "$before" "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab")"
 check "  and no temporary file is left"            "" "$( cd "$S1/etc/sudoers.d" && ls -A | grep -F .new. )"
-check "  and it says why, with visudo's words"     yes "$(has "failed visudo -cf, so it was not installed and the installed one is as it was" "$out")"
+check "  and it says why, with visudo's words"     yes "$(has "failed visudo -cf, so it was not installed and the installed one, if any, is as it was" "$out")"
 check "  visudo's own line is shown"               yes "$(has "syntax error near line 2" "$out")"
 S4="$(new_stage)"
 out="$(run_inst "$S4" VISUDO_CF_RC=1)"
@@ -216,6 +220,7 @@ S6b="$(new_stage)"
 out="$(run_inst "$S6b")"
 check "🔴 a missing bmv2 binary leaves P4 power out" 0 "$(grep -c ndtwin-p4-power "$S6b/etc/sudoers.d/ndtwin-lab" 2>/dev/null)"
 check "  and it names the path it looked for"      yes "$(has "names $T/bmv2/bin/not-there, which is not an executable" "$out")"
+check "🔴 and says to run it again once bmv2 is there" yes "$(has "run this again once it is, to add it" "$out")"
 bmv2_here
 
 # ==============================================================================================
@@ -251,6 +256,10 @@ else
     check "without the staging root, a non-root run is refused" 1 "$(rc_of "$out")"
     check "  and says it must be run as root"      yes "$(has "must be run as root" "$out")"
     check "  before visudo was ever asked"         "" "$(cat "$VLOG")"
+    out="$(env -i PATH="$BIN" SUDO_USER="$ME" VISUDO_LOG="$VLOG" SUDO_LOG="$SLOG" \
+           "$CK/tools/test_workflow/ndtwin-lab-install" --uninstall --purge 2>&1; echo "RC=$?")"
+    check "🔴 a non-root --uninstall is told the uninstall command, not an install" yes \
+          "$(has "must be run as root: sudo tools/test_workflow/ndtwin-lab-install --uninstall --purge" "$out")"
 fi
 
 # ==============================================================================================
@@ -307,13 +316,47 @@ s9="$(new_stage)"; run_inst "$s9" -- --print-sudoers --user "$ME" >/dev/null
 check "--print-sudoers wrote nothing"              "" "$(files_in "$s9")"
 
 # ==============================================================================================
+echo "9b. does /etc/sudoers read /etc/sudoers.d?"
+S9b="$(new_stage)"; printf 'root ALL=(ALL:ALL) ALL\n#includedir /etc/sudoers.d\n' > "$S9b/etc/sudoers"
+out="$(run_inst "$S9b")"
+check "the older #includedir spelling counts too"  no "$(has "warning:" "$out")"
+S9c="$(new_stage)"; printf 'root ALL=(ALL:ALL) ALL\n' > "$S9c/etc/sudoers"
+out="$(run_inst "$S9c")"
+check "🔴 an /etc/sudoers without @includedir /etc/sudoers.d is warned about" yes \
+      "$(has "warning: /etc/sudoers has no @includedir /etc/sudoers.d line, so sudo does not read /etc/sudoers.d/ndtwin-lab" "$out")"
+check "  after the line that names the grants file" yes \
+      "$(awk '/\/etc\/sudoers.d\/ndtwin-lab  .*(installed|unchanged)/{seen=1} /warning: \/etc\/sudoers has no/{print (seen ? "yes" : "no"); exit}' <<<"$out")"
+check "  and visudo's output is not what decides it" "" "$(grep -F 'visudo -c did not list' <<<"$out")"
+
+echo "9c. a rerun names every grant it drops (the options are not remembered)"
+S9d="$(new_stage)"
+run_inst "$S9d" -- --ovs-power --link-faults >/dev/null
+out="$(run_inst "$S9d")"
+check "🔴 a plain rerun names the dropped OVS power grant and the option that keeps it" yes \
+      "$(has "dropped: the 'OVS power control only' grant the earlier file had; --ovs-power keeps it (options are not remembered)" "$out")"
+check "  and the dropped link-fault grant"            yes "$(has "dropped: the 'link-fault API only' grant the earlier file had; --link-faults keeps it" "$out")"
+out="$(run_inst "$S9d" -- --no-p4-power)"
+check "  and the dropped P4 power grant"              yes "$(has "dropped: the 'P4 power control only' grant the earlier file had" "$out")"
+out="$(run_inst "$S9d" -- --no-p4-power)"
+check "  a rerun that drops nothing says nothing"     no "$(has "dropped:" "$out")"
+
+# ==============================================================================================
 echo "10. uninstall"
 out="$(run_inst "$S1" -- --uninstall)"
 check "rc 0"                                       0 "$(rc_of "$out")"
-check "the helper, the power helper and the grants are gone, the config stays" \
-      "./etc/ndtwin-lab.conf " "$(files_in "$S1")"
+check "🔴 the helper, the power helper and the grants are gone; the config and the .prev stay" \
+      "./etc/ndtwin-lab.conf ./etc/sudoers.d/ndtwin-lab.prev " "$(files_in "$S1")"
+check "  and it says where the earlier file is"    yes "$(has "/etc/sudoers.d/ndtwin-lab.prev     kept (the file this installer replaced)" "$out")"
 out="$(run_inst "$S1" -- --uninstall --purge)"
-check "--purge removes the config file too"        "" "$(files_in "$S1")"
+check "--purge removes the config file the installer wrote, and still keeps the .prev" \
+      "./etc/sudoers.d/ndtwin-lab.prev " "$(files_in "$S1")"
+out="$(run_inst "$S1" -- --uninstall)"
+check "  with nothing left it says the config file is absent, not kept" yes "$(has "/etc/ndtwin-lab.conf               absent" "$out")"
+S10h="$(new_stage)"; run_inst "$S10h" >/dev/null
+printf 'KERNEL_DIR=%s\n' "$CK" > "$S10h/etc/ndtwin-lab.conf"
+out="$(run_inst "$S10h" -- --uninstall --purge)"
+check "🔴 a hand-written config file survives --purge" "KERNEL_DIR=$CK" "$(cat "$S10h/etc/ndtwin-lab.conf" 2>/dev/null)"
+check "  and it says why"                          yes "$(has "kept: this installer did not write it" "$out")"
 S10="$(new_stage)"; run_inst "$S10" >/dev/null
 rm -f "$S10/etc/sudoers.d/ndtwin-lab"; printf 'someone ALL=(root) NOPASSWD: /bin/true\n' > "$S10/etc/sudoers.d/ndtwin-lab"
 before="$(files_in "$S10")"
