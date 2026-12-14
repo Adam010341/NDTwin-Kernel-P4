@@ -849,6 +849,20 @@ m=$(mutant ml5 "$NDT" \
 report 'ML5: the --role-ipv4-route help says the twin will show no flow paths again' "$m" \
        '🔴 up --app: the help no longer says the twin will show no flow paths'
 
+# [Co-developed with claude code -- Adam]
+# ML6 takes out the paragraph of the `check` help that says a package pipeline gets no calibration
+# expectation.
+m=$(mutant ml6 "$NDT" \
+    '                  red on that side would fire on the EXPECTED reading.
+                  On a fabric brought up from an app package that runs its own
+                  pipeline ('"'"'package pipeline'"'"' in '"'"'ndt status'"'"') the lines under
+                  the ratio say the calibration expectation belongs to NDTwin'"'"'s
+                  own pipeline and is not applied there. Not yet verified on a
+                  live fabric.' \
+    '                  red on that side would fire on the EXPECTED reading.')
+report 'ML6: the check help stops saying a package pipeline gets no calibration expectation' "$m" \
+       '🔴 the check entry says a package pipeline gets no calibration expectation'
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then

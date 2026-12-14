@@ -184,6 +184,29 @@ m=$(mutant p12 "$NDT" \
 report "P12: the measured shortfall is misquoted" "$m" \
        "1/1024"
 
+# [Co-developed with claude code -- Adam]
+# 🔴 A package fabric gets the same lines as NDTwin's own pipeline: the printer ignores the kind
+# it is handed, so the source row and the 0.902 expectation come back.
+m=$(mutant p13 "$NDT" \
+    '    local rate="$1" plane="$2" kind="${3:-none}" ref mean pct n' \
+    '    local rate="$1" plane="$2" kind=none ref mean pct n')
+report "P13: a package fabric is given NDTwin's own calibration text" "$m" \
+       "a package fabric (foreign:1,2,3,4): one line says the expectation is not applied"
+
+# The other direction: NDTwin's own pipeline loses the expectation line.
+m=$(mutant p14 "$NDT" \
+    '        printf '\''      not a healthy one: 1/64 -> 0.977, 1/256 -> 0.902, 1/1024 -> 0.753.\n'\''' \
+    '        :')
+report "P14: NDTwin's own pipeline stops printing the measured curve" "$m" \
+       "  and the 0.902 expectation"
+
+# 'ndt check' stops handing the printer the pipeline kind it read, so the case is never reached.
+m=$(mutant p15 "$NDT" \
+    '    check_rate_lines "$crate" "$cplane" "$hpipe"' \
+    '    check_rate_lines "$crate" "$cplane" none')
+report "P15: 'ndt check' hides the package pipeline from the rate lines" "$m" \
+       "🔴 and hands the printer the pipeline kind it read for the package"
+
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)
 if [[ "$NOW_NDT" != "$BASE_NDT" ]]; then
