@@ -254,6 +254,10 @@ repository.
   effect once the helper is reinstalled. (#71)
 - A P4 topology started by hand without `NTG_DIR` looks for NTG in the invoking user's home
   directory, also under sudo. (#87)
+- `p4_proxy/venv` can now run a P4 tutorials controller through
+  `tools/p4_exercise/run_external_controller.py`: `p4_proxy/regen_p4runtime_pb2.py` also writes the
+  `p4.tmp` module the tutorials' `p4runtime_lib` imports; which existing venv needs it run again is in
+  the P4 application guide, section 6. Not yet verified on a live fabric. (#222)
 
 #### `ndt` commands
 
