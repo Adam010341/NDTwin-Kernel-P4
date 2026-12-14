@@ -4999,6 +4999,46 @@ m=$(mutant m403 "$NDT" \
 report "M403: the cleared line says it found none of the fabric while the kernel holds its port" "$m" \
        "🔴 37l and the cleared line names what was found gone"
 
+# M404: a knob with no directive line is named by the reader's internal answer, `absent`.
+m=$(mutant m404 "$NDT" \
+    '    [[ "$w" == absent ]] && w="no source"' \
+    '    :')
+report "M404: a knob with no directive line is called 'absent' while it is being removed" "$m" \
+       "  37m and the line names it 'no source'"
+
+# M405: a knob that could not be removed makes a standalone clean that found nothing exit 1 (settle runs inside
+# cmd_clean, so an assignment to rc there is cmd_clean's own).
+m=$(mutant m405 "$NDT" \
+    '        warn "  would still read it. Remove it by hand:  rm -f $(short_repo_path "$f")"' \
+    '        warn "  would still read it. Remove it by hand:  rm -f $(short_repo_path "$f")"
+        rc=1')
+report "M405: a knob that could not be removed turns 'nothing to judge' into 'not clean'" "$m" \
+       "  37n 'ndt clean' that cannot remove the knob, nothing found: rc 3, said"
+
+# M406: the same failure moves a red standalone clean from 1 to 3.
+m=$(mutant m406 "$NDT" \
+    '        warn "  would still read it. Remove it by hand:  rm -f $(short_repo_path "$f")"' \
+    '        warn "  would still read it. Remove it by hand:  rm -f $(short_repo_path "$f")"
+        rc=3')
+report "M406: a knob that could not be removed changes the exit code of a red clean" "$m" \
+       "  37n and with a stranger on a port: rc 1, said"
+
+# M407: 'ndt down' settles the knob before its guards, so a refused teardown removes it and says so.
+m=$(mutant m407 "$NDT" \
+    '    mark_teardown_start || return 5' \
+    '    CLEAN_FABRIC_LEFT=""; telemetry_knob_settle "'"'"'verify clean'"'"'"
+    mark_teardown_start || return 5')
+report "M407: a refused 'ndt down' settles the telemetry knob" "$m" \
+       "  37o and prints nothing about it"
+
+# M408: a standalone 'ndt clean' settles the knob before its refusals, so a refused clean prints a knob line.
+m=$(mutant m408 "$NDT" \
+    '    run_with_wait clean_wait_teardown' \
+    '    telemetry_knob_settle "this check"
+    run_with_wait clean_wait_teardown')
+report "M408: a refused 'ndt clean' prints a telemetry knob line" "$m" \
+       "  37j and prints nothing about it"
+
 
 
 echo
