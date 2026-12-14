@@ -627,11 +627,11 @@ report_all "G1: a granted row no longer says what it amounts to" "$m" \
        "granted: the helper's row says the grant is root-equivalent" \
        "status, all granted: the helper's row is printed under 'all 2 granted' and says root-equivalent"
 m=$(mutant g2 "$SURFACE" \
-    "|root-equivalent: topo-start, ovs-topo-start and ovs-topo-4host run the topology scripts as root, topo-cmd types into the topology's console, which runs as root, and energy-start and sim-start run the two apps as root (user guide 3.2)" \
-    "|root-equivalent (user guide 3.2)")
-report_all "G2: the helper's row stops listing the verbs that run as root" "$m" \
-       "granted: the helper's row lists topo-cmd, whose console runs as root" \
-       "granted: the helper's row lists energy-start and sim-start, which run the apps as root"
+    "|root-equivalent: its verbs run the topology scripts and the two apps as root (user guide 3.2)" \
+    "|root-equivalent: topo-cmd and the topology scripts run as root (user guide 3.2)")
+report_all "G2: the helper's row is no longer the short line, and names a verb" "$m" \
+       "granted: the helper's row is the short line, word for word" \
+       "granted: the helper's row names no verb (the list is in the user guide)"
 m=$(mutant g3 "$SURFACE" \
     "               printf 'sudo: %-10s REFUSED -- %s\n' \"\$key\" \"\$(ndt_sudo_field \"\$key\" 2)\"" \
     "               printf 'sudo: %-10s REFUSED -- %s -- %s\n' \"\$key\" \"\$(ndt_sudo_field \"\$key\" 2)\" \"\$(ndt_sudo_field \"\$key\" 6)\"")
@@ -700,6 +700,11 @@ report_all "G14: ndt status prints only 'all 2 granted' again, without the rows"
        "status, all granted: the helper's row is printed under 'all 2 granted' and says root-equivalent" \
        "status, the helper's row is the report's own line, word for word" \
        "status --check, an unrestricted mnexec rule: the yellow line, and the same exit code and problems as without it"
+m=$(mutant g15 "$SURFACE" \
+    "        done < <(sed -E ':a; s/(\\([^)]*),([^)]*\\))/\\1\\x01\\2/; ta' <<<\"\$rule\" | tr ',' '\\n')" \
+    "        done < <(tr ',' '\\n' <<<\"\$rule\")")
+report "G15: a rule is split on every comma, a runas list's included" "$m" \
+       "a runas list with a comma, (root, operator): the rule is read whole and found"
 t=$(tmutant t5 "$TEST" \
     '    printf '"'"'%s\n'"'"' "${FAKE_SUDO_LIST:-}"' \
     '    :')

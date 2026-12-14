@@ -104,7 +104,7 @@
 # amounts_to   optional: what the grant gives the account on a machine set up from the user guide,
 #              printed after "granted" on the row's line of the report. [Co-developed with claude code -- Adam]
 NDT_SUDO_TABLE="$(cat <<'TABLE'
-lab|/usr/local/sbin/ndtwin-lab status|/usr/local/sbin/ndtwin-lab|NDTwin User Manual > NDTwin Kernel > Operate an Emulated (Software) Network > Native-Linux Excution Environment, step 3, and doc/2026-11-05_user-guide.md section 3.2|lab_session() answers 2, "cannot tell", when `ndtwin-lab status` fails, so `ndt up p4` stops before it touches the fabric (rc 5), `ndt status` prints the topo session as unknown and lists it under --check, `ndt clean` and the rollback say they cannot tell and end non-zero, and `ndt down` still calls topo-stop and cleanup (the missing grant refuses those too, so it says they did not run), counts the unchecked session as part of what it tears down, ends non-zero and keeps the 'ndt up' record, and the forwarding check at the end of `ndt up` and `ndt ping` say they could not run|root-equivalent: topo-start, ovs-topo-start and ovs-topo-4host run the topology scripts as root, topo-cmd types into the topology's console, which runs as root, and energy-start and sim-start run the two apps as root (user guide 3.2)
+lab|/usr/local/sbin/ndtwin-lab status|/usr/local/sbin/ndtwin-lab|NDTwin User Manual > NDTwin Kernel > Operate an Emulated (Software) Network > Native-Linux Excution Environment, step 3, and doc/2026-11-05_user-guide.md section 3.2|lab_session() answers 2, "cannot tell", when `ndtwin-lab status` fails, so `ndt up p4` stops before it touches the fabric (rc 5), `ndt status` prints the topo session as unknown and lists it under --check, `ndt clean` and the rollback say they cannot tell and end non-zero, and `ndt down` still calls topo-stop and cleanup (the missing grant refuses those too, so it says they did not run), counts the unchecked session as part of what it tears down, ends non-zero and keeps the 'ndt up' record, and the forwarding check at the end of `ndt up` and `ndt ping` say they could not run|root-equivalent: its verbs run the topology scripts and the two apps as root (user guide 3.2)
 ovs-vsctl|ovs-vsctl list-br|/usr/bin/ovs-vsctl|NOWHERE in the website's Installation or User Manual -- doc/2026-11-05_user-guide.md section 3.2 teaches it|with a topo session present and Open vSwitch running, ovs_bridge_count() answers 2, "cannot tell" (it used to answer 0, which is also the answer for "there is no OVS here"), so `ndt up p4` stops with "cannot tell whether an OVS fabric is running under the topo session" (rc 5) before it touches the fabric, unless the session is a running P4 fabric of the size asked for, which it reuses without asking; with Open vSwitch running and no bmv2 switch up, `ndt status` cannot tell the data plane
 TABLE
 )"
@@ -283,6 +283,7 @@ ndt_sudo_unlimited() {
         [[ -z "$rule" ]] && continue
         runas=""; nopw=0
         while IFS= read -r item; do
+            item="${item//$'\x01'/,}"
             item="${item#"${item%%[! ]*}"}"
             # a "(runas)" in front, then tags (NOPASSWD: ...) and options (CWD=...), each kept for the
             # commands that follow it in the same rule, as sudoers keeps them
@@ -300,7 +301,8 @@ ndt_sudo_unlimited() {
             [[ "$item" == /*"/$prog" ]] || continue
             printf '%s\n' "$item"
             return 0
-        done < <(tr ',' '\n' <<<"$rule")
+        # split on the commas between commands, not on those inside a "(runas)" list such as (root, operator)
+        done < <(sed -E ':a; s/(\([^)]*),([^)]*\))/\1\x01\2/; ta' <<<"$rule" | tr ',' '\n')
     done <<<"$rules"
     return 1
 }

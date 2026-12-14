@@ -660,6 +660,12 @@ LIST_RUNAS="$LIST_GUIDE
     (lab) NOPASSWD: /usr/bin/mnexec"
 LIST_ALL="$LIST_GUIDE
     (ALL : ALL) NOPASSWD: /usr/bin/mnexec"
+# [Co-developed with claude code -- Adam] commas that are not between commands: a runas list, and a rule whose later
+# command keeps the runas and tags of the first
+LIST_RUNAS_LIST="$LIST_GUIDE
+    (root, operator) NOPASSWD: /usr/bin/mnexec"
+LIST_TWO_CMDS="$LIST_GUIDE
+    (ALL : ALL) NOPASSWD: /bin/true, /usr/bin/mnexec"
 GLOG="$UPFIX/grants.log"
 
 grants() {   # grants VAR=value... -> the report's lines, then "rc=N listed=M" (M = calls of sudo -n -l)
@@ -678,10 +684,11 @@ inj="$(FAKE_SUDO_LIST="$LIST_BARE" sudo -n -l 2>&1)"
 out="$(grants FAKE_SUDO_LIST="$LIST_GUIDE")"
 has "granted: the helper's row says the grant is root-equivalent" \
     "^sudo: lab        granted -- root-equivalent: " "$out"
-has "granted: the helper's row lists topo-cmd, whose console runs as root" \
-    "topo-cmd types into the topology's console, which runs as root" "$out"
-has "granted: the helper's row lists energy-start and sim-start, which run the apps as root" \
-    "energy-start and sim-start run the two apps as root" "$out"
+check "granted: the helper's row is the short line, word for word" \
+      "sudo: lab        granted -- root-equivalent: its verbs run the topology scripts and the two apps as root (user guide 3.2)" \
+      "$(grep '^sudo: lab ' <<<"$out")"
+hasnt "granted: the helper's row names no verb (the list is in the user guide)" \
+      "topo-cmd\|energy-start\|sim-start\|topo-start" "$(grep '^sudo: lab ' <<<"$out")"
 check "the guide's file and nothing else: no yellow line, and sudo's list was read" \
       "yellow=0 rc=0 listed=1" "yellow=$(yellow_of "$out") $(tail -1 <<<"$out")"
 hasnt "the guide's file: the ovs-vsctl row claims nothing it was not measured to be" "ovs-vsctl  granted --" "$out"
@@ -700,6 +707,13 @@ check "a rule sudo wrapped over two lines, its tag set before the comma: still f
       "1" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_WRAPPED")")"
 check "a rule for any user (ALL : ALL): found" \
       "1" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_ALL")")"
+unl() {   # unl <list> -> what ndt_sudo_unlimited mnexec prints, then rc=N
+    FAKE_SUDO_LIST="$1" bash -c 'source "$1" >/dev/null 2>&1; ndt_sudo_unlimited mnexec; echo "rc=$?"' _ "$SURFACE" | paste -sd' ' -
+}
+check "a runas list with a comma, (root, operator): the rule is read whole and found" \
+      "/usr/bin/mnexec rc=0" "$(unl "$LIST_RUNAS_LIST")"
+check "a second command in one rule keeps the runas and tag of the first: found" \
+      "/usr/bin/mnexec rc=0" "$(unl "$LIST_TWO_CMDS")"
 # controls: what is not that grant must not be called it
 check "control: a mnexec rule that asks for a password (PASSWD after NOPASSWD) is not shown" \
       "0" "$(yellow_of "$(grants FAKE_SUDO_LIST="$LIST_PASSWD")")"
