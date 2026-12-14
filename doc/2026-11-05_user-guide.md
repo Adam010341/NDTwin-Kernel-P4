@@ -105,9 +105,6 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
        -o build/ndtwin_switch.json --p4runtime-files build/ndtwin_switch.p4info.txt ndtwin_switch.p4)
    ```
 
-   The third command also writes the `p4.tmp` module that the P4 tutorials' controllers import, so
-   that the same venv can run one (the P4 application guide, section 6). A venv made before that
-   needs the third command once more; it says `already current` when there is nothing to add.
    Without them `ndt up p4` stops at its pre-flight with `proxy venv missing: p4_proxy/venv/bin/python`
    or `P4 pipeline not compiled: p4_proxy/p4_src/build/ndtwin_switch.json`. Always give
    `--p4runtime-files` that exact path: without it `p4c` writes a differently named p4info, and a second,
@@ -117,6 +114,14 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    pipeline. The parentheses around the last command keep its `cd` inside them, so the shell stays
    at the root of the checkout, where every later command of this guide runs (apart from the bmv2 build under
    "Building bmv2 for realistic throughput").
+
+   The third command also writes the `p4.tmp` module that the P4 tutorials' controllers import, so
+   that the same venv can run one (not yet verified on a live fabric; the P4 application guide,
+   section 6). A venv you built from `p4_proxy/requirements.txt` (protobuf 5.x) before the script
+   wrote `p4.tmp` needs the third command once more, with no `pip`; a venv that still has protobuf 3.x
+   must be rebuilt first (`p4_proxy/requirements.txt`, "UPGRADING AN EXISTING VENV"), and on it the
+   script writes nothing. The script's last line ends `and p4.tmp.` when `p4.tmp` is there, and it
+   prints `replaced p4/tmp/p4config_pb2.py` on the run that adds it.
 4. NTG's Python environment. The helper runs every topology script with the interpreter its
    `NTG_PY` names (3.3), and the P4 topology hands the fabric to NTG in that same process, so that
    interpreter needs NTG's packages. Use Python 3.10 or newer: CI compiles this repository's Python

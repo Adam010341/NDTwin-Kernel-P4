@@ -256,8 +256,8 @@ repository.
   directory, also under sudo. (#87)
 - `p4_proxy/venv` can now run a P4 tutorials controller through
   `tools/p4_exercise/run_external_controller.py`: `p4_proxy/regen_p4runtime_pb2.py` also writes the
-  `p4.tmp` module the tutorials' `p4runtime_lib` imports. Run it once more with the venv's Python in
-  a venv you made before. Not yet verified on a live fabric. (#N)
+  `p4.tmp` module the tutorials' `p4runtime_lib` imports; which existing venv needs it run again is in
+  the P4 application guide, section 6. Not yet verified on a live fabric. (#N)
 
 #### `ndt` commands
 

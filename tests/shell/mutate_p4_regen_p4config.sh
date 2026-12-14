@@ -192,16 +192,40 @@ each_mutation() {
     # ---- the recorded sha256 is what stands between a wrong schema and the venv ---------------
 
     "$m" "6. a schema with another sha256 is written anyway" "$REGEN" \
-        '    if got != P4CONFIG_SHA256:' \
-        '    if False:' \
+        '    if got != P4CONFIG_SHA256:
+        print(f"refusing: the p4.tmp descriptor built here has sha256 {got}, not the recorded "
+              f"{P4CONFIG_SHA256}; nothing' \
+        '    if False:
+        print(f"refusing: the p4.tmp descriptor built here has sha256 {got}, not the recorded "
+              f"{P4CONFIG_SHA256}; nothing' \
         'test_a_schema_that_is_not_the_recorded_one_is_refused_and_nothing_is_written'
 
-    # ---- the protobuf 3 path ----------------------------------------------------------------
+    # ---- the protobuf 3 path: it reports and never writes ------------------------------------
 
-    "$m" "7. the protobuf 3 path skips the p4.tmp step" "$REGEN" \
-        '            return install_p4config(site_p4, work, major)' \
-        '            return 0' \
-        'test_on_protobuf_3_the_script_still_does_the_p4_tmp_step'
+    "$m" "7. the protobuf 3 path falls through to the write path" "$REGEN" \
+        '            return report_p4config(site_p4, work)' \
+        '            return install_p4config(site_p4, work)' \
+        'test_on_protobuf_3_with_no_p4_tmp_nothing_is_written_and_the_rebuild_is_pointed_to'
+
+    "$m" "15. on protobuf 3 the pointer tells the user to install the requirements into the old venv" "$REGEN" \
+        "                 'p4_proxy/requirements.txt (\"UPGRADING AN EXISTING VENV\").')" \
+        "                 'p4_proxy/requirements.txt: Install p4_proxy/requirements.txt.')" \
+        'test_on_protobuf_3_with_no_p4_tmp_nothing_is_written_and_the_rebuild_is_pointed_to'
+
+    "$m" "16. on protobuf 3 the report exits 1" "$REGEN" \
+        '    return 0  # report only: on protobuf 3.x this script has never failed' \
+        '    return 1  # report only: on protobuf 3.x this script has never failed' \
+        'test_on_protobuf_3_with_no_p4_tmp_nothing_is_written_and_the_rebuild_is_pointed_to'
+
+    "$m" "17. on protobuf 3 a valid p4.tmp is reported as not importing" "$REGEN" \
+        '        state = {0: "present with the recorded schema", 3: "present with another schema"}.get(' \
+        '        state = {0: "present and does not import", 3: "present with another schema"}.get(' \
+        'test_on_protobuf_3_a_valid_p4_tmp_is_reported_present_and_not_rewritten'
+
+    "$m" "18. on protobuf 3 another schema is reported as not importing" "$REGEN" \
+        '        state = {0: "present with the recorded schema", 3: "present with another schema"}.get(' \
+        '        state = {0: "present with the recorded schema", 3: "present and does not import"}.get(' \
+        'test_on_protobuf_3_a_p4_tmp_with_another_schema_is_reported_and_left_alone'
 
     # ---- writing it, and what is already there -------------------------------------------------
 
@@ -235,8 +259,10 @@ each_mutation() {
     # ---- the real path ----------------------------------------------------------------------
 
     "$m" "13. the final check no longer looks in the directory it was asked about" "$REGEN" \
-        '                            env=default_backend_env(os.path.dirname(site_p4)), cwd=work).returncode' \
-        '                            env=default_backend_env(), cwd=work).returncode' \
+        '        rc = subprocess.run([sys.executable, "-c", _VERIFY, old_path, site_p4],
+                            env=default_backend_env(os.path.dirname(site_p4)), cwd=work).returncode' \
+        '        rc = subprocess.run([sys.executable, "-c", _VERIFY, old_path, site_p4],
+                            env=default_backend_env(), cwd=work).returncode' \
         'test_the_first_run_writes_p4_tmp_and_a_message_round_trips_on_the_default_backend'
 
     "$m" "14. a p4 package outside the interpreter's prefix is worked on" "$REGEN" \

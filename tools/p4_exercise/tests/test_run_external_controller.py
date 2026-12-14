@@ -163,7 +163,13 @@ class Usage(unittest.TestCase):
 
     def test_the_usage_says_a_live_run_from_the_venv_is_not_yet_verified(self):
         doc = " ".join(adapter.__doc__.split())
-        self.assertIn("Not yet verified on a live fabric", doc)
+        self.assertIn("Not yet verified on a live fabric: a tutorials controller has not yet been run "
+                      "from `p4_proxy/venv` against a live switch.", doc)
+
+    def test_the_usage_points_to_the_guide_for_which_venv_needs_what(self):
+        doc = " ".join(adapter.__doc__.split())
+        self.assertIn("the P4 application guide, section 6", doc)
+        self.assertNotIn("a venv made before that runs the script once more", doc)
 
 
 if __name__ == "__main__":

@@ -164,14 +164,51 @@ class RegenWritesP4Tmp(unittest.TestCase):
         self.assertNotIn("replaced p4/tmp", out.stdout)
         self.assertEqual(_tree_digest(self.p4), first)
 
-    # -- the protobuf 3 path -------------------------------------------------------------------
+    # -- the protobuf 3 path: it reports, it never writes -------------------------------------
 
-    def test_on_protobuf_3_the_script_still_does_the_p4_tmp_step(self):
+    def test_on_protobuf_3_with_no_p4_tmp_nothing_is_written_and_the_rebuild_is_pointed_to(self):
+        before = _tree_digest(self.p4)
         out = self.drive(prelude="r.protobuf_major = lambda: 3")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertIn("only p4.tmp is checked", out.stdout)
+        self.assertEqual(_tree_digest(self.p4), before, "the protobuf 3 path wrote:\n" + out.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.p4, "tmp")))
+        self.assertIn("p4.tmp.p4config_pb2: absent", out.stdout)
+        self.assertIn("this script does not write p4.tmp there", out.stdout)
+        self.assertIn("is rebuilt by the procedure at the end of p4_proxy/requirements.txt "
+                      '("UPGRADING AN EXISTING VENV")', out.stdout)
+        self.assertNotIn("Install p4_proxy/requirements.txt", out.stdout + out.stderr)
         self.assertNotIn("checking the generated modules", out.stdout)
-        self.assertTrue(os.path.isfile(self.dst), "the protobuf 3 path skipped p4.tmp:\n" + out.stdout)
+
+    def test_on_protobuf_3_a_valid_p4_tmp_is_reported_present_and_not_rewritten(self):
+        self.assertEqual(self.drive().returncode, 0)
+        before = _tree_digest(self.p4)
+        out = self.drive(prelude="r.protobuf_major = lambda: 3")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("p4.tmp.p4config_pb2: present with the recorded schema", out.stdout)
+        self.assertNotIn("rebuilt", out.stdout)
+        self.assertEqual(_tree_digest(self.p4), before)
+
+    def test_on_protobuf_3_a_p4_tmp_with_another_schema_is_reported_and_left_alone(self):
+        os.makedirs(os.path.dirname(self.dst))
+        with open(self.dst, "w") as f:
+            f.write("class DESCRIPTOR:\n    serialized_pb = b'another schema'\n")
+        before = _tree_digest(self.p4)
+        out = self.drive(prelude="r.protobuf_major = lambda: 3")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("p4.tmp.p4config_pb2: present with another schema", out.stdout)
+        self.assertIn("is rebuilt by the procedure at the end of p4_proxy/requirements.txt", out.stdout)
+        self.assertEqual(_tree_digest(self.p4), before)
+
+    def test_on_protobuf_3_a_p4_tmp_that_does_not_import_is_reported_and_left_alone(self):
+        os.makedirs(os.path.dirname(self.dst))
+        with open(self.dst, "w") as f:
+            f.write("raise ImportError('an old module')\n")
+        before = _tree_digest(self.p4)
+        out = self.drive(prelude="r.protobuf_major = lambda: 3")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("p4.tmp.p4config_pb2: present and does not import", out.stdout)
+        self.assertIn("is rebuilt by the procedure at the end of p4_proxy/requirements.txt", out.stdout)
+        self.assertEqual(_tree_digest(self.p4), before)
 
     # -- what it refuses -----------------------------------------------------------------------
 
