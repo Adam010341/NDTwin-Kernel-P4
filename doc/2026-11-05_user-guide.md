@@ -566,11 +566,14 @@ ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-1
   not ignored arguments. With `--app`, the word is also given to the package's pre-flight: a program
   that cannot do `cooperative` is refused there (rc 5: nothing is started, and no knob file,
   `.test_run/up.target` or claim note is written; an exercise has already been converted into its
-  package under `.test_run/packages/generated/`), not after the fabric is built. The word is kept in
-  `p4_proxy/mininet/telemetry_override` (no file means `auto`) while the fabric runs; `ndt down` and
-  `ndt clean` remove it once they find the fabric gone (4.9). Every `ndt up p4` writes its own word, so
-  to start a P4 topology or proxy by hand with a source after `ndt down`, write that word into the file
-  yourself.
+  package under `.test_run/packages/generated/`), not after the fabric is built. While the fabric
+  runs, `p4_proxy/mininet/telemetry_override` holds the word when it is `none`, `cooperative` or
+  `link`; no file means `auto`. `ndt down` and `ndt clean` remove the file once they find the fabric
+  gone, also when you wrote it by hand (4.9). Every `ndt up p4` sets it again (it writes the word, or
+  removes the file for `auto`). To start a P4 topology or proxy by hand with a source after
+  `ndt down`, write that file yourself: one of `none`, `cooperative` or `link` alone on a line, with
+  nothing else on that line (lines starting with `#` are skipped); the proxy and the topology refuse
+  any other line.
 - `--force` goes past somebody else's claim or a measurement in flight, and is written down (4.2).
 
 Progress is printed as numbered steps. P4: `[1/3] bmv2 fabric`, `[2/3] proxy + kernel`,
@@ -1188,10 +1191,13 @@ could not be read, restore the sudo grant `ndt down` printed (3.2) and run `ndt 
 else `verify clean` reports, such as a stranger holding a port, does not keep it.
 
 The telemetry knob (`p4_proxy/mininet/telemetry_override`, the word `ndt up p4 --telemetry` or the
-package chose, 4.3) follows the same readings. `ndt down` removes it when `verify clean` finds none of
-the fabric (`telemetry knob cleared: <word> ...`), and keeps it, with a line that begins
-`kept the telemetry knob` and names what is still there, when that verify finds the fabric or was
-refused; a standalone `ndt clean` does the same on its own readings. A knob that was absent stays
+package chose, 4.3, or one you wrote by hand) follows the same readings. `ndt down` removes it when
+`verify clean` finds no bmv2 switch, no Mininet host or switch and no topo session
+(`telemetry knob cleared: <word> ...`), and keeps it, with a line that begins
+`kept the telemetry knob` and names what is still there, when that verify finds any of them or is
+itself refused; a standalone `ndt clean` does the same on its own readings. An `ndt down` or
+`ndt clean` refused by a guard (rc 5, 4.10), or an `ndt down` interrupted before `verify clean`, leaves
+the knob as it is and prints nothing about it. A knob that was absent stays
 absent and nothing is printed about it. A knob that cannot be removed is said
 (`could NOT remove p4_proxy/mininet/telemetry_override ...`) and does not change the exit code. Before
 this, both commands left the file in place, and `ndt status` went on printing the last bring-up's word.
@@ -1222,7 +1228,7 @@ listening, held by ...`; `ndt clean` adds `this stack did not start it; to kill 
 and left alone. `ndt down --deep` kills whatever holds any
 port of the table, including processes you did not start; use it only on a machine that is yours.
 `ndt clean` stops nothing and deletes no logs, but it does clear a selected `--app` package (it prints
-`app package cleared: <dir>`) and, when it finds none of the fabric, the telemetry knob (above). It does not check veths, OVS bridges or namespaces, and nothing in `ndt`
+`app package cleared: <dir>`) and, when it finds no bmv2 switch, Mininet host or switch, or topo session, the telemetry knob (above). It does not check veths, OVS bridges or namespaces, and nothing in `ndt`
 removes `.test_run/`. `ndt status` counts leftover netem qdiscs in its `tc netem` row
 (`N qdisc(s) still shaping -- leftover fault injection?`); `ndt down` removes them along with the
 interfaces.
@@ -1304,6 +1310,7 @@ All three together mean restored.
 - `ndt down` itself passes with rc 0 or 3 (3 means there was nothing to tear down when it started); rc 1 means it measured something dirty, which includes an app or what an app left running that it did not stop.
 - `ndt clean` returning 1 means something is still there, so the lab is not restored.
 - `ndt clean` returning 5 means a guard blocked it and it checked nothing: read who is blocking, wait for it to finish, then judge again. 5 is not a pass for any of the three.
+- A telemetry knob you wrote by hand before your work is removed by the `ndt down` that finds the fabric gone (4.9), so the `telemetry` row of `ndt status --check` then reports the file absent and no longer agrees with item 3: write the file again (4.3) and check again.
 - On P4, a check taken while the kernel is still up meets a rule `ndt` cannot date whenever an app's
   window holds one. The usual two: an app set a route for a host (it rewrites that host's entry in
   place); and, after a stop whose last writes `ndt` did not see finish (every stop `ndt down` makes, and

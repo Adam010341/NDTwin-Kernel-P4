@@ -6184,6 +6184,8 @@ reset_fix; rm -f "$DM"; seed37
 OUT="$(drive 'cmd_down')"
 check "🔴 37a 'ndt down' that verified the fabric gone removes the telemetry knob" "absent" "$(k37)"
 has   "  37a and says which word it removed"                                       "telemetry knob cleared: cooperative" "$OUT"
+has   "  37a and names what it found gone, in the terms the decision is made on"    "found no bmv2 switch, no Mininet host or switch process and no topo session" "$OUT"
+hasnt "  37a and does not say 'none of the fabric'"                                 "none of the fabric" "$OUT"
 check "  37a said once, not again by its own verify step"                          "1" "$(grep -c 'telemetry knob cleared' <<<"$OUT")"
 check "  37a the teardown is still rc 0"                                           "0" "$(rc_of_out "$OUT")"
 
@@ -6231,6 +6233,7 @@ reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37
 OUT="$(drive 'cmd_clean')"
 check "🔴 37h 'ndt clean' that finds none of the fabric removes the telemetry knob" "absent" "$(k37)"
 has   "  37h and says which word it removed"                                       "telemetry knob cleared: cooperative" "$OUT"
+has   "  37h and names what it found gone"                                          "found no bmv2 switch, no Mininet host or switch process and no topo session" "$OUT"
 check "  37h its rc is still 3 (nothing to judge)"                                 "3" "$(rc_of_out "$OUT")"
 
 # (i) 'ndt clean' over a fabric still running: kept, and said
@@ -6246,6 +6249,16 @@ printf 'pid=%s\nat=2026-09-12T12:00:00+0800\nby=other-owner\n' "$$" > "$DM"
 OUT="$(drive 'cmd_clean')"
 rm -f "$DM"
 check "  37j a refused 'ndt clean' (rc 5) leaves the telemetry knob as it was"     "5:$S37" "$(rc_of_out "$OUT"):$(k37)"
+
+# (l) 'ndt clean' while the kernel this stack registered still holds :8000. The knob is removed (the decision is
+# bmv2, Mininet and the topo session, as for up.target), and the line that says so names exactly those, so it does
+# not contradict "the fabric this stack started is still up" printed in the same run about the kernel's port.
+reset_fix; rm -f "$DM" "$FIX/manifest.json"; seed37; ledger kernel 2511227
+OUT="$(drive 'FX_HELD="8000:2511227"; cmd_clean')"
+has   "  37l (premise) the same run says the fabric this stack started is still up"  "the fabric this stack started is still up" "$OUT"
+check "  37l the telemetry knob is removed: no bmv2, Mininet node or topo session"   "absent" "$(k37)"
+has   "🔴 37l and the cleared line names what was found gone"                       "found no bmv2 switch, no Mininet host or switch process and no topo session" "$OUT"
+hasnt "🔴 37l and does not say it found none of the fabric"                         "none of the fabric" "$OUT"
 
 # (k) absent before 'ndt clean': absent after, no line
 reset_fix; rm -f "$DM" "$FIX/manifest.json" "$K37"

@@ -4992,6 +4992,13 @@ m=$(mutant m402 "$NDT" \
 report "M402: a telemetry knob that could not be removed is not said" "$m" \
        "🔴 37g and the teardown says it could not remove it"
 
+# M403: the cleared line says "none of the fabric" again, beside "the fabric this stack started is still up".
+m=$(mutant m403 "$NDT" \
+    '-- $who found no bmv2 switch, no Mininet host or switch process and no topo session; no file means auto"' \
+    '-- $who found none of the fabric; no file means auto"')
+report "M403: the cleared line says it found none of the fabric while the kernel holds its port" "$m" \
+       "🔴 37l and the cleared line names what was found gone"
+
 
 
 echo

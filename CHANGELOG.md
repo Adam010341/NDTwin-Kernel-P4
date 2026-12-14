@@ -75,9 +75,12 @@ repository.
   one-rule case, a write through the API after a stop whose last writes `ndt` did not see finish, and
   Open vSwitch. (#216)
 - **`p4_proxy/mininet/telemetry_override` no longer outlives the fabric.** `ndt down` and
-  `ndt clean` remove it once they find none of the fabric left, so a P4 topology or proxy started
-  by hand after `ndt down` reads `auto`; write the word into that file after the teardown if you
-  need another. `ndt up p4` is unchanged: it writes its own word every time. (#N)
+  `ndt clean` remove it, also a file you wrote by hand, once they find no bmv2 switch, no Mininet
+  host or switch and no topo session. A P4 topology or proxy started by hand after an `ndt down`
+  that removed it reads `auto`; after one that printed `kept the telemetry knob` it still reads the
+  old word. To start one with another source, write `p4_proxy/mininet/telemetry_override` after the
+  teardown: `none`, `cooperative` or `link` alone on a line. `ndt up p4` is unchanged: it sets the
+  file again every time (removing it for `auto`). Not yet verified on a live fabric. (#N)
 
 ### Added
 
@@ -415,10 +418,12 @@ repository.
   lock(s) could NOT be checked ...`) were not produced there and are not verified on a live
   fabric. (#217)
 - `ndt down` and `ndt clean` remove the telemetry knob (`p4_proxy/mininet/telemetry_override`) when
-  they find none of the fabric left (`telemetry knob cleared: <word> ...`), the readings on which
-  `ndt down` already clears `.test_run/up.target`. While the fabric is still there, or when the
-  verify of `ndt down` was refused, the file stays and a line that begins `kept the telemetry knob`
-  names what is left. A file that cannot be removed is said and does not change the exit code.
+  they find no bmv2 switch, no Mininet host or switch and no topo session
+  (`telemetry knob cleared: <word> ...`), the readings on which `ndt down` already clears
+  `.test_run/up.target`. While any of them is still there, or when the verify of `ndt down` was
+  itself refused, the file stays and a line that begins `kept the telemetry knob` names what is
+  left. A command refused by a guard (rc 5)
+  leaves it as it is. A file that cannot be removed is said and does not change the exit code.
   Before, both left the word in place, so `ndt status` went on printing it after a restore
   (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#N)
 

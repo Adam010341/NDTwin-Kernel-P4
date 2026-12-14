@@ -2161,11 +2161,11 @@ telemetry_knob_settle() {
     if [[ -n "$CLEAN_FABRIC_LEFT" ]]; then
         warn "kept the telemetry knob ($(short_repo_path "$f"), $w): $who did not show the fabric gone ($CLEAN_FABRIC_LEFT)."
         warn "  It goes with the next 'ndt down' or 'ndt clean' that finds none of the fabric, and the next"
-        warn "  'ndt up p4' replaces it with the word it works out (one that refuses leaves it as it is)."
+        warn "  'ndt up p4' writes the word it works out, or removes the file for auto (one that refuses leaves it as it is)."
         return 0
     fi
     if rm -f "$f" 2>/dev/null; then
-        info "telemetry knob cleared: $w ($(short_repo_path "$f")) -- $who found none of the fabric; no file means auto"
+        info "telemetry knob cleared: $w ($(short_repo_path "$f")) -- $who found no bmv2 switch, no Mininet host or switch process and no topo session; no file means auto"
     else
         warn "could NOT remove $(short_repo_path "$f") (it names $w); a P4 topology or proxy started by hand"
         warn "  would still read it. Remove it by hand:  rm -f $(short_repo_path "$f")"
@@ -16862,11 +16862,13 @@ usage: ndt <command>
                   signal -- are red whatever the sweep does. (2026-09-12)
                   The telemetry knob (p4_proxy/mininet/telemetry_override, the word
                   'ndt up p4' chose) goes and stays on the readings that decide the
-                  'ndt up' record: removed when 'verify clean' finds none of the fabric
-                  ('telemetry knob cleared: <word>'), kept with a line that says so
-                  ('kept the telemetry knob') when it finds any or was refused. A knob
-                  it cannot remove is said, and does not change the exit code. Not yet
-                  verified on a live fabric.
+                  'ndt up' record: removed when 'verify clean' finds no bmv2 switch, no
+                  Mininet host or switch and no topo session ('telemetry knob cleared:
+                  <word>'), kept with a line that says so ('kept the telemetry knob') when
+                  it finds any of them or 'verify clean' is itself refused. A down refused
+                  by a guard (5, above) or interrupted before 'verify clean' leaves it as
+                  it is and says nothing about it. A knob it cannot remove is said, and
+                  does not change the exit code. Not yet verified on a live fabric.
   status [--check | --measuring]
                 what is running, who has the lab, and the state that
                 decides every number. --check also exits non-zero on anything
@@ -16973,8 +16975,10 @@ usage: ndt <command>
                   It refuses the same way, rc 5, while an 'ndt up' or another 'ndt clean'
                   from this checkout is running, and keeps its own marker meanwhile.
                   On its own it also removes the telemetry knob
-                  (p4_proxy/mininet/telemetry_override) when it finds none of the
-                  fabric, and keeps it, saying so, when it finds any (see down).
+                  (p4_proxy/mininet/telemetry_override) when it finds no bmv2 switch,
+                  no Mininet host or switch and no topo session, and keeps it, saying
+                  so, when it finds any of them (see down). Refused (5), it leaves the
+                  knob as it is and says nothing about it.
   check [--force]
                 telemetry double-count tripwire
                   --force runs it over a measurement the claim declares
