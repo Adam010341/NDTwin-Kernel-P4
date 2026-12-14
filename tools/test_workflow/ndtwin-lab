@@ -84,8 +84,8 @@ TMUX="tmux -L ndtwinlab"
 #   * KERNEL_DIR must be absolute and must actually contain the bridge script, so a
 #     mis-typed path fails at load rather than at `topo-start`.
 #
-# 🔑 There are no built-in paths (2026-12-14). The defaults below used to name one developer's
-#    checkouts, which on any other machine was a tree that did not exist, run as root. Now a
+# 🔑 There are no built-in paths (2026-12-14). The defaults below used to name the checkouts of
+#    one machine, which on any other machine was a tree that did not exist, run as root. Now a
 #    machine with no /etc/ndtwin-lab.conf has no tree, interpreter or app directory at all, and
 #    every verb that would use one refuses at once and names the key (lab_need). Where NTG_DIR
 #    is set but is not an NTG checkout, topo-start also refuses at once (2026-10-27).

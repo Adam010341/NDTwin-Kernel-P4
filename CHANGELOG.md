@@ -25,8 +25,11 @@ repository.
   The forwarding check at the end of `ndt up` and the new `ndt ping` use its `host-ping` verb; an
   older helper makes them print `forwarding NOT tested` or `NOT MEASURED`. `ndt` warns when the
   installed copy differs from the one in the checkout. (#71, #115, #127)
-- **The root helper has no built-in paths.** Its defaults named directories under one developer's
-  home; now a key `/etc/ndtwin-lab.conf` does not set is not set, and the verb that needs it
+- **The root helper has no built-in paths** (not yet verified on a live machine). Its defaults named
+  the directories of one machine. Now `ndt up` without `/etc/ndtwin-lab.conf` refuses with
+  `KERNEL_DIR not set` and how to set it, `ndt ntg` says `NTG_DIR not set`, `ndt apps energy` and
+  `ndt apps sim` pass on the refusal of the helper verb they use, and a key the file does not set is
+  not set: of the helper's verbs, the one that needs it
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
   before you reinstall the helper. (#N)

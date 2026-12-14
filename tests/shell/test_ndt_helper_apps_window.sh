@@ -320,7 +320,20 @@ else
 fi
 
 check "no config file at all -> the built-in default" "$NDT_DEFAULT" "$(inner 'lab_kernel_dir')"
-has   "  and it says so"  "built-in default" "$(inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+# [Co-developed with claude code -- Adam] The default is empty since 2026-12-14, so the source
+# says the key is not set; with a fixture default (tests elsewhere) it still says "built-in default".
+has   "  and it says KERNEL_DIR is not set"  "KERNEL_DIR not set (no " "$(inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+hasnt "  and does not call nothing a built-in default" "built-in default" "$(inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+has   "  control: a fixture default is still called the built-in default" "built-in default (no " \
+      "$(FX_DEFAULT_KERNEL_DIR="$FIX/othertree" inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+# The bring-up guard with no tree at all: it names the key and how to set it, and prints neither an
+# empty path nor a built-in default.
+G0="$(inner 'LAB=/usr/local/sbin/ndtwin-lab; guard_lab_acts_in_this_tree; echo RC=$?')"
+check "🔴 no tree: the bring-up guard refuses"            "1" "$(rc_of "$G0")"
+has   "🔴 no tree: the guard says KERNEL_DIR is not set"   "KERNEL_DIR not set (no " "$G0"
+has   "  and says how to set it"                          "Set KERNEL_DIR=$FIX in " "$G0"
+hasnt "  and has not 'built-in default'"                  "built-in default" "$G0"
+hasnt "  and prints no empty path"                        "come from      " "$G0"
 
 # 🔴 A config OWNED BY US is refused -- the direction that matters. There is no fixture for the
 # accepted path off a root shell (no non-root-writable directory is root-owned), which is why

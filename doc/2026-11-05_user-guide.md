@@ -389,11 +389,12 @@ sudo ndtwin-lab config      # shows what took effect
 | `SIM_DIR` | where `sim-start` runs the Simulation-Platform-Manager |
 
 `ENERGY_DIR` and `SIM_DIR` may be omitted; an omitted key is not set, and the verb that needs it
-(`energy-start`, `sim-start`) refuses at once and names the key. `NTG_DIR` may be omitted too on a
-machine that only runs the OVS plane (and does not use `ndt ntg`): `ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE` per line, `#`
-comments, values must be absolute paths without `..`, and any other key is an error. Reinstall the
-helper (3.1) before you write `NTG_DIR=`: an older helper does not know the key and refuses the
-whole file.
+(`energy-start`, `sim-start`, which `ndt apps energy` and `ndt apps sim` use) refuses at once and
+names the key. `NTG_DIR` may be omitted too on a machine that only runs the OVS plane (and does not
+use `ndt ntg`): `ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE`
+per line, `#` comments, values must be absolute paths without `..`, and any other key is an error.
+Reinstall the helper (3.1) before you write `NTG_DIR=`: an older helper does not know the key and
+refuses the whole file.
 
 The helper refuses to use the file, and says why in red together with `sudo rm /etc/ndtwin-lab.conf`,
 when the directory or the file is not owned by root or can be written by group or others (use mode
@@ -403,7 +404,8 @@ read-only verbs `status` and `config` then still run, on the built-in defaults, 
 every verb that acts (`topo-start`, `cleanup`, `*-start`, `*-stop`, ...) refuses to run;
 `heartbeat stop` and `heartbeat status` also still run. Without the file no path is set: every verb
 that would start something from one (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`,
-`energy-start`, `sim-start`) stops at once with `refusing <verb>: <KEY> is not set`, and
+`energy-start`, `sim-start`) stops at once with `refusing <verb>: <KEY> is not set` (with several
+keys, `refusing <verb>: <KEY> <KEY> are not set`; `sim-start` also needs `KERNEL_DIR`), and
 `sudo ndtwin-lab config` shows `(not set)` for it. If `NTG_DIR` is not an NTG checkout, `topo-start`
 stops at once and names the key instead of starting a pane that dies.
 

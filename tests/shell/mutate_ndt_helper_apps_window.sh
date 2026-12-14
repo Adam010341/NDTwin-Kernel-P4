@@ -469,6 +469,22 @@ m=$(mutant m38 "$NDT" \
 report "M38 (widening): an end before the start is accepted" "$m" \
        "🔴 a log older than the pidfile does not invert the window"
 
+# --- no built-in tree (2026-12-14): "not set", never a blank "built-in default" ------------------
+# [Co-developed with claude code -- Adam]
+m=$(mutant m40 "$NDT" \
+    '    [[ -n "$LAB_DEFAULT_KERNEL_DIR" ]] || LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"' \
+    '    :')
+report "M40: an empty default is still called the built-in default" "$m" \
+       "  and it says KERNEL_DIR is not set"
+
+m=$(mutant m41 "$NDT" \
+    '    if [[ -z "$lab" ]]; then
+        err "refusing to build: '"'"'sudo $LAB'"'"' has no kernel tree to act in."' \
+    '    if false; then
+        err "refusing to build: '"'"'sudo $LAB'"'"' has no kernel tree to act in."')
+report "M41: the guard prints a blank second tree when there is none" "$m" \
+       "  and prints no empty path"
+
 # --- the control -------------------------------------------------------------------------------
 # A comment-only edit must NOT turn the suite red. If it does, this gate is measuring "the file
 # changed" rather than "the behaviour changed" and every catch above is uninterpretable.

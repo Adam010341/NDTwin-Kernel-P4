@@ -193,6 +193,14 @@ has   "🔴 the missing file is named"                 "$FIX/nowhere/NTG.yaml" "
 has   "  NTG_DIR and its source: the built-in default" "NTG_DIR=$FIX/nowhere (built-in default" "$out"
 check "  rc 1"                                       "RC=1" "$(grep -m1 '^RC=' <<<"$out")"
 
+# [Co-developed with claude code -- Adam] No built-in NTG_DIR (2026-12-14) and no config file: the
+# key is not set, and ndt ntg says so and how to set it -- no empty path, no "built-in default".
+out="$(inner 'LAB_DEFAULT_NTG_DIR=; cmd_ntg; echo RC=$?')"
+has   "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set" "NTG_DIR not set (no " "$out"
+has   "  and says how to set it"                    "Set NTG_DIR=<your NTG checkout> in " "$out"
+hasnt "  and has not 'built-in default'"            "built-in default" "$out"
+check "  rc 1, nothing read or edited"              "RC=1" "$(grep -m1 '^RC=' <<<"$out")"
+
 printf 'NTG_DIR=%s\n' "$FIX/ntg-gone" > "$FIX/conf/gone.conf"
 out="$(FX_TRUST=1 FX_CONF="$FIX/conf/gone.conf" inner 'cmd_ntg custom_command; echo RC=$?')"
 has   "🔴 a config-chosen NTG_DIR names the config file" "NTG_DIR=$FIX/ntg-gone (from $FIX/conf/gone.conf)" "$out"

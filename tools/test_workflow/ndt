@@ -1732,6 +1732,9 @@ lab_kernel_dir() {
         # you configured" is the failure to avoid.
         LAB_KERNEL_DIR_SOURCE="built-in default ($LAB_CONF was REFUSED)"
     fi
+    # [Co-developed with claude code -- Adam] The helper has no built-in tree (2026-12-14), so with
+    # an empty default the answer is "not set", never "built-in default" beside an empty path.
+    [[ -n "$LAB_DEFAULT_KERNEL_DIR" ]] || LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"
     printf '%s' "$LAB_DEFAULT_KERNEL_DIR"
 }
 
@@ -1769,6 +1772,8 @@ lab_ntg_dir() {
             LAB_NTG_DIR_SOURCE="built-in default ($LAB_CONF was REFUSED)"
         fi
     fi
+    # [Co-developed with claude code -- Adam] As lab_kernel_dir: no built-in NTG_DIR, so "not set".
+    [[ -n "$LAB_DEFAULT_NTG_DIR" ]] || LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"
     printf '%s' "$LAB_DEFAULT_NTG_DIR"
 }
 
@@ -1814,6 +1819,14 @@ guard_lab_acts_in_this_tree() {
     lab="${both%%$'\t'*}"; src="${both#*$'\t'}"
     lab="$(realpath "$lab" 2>/dev/null || printf '%s' "$lab")"
     [[ "$repo" == "$lab" ]] && return 0
+    # [Co-developed with claude code -- Adam] No tree at all (no config file, or one that does not
+    # set KERNEL_DIR, and no built-in tree since 2026-12-14): there is no second path to print.
+    if [[ -z "$lab" ]]; then
+        err "refusing to build: 'sudo $LAB' has no kernel tree to act in."
+        err "  $src"
+        err "  Set KERNEL_DIR=$repo in $LAB_CONF (user guide section 3.3), then check it with:  sudo ndtwin-lab config"
+        return 1
+    fi
 
     err "refusing to build: 'sudo $LAB' does not act in this checkout."
     err "  kernel + proxy would come from  $repo  (host_count_override $(host_count_in "$repo"))"
@@ -1827,7 +1840,7 @@ guard_lab_acts_in_this_tree() {
     err "   128, ovs-topo-4host 4 -- so those two numbers name the two trees, not what OVS builds.)"
     err "  and that second path comes from: $src"
     err "  fabric would come from $lab, kernel/proxy from $repo; run ndt from $lab or point the lab at $repo"
-    err "  KERNEL_DIR is a built-in constant in the installed helper and is NOT read from the"
+    err "  KERNEL_DIR comes from the installed helper's config file and is NOT read from the"
     err "  environment (ndtwin-lab's header says why: root runs the bridge script). The"
     err "  supported way to move it is the install-time config file, and it is root's"
     err "  decision, not this script's -- ndtwin-lab's own header gives the command:"
@@ -15598,6 +15611,7 @@ cmd_ntg() {
     if [[ -z "$ntg_dir" ]]; then
         err "refusing: which NTG checkout the helper uses is not known here -- nothing was read or edited."
         err "  $src"
+        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF (user guide section 3.3), then check it with:  sudo ndtwin-lab config"
         return 1
     fi
     ntg_config probe "$ntg_dir"
