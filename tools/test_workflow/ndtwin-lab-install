@@ -1,0 +1,711 @@
+#!/usr/bin/env bash
+#
+# ndtwin-lab-install -- install the lab helper, its sudo grants and its config file in one command.
+#
+# [Co-developed with claude code -- Adam]
+#
+# Run from the checkout the lab should use, by an account that may use sudo:
+#
+#   sudo tools/test_workflow/ndtwin-lab-install [--user NAME] [--no-p4-power] [--ovs-power]
+#            [--link-faults] [--ntg-py PATH] [--ntg-dir PATH] [--energy-dir PATH] [--sim-dir PATH]
+#   sudo tools/test_workflow/ndtwin-lab-install --uninstall [--purge]
+#        tools/test_workflow/ndtwin-lab-install --print-sudoers [--user NAME] [--no-p4-power]
+#            [--ovs-power] [--link-faults]
+#
+# What it writes (doc/2026-11-05_user-guide.md section 3 describes each):
+#
+#   /usr/local/sbin/ndtwin-lab        root 0755  tools/test_workflow/ndtwin-lab
+#   /usr/local/sbin/ndtwin-p4-power   root 0755  tools/p4_power_helper.py, when the bmv2 binary that
+#                                                p4_proxy/mininet/bmv2_binary_override names is an
+#                                                executable (--no-p4-power leaves it out)
+#   /etc/ndtwin-lab.conf              root 0644  KERNEL_DIR = this checkout, and NTG_PY, NTG_DIR,
+#                                                ENERGY_DIR, SIM_DIR where they are known (below)
+#   /etc/sudoers.d/ndtwin-lab         root 0440  the grants: the helper and ovs-vsctl; the P4 power
+#                                                line with the power helper; the OVS power and
+#                                                link-fault lines with --ovs-power / --link-faults
+#
+# A path for the config file comes from its option; else from the config file already installed,
+# when the helper would accept that file; else from the directory that holds this checkout, when
+# it has the thing in it (D/ntg-venv/bin/python executable, D/Network-Traffic-Generator with
+# network_traffic_generator.py, D/Energy-Saving-App with an executable energy_saving_app,
+# D/Simulation-Platform-Manager with an executable simulation_platform_manager); else it is left
+# out and said so. The grant options (--no-p4-power, --ovs-power, --link-faults) are not
+# remembered: each run writes the grants its own options ask for, and says which lines it dropped
+# (for a grants file it did not write, or wrote for another account, only how many rule lines).
+#
+# A grants or config file it replaces is first copied beside it to the first free name
+# <file>.keep.1, .keep.2, ... (a copy already kept with the same bytes is reused). Apart from its
+# own dotted temporary files, nothing of those two but the live file is ever overwritten, renamed
+# or removed. --uninstall removes the helper, the power helper and the grants file; when the grants
+# file's first line is not this installer's it refuses and removes nothing. A grants file whose
+# first line is this installer's is removed whole, lines added by hand below it included; --purge
+# also removes /etc/ndtwin-lab.conf on the same condition. The .keep files are never removed.
+#
+# 🔴 A sudoers file with a syntax error locks sudo, for the administrator too. So the grants are
+#    written to a temporary file beside the target (its name has a dot, which sudo's @includedir
+#    skips), checked with `visudo -cf`, and only then renamed over the target, which is atomic; an
+#    existing file is never edited in place. `visudo -c` checks the whole configuration before
+#    anything is written (a broken one is refused) and again after the rename; if that fails the
+#    previous file is put back byte for byte, or the new one is removed when there was none, or,
+#    when the copy back fails, the grants file is removed and the previous one stays in its keep
+#    file. The kept files have a dot in their names, so sudo ignores them. A path that is a symbolic
+#    link or not a regular file is refused before anything is written. A grant names each program
+#    at the path `type -P` finds on the installer's PATH (the PATH sudo gives it, under sudo), as
+#    found, when that path is absolute and made only of the characters [A-Za-z0-9._+/-], and only
+#    when root alone can change what it leads to: every directory on the way, the directory of
+#    every symbolic link on the way, and the file are root-owned and not group- or other-writable.
+#    Otherwise it names the user guide's path, checked the same way, and says why; when that fails
+#    too the run refuses and writes nothing. The same check covers /usr/local/sbin, where the helper
+#    goes: a directory on the helper's path that root owns but group or others can write gets a
+#    warning (a member of that group, or any user, can replace the helper the grants run as root;
+#    fix: chown root <dir>; chmod go-w <dir>) and the install goes on; an object on that path owned
+#    by another account, or a path that cannot be read, refuses. A file whose
+#    content and mode are already right is left alone and reported `unchanged`, so a second run
+#    changes nothing.
+#
+# Exit status: 0 done; 1 refused or failed (what was written, and what was put back, is printed);
+# 2 usage.
+#
+# Test seam: NDTWIN_LAB_INSTALL_ROOT=<an existing directory> writes every file under that directory
+# instead of /, with no ownership change and no root needed; the paths inside the files stay the
+# real ones, and the path checks still read the real PATH and the real directories (so a staged run
+# depends on this machine's /usr/local/sbin and program paths). tests/shell/test_ndtwin_lab_install.sh
+# runs it that way with stand-ins for visudo.
+
+set -euo pipefail
+
+# Directories this creates must not be group- or other-writable: the helper refuses a config file
+# in such a directory, whatever umask the caller's shell had.
+umask 022
+
+INST_SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+INST_CHECKOUT="$(cd "$(dirname "$INST_SELF")/../.." && pwd -P)"
+INST_HELPER_SRC="$INST_CHECKOUT/tools/test_workflow/ndtwin-lab"
+INST_POWER_SRC="$INST_CHECKOUT/tools/p4_power_helper.py"
+INST_OVERRIDE="$INST_CHECKOUT/p4_proxy/mininet/bmv2_binary_override"
+
+# The real paths: what the files name, and what the output prints.
+INST_HELPER=/usr/local/sbin/ndtwin-lab
+INST_POWER=/usr/local/sbin/ndtwin-p4-power
+INST_CONF=/etc/ndtwin-lab.conf
+INST_SUDOERS=/etc/sudoers.d/ndtwin-lab
+INST_SUDOERS_HEADER="# $INST_SUDOERS -- written by tools/test_workflow/ndtwin-lab-install; run it again instead of editing this file"
+INST_CONF_HEADER="# $INST_CONF -- written by tools/test_workflow/ndtwin-lab-install; run it again, or edit it as root"
+
+# The helper's own parser decides what a config file may say, so a file this writes is one the
+# helper accepts. Sourcing the helper defines its functions and returns before its root guard and
+# its dispatch (it does that for its tests too); the values it loads on the way are cleared before
+# each use (clear_keys). Sourced first, so the functions below replace its `die`.
+[[ -f "$INST_HELPER_SRC" ]] || { printf 'ndtwin-lab-install: no %s in this checkout; nothing was written\n' "$INST_HELPER_SRC" >&2; exit 1; }
+# shellcheck source=/dev/null
+source "$INST_HELPER_SRC"
+set -euo pipefail
+
+say()  { printf '%s\n' "$*"; }
+die()  { printf 'ndtwin-lab-install: %s\n' "$*" >&2; exit 1; }
+usage() {
+    cat >&2 <<'USAGE'
+usage: sudo tools/test_workflow/ndtwin-lab-install [--user NAME] [--no-p4-power] [--ovs-power]
+                [--link-faults] [--ntg-py PATH] [--ntg-dir PATH] [--energy-dir PATH] [--sim-dir PATH]
+       sudo tools/test_workflow/ndtwin-lab-install --uninstall [--purge]
+            tools/test_workflow/ndtwin-lab-install --print-sudoers [--user NAME] [--no-p4-power]
+                [--ovs-power] [--link-faults]
+--print-sudoers run without sudo looks programs up on your own PATH, so its paths can differ
+from what a run under sudo writes (user guide section 3.1).
+USAGE
+    exit 2
+}
+
+# --- arguments ----------------------------------------------------------------------------------
+# [Co-developed with claude code -- Adam]
+# plain_value <option> <value> -- refuse a value with a control character (a byte below 0x20, or
+# 0x7f): written into /etc/ndtwin-lab.conf or a grant, it would start another line there.
+plain_value() {
+    local LC_ALL=C
+    [[ "$2" != *[[:cntrl:]]* ]] || die "refusing $1: its value has a control character (a byte below 0x20, or 0x7f), which would start another line in the file it is written to; nothing was written"
+}
+ORIG_ARGS=("$@")
+MODE=install; OPT_USER=""; P4_POWER=yes; OVS_POWER=no; LINK_FAULTS=no; PURGE=no; SAW_UNINSTALL=no; SAW_PRINT=no
+declare -A OPT_PATH=()
+while (( $# > 0 )); do
+    case "$1" in
+        --user)          (( $# >= 2 )) || usage; plain_value --user "$2"; OPT_USER="$2"; shift ;;
+        --no-p4-power)   P4_POWER=no ;;
+        --ovs-power)     OVS_POWER=yes ;;
+        --link-faults)   LINK_FAULTS=yes ;;
+        --ntg-py)        (( $# >= 2 )) || usage; plain_value --ntg-py "$2"; OPT_PATH[NTG_PY]="$2"; shift ;;
+        --ntg-dir)       (( $# >= 2 )) || usage; plain_value --ntg-dir "$2"; OPT_PATH[NTG_DIR]="$2"; shift ;;
+        --energy-dir)    (( $# >= 2 )) || usage; plain_value --energy-dir "$2"; OPT_PATH[ENERGY_DIR]="$2"; shift ;;
+        --sim-dir)       (( $# >= 2 )) || usage; plain_value --sim-dir "$2"; OPT_PATH[SIM_DIR]="$2"; shift ;;
+        --uninstall)     MODE=uninstall; SAW_UNINSTALL=yes ;;
+        --purge)         PURGE=yes ;;
+        --print-sudoers) MODE=print; SAW_PRINT=yes ;;
+        -h|--help)       usage ;;
+        *)               printf 'ndtwin-lab-install: unknown argument: %s\n' "$1" >&2; usage ;;
+    esac
+    shift
+done
+[[ "$SAW_UNINSTALL" == no || "$SAW_PRINT" == no ]] || { printf 'ndtwin-lab-install: --print-sudoers and --uninstall do not go together\n' >&2; usage; }
+[[ "$PURGE" == no || "$MODE" == uninstall ]] || { printf 'ndtwin-lab-install: --purge goes with --uninstall\n' >&2; usage; }
+
+# --- where it writes ----------------------------------------------------------------------------
+INST_ROOT="${NDTWIN_LAB_INSTALL_ROOT:-}"
+if [[ -n "$INST_ROOT" ]]; then
+    # Decided by what it resolves to, not by its spelling: "//", "/.", "/tmp/.." and a symlink to /
+    # are all / and would make this a real install.
+    [[ "$INST_ROOT" == /* && -d "$INST_ROOT" ]] && ! [[ "$INST_ROOT" -ef / ]] ||
+        die "NDTWIN_LAB_INSTALL_ROOT must be an existing directory other than / (got '$INST_ROOT'); unset it to install for real"
+    INST_ROOT="$(cd "$INST_ROOT" && pwd -P)"
+    [[ "$INST_ROOT" != / ]] || die "NDTWIN_LAB_INSTALL_ROOT resolves to /; unset it to install for real"
+    INST_UID="$(id -u)"; INST_GID="$(id -g)"; INST_OWNER=()
+else
+    INST_UID=0; INST_GID=0; INST_OWNER=(-o root -g root)
+fi
+dest() { printf '%s%s' "$INST_ROOT" "$1"; }
+
+# need_root -- refuse a real run without root, naming the command with the caller's own options.
+need_root() {
+    local a cmd="sudo tools/test_workflow/ndtwin-lab-install"
+    [[ -n "$INST_ROOT" || "${EUID:-$(id -u)}" -eq 0 ]] && return 0
+    for a in "${ORIG_ARGS[@]}"; do cmd+=" $(printf '%q' "$a")"; done
+    die "must be run as root: $cmd
+  nothing was written"
+}
+
+# --- the account the grants are for -------------------------------------------------------------
+resolve_user() {
+    local u="${OPT_USER:-${SUDO_USER:-}}" ent
+    if [[ -z "$u" && "$MODE" == print && "${EUID:-$(id -u)}" -ne 0 ]]; then u="$(id -un)"; fi
+    [[ -n "$u" ]] || die "no account to grant to: run it with sudo from the account that runs ndt, or name it with --user <name>"
+    [[ "$u" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || die "refusing account name '$u': it is not a plain user name"
+    ent="$(getent passwd "$u" || true)"
+    [[ -n "$ent" ]] || die "no account named '$u' on this machine"
+    [[ "$(cut -d: -f3 <<<"$ent")" != 0 ]] || die "refusing '$u': it is root (uid 0), which needs no grant; name the account that runs ndt with --user <name>"
+    INST_USER="$u"
+}
+
+# --- what the grants name -----------------------------------------------------------------------
+# root_only_node <path> -- rc 0 when root owns it and neither group nor others can write it.
+# `stat` is called in this one form only (the suite answers it with a stand-in for a fixture tree).
+# On rc 1, ROC_WHY says why and ROC_OBJ names the object. With ROC_LENIENT=yes, an object root owns
+# that group or others can write passes and is added to ROC_WRITABLE as "<path> <mode>".
+ROC_LENIENT=no; ROC_WRITABLE=()
+root_only_node() {
+    local s
+    ROC_OBJ="$1"
+    s="$(stat -c '%u %a' "$1" 2>/dev/null)" || { ROC_WHY="$1 cannot be read"; return 1; }
+    [[ "${s%% *}" == 0 ]] || { ROC_WHY="$1 is not owned by root"; return 1; }
+    (( (0${s##* } & 0022) == 0 )) && return 0
+    if [[ "$ROC_LENIENT" == yes ]]; then ROC_WRITABLE+=("$1 ${s##* }"); return 0; fi
+    ROC_WHY="$1 can be written by group or others"; return 1
+}
+
+# root_only_chain <absolute path> [dir] -- rc 0 when only root can change what the path leads to:
+# every directory the kernel passes through to reach it, the directory of every symbolic link on
+# the way (each link is replaced by its target and the walk goes on there, so the directory holding
+# it was already checked), and the file it ends at. A component that is not there passes: every
+# directory above it was checked, so only root can create it. With `dir`, the path may end at a
+# directory. On rc 1, ROC_WHY names the first thing that failed. Call it as a command, not in $(...).
+root_only_chain() {
+    local path="$1" want="${2:-}" cur=/ rest c t hops=0
+    ROC_WHY=""; ROC_OBJ=""
+    [[ "$path" == /* ]] || { ROC_WHY="$path is not an absolute path"; ROC_OBJ="$path"; return 1; }
+    root_only_node / || return 1
+    rest="${path#/}"
+    while [[ -n "$rest" ]]; do
+        c="${rest%%/*}"
+        if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+        case "$c" in
+            ""|.) continue ;;
+            ..)   cur="$(dirname "$cur")"; continue ;;   # cur holds no link, so its parent was checked
+        esac
+        t="${cur%/}/$c"
+        if [[ -L "$t" ]]; then
+            (( ++hops <= 40 )) || { ROC_WHY="too many symbolic links at $t"; ROC_OBJ="$t"; return 1; }
+            c="$(readlink "$t")" || { ROC_WHY="$t cannot be read"; ROC_OBJ="$t"; return 1; }
+            [[ "$c" != /* ]] || cur=/
+            rest="${c#/}${rest:+/$rest}"
+            continue
+        fi
+        [[ -e "$t" ]] || return 0
+        root_only_node "$t" || return 1
+        if [[ -d "$t" ]]; then cur="$t"; continue; fi
+        [[ -z "$rest" ]] || { ROC_WHY="$t is not a directory"; ROC_OBJ="$t"; return 1; }
+        return 0
+    done
+    [[ "$want" == dir ]] && return 0
+    ROC_WHY="$path is a directory"; ROC_OBJ="$path"; return 1
+}
+
+# resolve_prog <var> <program> <guide's path> -- which path the grant for <program> names: the first
+# hit on the PATH (`type -P`), as found, when it can be written in
+# a rule (absolute, only the characters [A-Za-z0-9._+/-], which sudo reads literally) and
+# root_only_chain passes it; else the guide's path, as the guide spells it, under the same check,
+# with a note that gives the reason (absent included); else refuse. Nothing has been written yet.
+# Never a resolved path: a rule's last component must be the name ndt and the kernel call, or the
+# call does not match, and a link to a multi-call binary must not become a grant for all of it.
+PROG_NOTES=()
+PROG_NAME_RE='^/[A-Za-z0-9._+/-]*$'
+resolve_prog() {
+    local var="$1" prog="$2" g="$3" p r why="" msg
+    p="$(type -P "$prog" 2>/dev/null || true)"
+    while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
+    if [[ -z "$p" ]]; then why=absent
+    elif ! [[ "$p" =~ $PROG_NAME_RE ]]; then why=unnamable
+    elif root_only_chain "$p"; then
+        printf -v "$var" '%s' "$p"
+        r="$(readlink -f "$p" 2>/dev/null || true)"
+        [[ -z "$r" || "$r" == "$p" ]] || PROG_NOTES+=("note: $p (where $prog was found) resolves to $r; the grants name $p")
+        return 0
+    else why="unsafe:$ROC_WHY"
+    fi
+    if root_only_chain "$g"; then
+        printf -v "$var" '%s' "$g"
+        case "$why" in
+            absent)    PROG_NOTES+=("note: $prog was not found on the PATH; the grants name $g, and work once it is installed there") ;;
+            unnamable) PROG_NOTES+=("note: $p (where $prog was found) cannot be written in a grant (it is relative, or has a character sudo reads specially), so the grants name $g; sudo runs $prog for $INST_USER only when the one it finds is that file") ;;
+            unsafe:*)  PROG_NOTES+=("note: $p (where $prog was found) is not a path only root can change (${why#unsafe:}), so the grants name $g; sudo runs $prog for $INST_USER only when the one it finds is that file") ;;
+        esac
+        return 0
+    fi
+    msg="refusing to grant $prog: $g, the path the user guide shows, is not a path only root can change ($ROC_WHY)"
+    case "$why" in
+        unsafe:*)  msg+=", and neither is $p (${why#unsafe:})" ;;
+        unnamable) msg+=", and $p cannot be written in a grant" ;;
+    esac
+    # Installing the program at the guide's path changes the result only when the file there is what failed.
+    if [[ "$ROC_OBJ" == "$g" && "$ROC_WHY" != "$g is a directory" ]]; then
+        die "$msg; nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), or install $prog at $g, then run this again"
+    fi
+    die "$msg; nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), then run this again"
+}
+
+# fix_for <why> <object> -- the fix a user can follow for one reason root_only_chain gave.
+fix_for() {
+    case "$1" in
+        *" is not owned by root"|*" can be written by group or others")
+            printf 'Make %s owned by root and not writable by group or others (chown root %s; chmod go-w %s)' "$2" "$2" "$2" ;;
+        *)  printf 'Make %s a path that leads through root-owned directories that are not group- or other-writable' "$2" ;;
+    esac
+}
+
+# helper_paths_ok -- the helper and the power helper are written by this run as root 0755, so only
+# the directories above them are checked, on the real file system also under the test seam. A
+# directory on the way that root owns but group or others can write gets a warning that says what it
+# allows and how to fix it, and the run goes on; an object owned by another account, or a path that
+# cannot be read, refuses.
+helper_paths_ok() {
+    local helpers=("$INST_HELPER") h d m who goes="This warning alone does not stop the install." seen=" "
+    [[ "$P4_INCLUDED" != yes ]] || helpers+=("$INST_POWER")
+    [[ "$MODE" != print ]] || goes="The grants are printed anyway."
+    for h in "${helpers[@]}"; do
+        ROC_LENIENT=yes; ROC_WRITABLE=()
+        if ! root_only_chain "$(dirname "$h")" dir; then
+            ROC_LENIENT=no
+            die "refusing: $h would not be a path only root can change ($ROC_WHY); nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), then run this again"
+        fi
+        ROC_LENIENT=no
+        for d in "${ROC_WRITABLE[@]}"; do
+            m="${d##* }"; d="${d% *}"
+            [[ "$seen" != *" $d|$h "* ]] || continue
+            seen+="$d|$h "
+            if (( (0$m & 0002) != 0 )); then who="any user"; else who="a member of the group that owns $d"; fi
+            printf 'ndtwin-lab-install: warning: %s can be written by group or others (mode %s), so %s is not a path only root can change: %s can replace %s, which the grants run as root. Fix it with: chown root %s; chmod go-w %s. %s\n' \
+                "$d" "$m" "$h" "$who" "$h" "$d" "$d" "$goes" >&2
+        done
+    done
+    return 0
+}
+
+# The bmv2 binary the override names: its first line that is not blank or a comment.
+bmv2_binary() {
+    local line
+    [[ -f "$INST_OVERRIDE" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%%$'\r'}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        printf '%s' "$line"; return 0
+    done < "$INST_OVERRIDE"
+    return 1
+}
+
+# decide_p4 -- sets P4_INCLUDED (yes/no) and P4_WHY.
+decide_p4() {
+    local bin=""
+    P4_INCLUDED=no
+    if [[ "$P4_POWER" == no ]]; then P4_WHY="not included (--no-p4-power)"; return; fi
+    bin="$(bmv2_binary || true)"
+    if [[ "$bin" == /* && -f "$bin" && -x "$bin" ]]; then
+        P4_INCLUDED=yes; P4_WHY="included ($bin is an executable; --no-p4-power leaves it out)"
+    else
+        P4_WHY="not included (p4_proxy/mininet/bmv2_binary_override names ${bin:-nothing}, which is not an executable; run this again once it is, to add it)"
+    fi
+}
+
+sudoers_block() {
+    local u="$INST_USER" ifc tc
+    say "$INST_SUDOERS_HEADER"
+    say "$u ALL=(root) NOPASSWD: $INST_HELPER"
+    say "$u ALL=(root) NOPASSWD: $PROG_OVS"
+    if [[ "$P4_INCLUDED" == yes ]]; then
+        say "# P4 power control only"
+        say "$u ALL=(root) NOPASSWD: $INST_POWER"
+    fi
+    if [[ "$OVS_POWER" == yes ]]; then
+        ifc="$PROG_IFC"
+        say "# OVS power control only"
+        say "$u ALL=(root) NOPASSWD: $ifc s[0-9]*-eth[0-9]* up, $ifc s[0-9]*-eth[0-9]* down, $ifc s[0-9]* * up"
+    fi
+    if [[ "$LINK_FAULTS" == yes ]]; then
+        tc="$PROG_TC"
+        say "# link-fault API only"
+        say "$u ALL=(root) NOPASSWD: $tc qdisc show dev s[0-9]*-eth[0-9]*, $tc qdisc add dev s[0-9]*-eth[0-9]* root netem *, $tc qdisc add dev s[0-9]*-eth[0-9]* parent * netem *, $tc qdisc del dev s[0-9]*-eth[0-9]* root, $tc qdisc del dev s[0-9]*-eth[0-9]* parent *"
+    fi
+}
+
+# --- the config file ----------------------------------------------------------------------------
+INST_KEYS=(KERNEL_DIR NTG_PY NTG_DIR ENERGY_DIR SIM_DIR)
+
+clear_keys() { local k; for k in "${INST_KEYS[@]}"; do printf -v "$k" '%s' ""; done; LAB_CONF_ERROR=""; }
+
+# conf_trusted <file> -- what the helper's trust check asks, with this run's owner (root, or the
+# test's own uid under the test seam): directory and file owned by it and not group- or
+# other-writable, and the file a regular file, not a symlink.
+conf_trusted() {
+    local f="$1" d p
+    d="$(dirname "$f")"
+    [[ -f "$f" && ! -L "$f" ]] || return 1
+    for p in "$d" "$f"; do
+        [[ "$(stat -c '%u' "$p")" == "$INST_UID" ]] || return 1
+        (( (0$(stat -c '%a' "$p") & 0022) == 0 )) || return 1
+    done
+}
+
+# old_values -- fills OLD[] from the installed config file, when the helper would use it.
+declare -A OLD=()
+OLD_NOTE=""
+old_values() {
+    local f k; f="$(dest "$INST_CONF")"
+    [[ -e "$f" || -L "$f" ]] || return 0
+    if ! conf_trusted "$f"; then
+        OLD_NOTE="the installed $INST_CONF is not one the helper uses (owner, mode or a symlink), so none of its values are kept"
+        return 0
+    fi
+    if ! ( clear_keys; lab_config_parse "$f" >/dev/null 2>&1 ); then
+        OLD_NOTE="the installed $INST_CONF is refused by the helper's parser, so none of its values are kept"
+        return 0
+    fi
+    clear_keys; lab_config_parse "$f" >/dev/null 2>&1 || true
+    for k in "${INST_KEYS[@]}"; do OLD[$k]="${!k}"; done
+    clear_keys
+}
+
+# beside <key> -- the path in the directory that holds this checkout, when the thing is there.
+beside() {
+    local up; up="$(dirname "$INST_CHECKOUT")"
+    case "$1" in
+        NTG_DIR)    [[ -f "$up/Network-Traffic-Generator/network_traffic_generator.py" ]] && printf '%s' "$up/Network-Traffic-Generator" ;;
+        NTG_PY)     [[ -f "$up/ntg-venv/bin/python" && -x "$up/ntg-venv/bin/python" ]] && printf '%s' "$up/ntg-venv/bin/python" ;;
+        ENERGY_DIR) [[ -x "$up/Energy-Saving-App/energy_saving_app" ]] && printf '%s' "$up/Energy-Saving-App" ;;
+        SIM_DIR)    [[ -x "$up/Simulation-Platform-Manager/simulation_platform_manager" ]] && printf '%s' "$up/Simulation-Platform-Manager" ;;
+    esac
+    return 0
+}
+
+# decide_conf -- sets VAL[] and FROM[] for every key.
+declare -A VAL=() FROM=()
+decide_conf() {
+    local k v
+    VAL[KERNEL_DIR]="$INST_CHECKOUT"; FROM[KERNEL_DIR]="this checkout"
+    for k in NTG_PY NTG_DIR ENERGY_DIR SIM_DIR; do
+        if [[ -n "${OPT_PATH[$k]:-}" ]]; then VAL[$k]="${OPT_PATH[$k]}"; FROM[$k]="option"
+        elif [[ -n "${OLD[$k]:-}" ]]; then VAL[$k]="${OLD[$k]}"; FROM[$k]="kept from the installed file"
+        elif v="$(beside "$k")" && [[ -n "$v" ]]; then VAL[$k]="$v"; FROM[$k]="found in the directory that holds the checkout"
+        else VAL[$k]=""; FROM[$k]=""
+        fi
+    done
+}
+
+conf_text() {
+    local k
+    say "$INST_CONF_HEADER"
+    for k in "${INST_KEYS[@]}"; do [[ -n "${VAL[$k]}" ]] && say "$k=${VAL[$k]}"; done
+    return 0
+}
+
+# --- writing one file ---------------------------------------------------------------------------
+# Temporary files this run makes beside the targets (all dotted, so sudo skips them); the EXIT trap
+# removes whatever is left, so an exit at any point leaves none behind.
+TEMPS=()
+
+# keep_copy <target> <real path> -- copy the live file to the first free <target>.keep.N before it
+# is replaced, and set BACKUP / BACKUP_REAL. A regular keep file with the same bytes is reused. A
+# name in use (a file, a link, a directory: anything) is skipped, and the copy is made with link(2),
+# which never replaces anything, so no keep file, and nothing a user put at such a name, is ever
+# written over. rc 1 when no copy could be kept.
+keep_copy() {
+    local target="$1" real="$2" k n tmp
+    for k in "$target".keep.*; do
+        [[ -f "$k" && ! -L "$k" && "${k##*.keep.}" =~ ^[0-9]+$ ]] || continue
+        if cmp -s "$target" "$k"; then BACKUP="$k"; BACKUP_REAL="$real.keep.${k##*.keep.}"; return 0; fi
+    done
+    tmp="$(dirname "$target")/.$(basename "$target").keep.$$"
+    TEMPS+=("$tmp")
+    rm -f "$tmp"
+    cp -p "$target" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+    n=1
+    while :; do
+        if [[ -e "$target.keep.$n" || -L "$target.keep.$n" ]]; then n=$((n + 1)); continue; fi
+        if ln "$tmp" "$target.keep.$n" 2>/dev/null; then break; fi
+        if [[ -e "$target.keep.$n" || -L "$target.keep.$n" ]]; then n=$((n + 1)); continue; fi
+        rm -f "$tmp"; return 1
+    done
+    rm -f "$tmp"
+    BACKUP="$target.keep.$n"; BACKUP_REAL="$real.keep.$n"
+}
+
+# put <candidate> <real path> <mode> <keep yes|no> [validator] -- sets PUT to what happened, and
+# BACKUP / BACKUP_REAL to the keep file the replaced one was copied to (empty when none). The only
+# validator is visudo_file, and its refusal names what the user would type.
+PUT=""; BACKUP=""; BACKUP_REAL=""
+put() {
+    local src="$1" real="$2" mode="$3" keep="$4" check="${5:-}" target tmp out
+    target="$(dest "$real")"
+    if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$src" "$target" &&
+       [[ "$(stat -c '%a %u %g' "$target")" == "$mode $INST_UID $INST_GID" ]]; then
+        PUT=unchanged; return 0
+    fi
+    mkdir -p "$(dirname "$target")"
+    tmp="$(dirname "$target")/.$(basename "$target").new.$$"
+    TEMPS+=("$tmp")
+    rm -f "$tmp"
+    install "${INST_OWNER[@]}" -m "$mode" "$src" "$tmp"
+    if [[ -n "$check" ]] && ! out="$("$check" "$tmp" 2>&1)"; then
+        rm -f "$tmp"
+        die "the new $real failed visudo -cf, so it was not installed and the installed one, if any, is as it was (the files printed above were installed):
+$out"
+    fi
+    PUT=installed; BACKUP=""; BACKUP_REAL=""
+    if [[ "$keep" == yes && -f "$target" ]]; then
+        # The temp is left to the EXIT trap here.
+        keep_copy "$target" "$real" || die "could not keep a copy of $real, so it was not replaced"
+        PUT="installed (previous kept as $BACKUP_REAL)"
+    fi
+    mv -fT "$tmp" "$target"
+}
+
+# must_be_regular <real path>... -- refuse, before anything is written, a path that is a symbolic
+# link or exists as anything but a regular file: mv would move the new file INTO a directory (or
+# a link to one) and still say "installed", and cp writes through a link.
+must_be_regular() {
+    local real t
+    for real in "$@"; do
+        t="$(dest "$real")"
+        if [[ -L "$t" ]]; then die "refusing: $real is a symbolic link; replace it with a regular file or remove it first. Nothing was written"; fi
+        if [[ -e "$t" && ! -f "$t" ]]; then die "refusing: $real exists and is not a regular file; move it away first. Nothing was written"; fi
+    done
+    return 0
+}
+
+visudo_file() { visudo -cf "$1"; }
+
+# After the rename: the whole configuration must still parse, or the previous file goes back.
+visudo_whole() {
+    local out target; target="$(dest "$INST_SUDOERS")"
+    if out="$(visudo -c 2>&1)"; then
+        return 0
+    fi
+    if [[ -n "$BACKUP" ]]; then
+        TEMPS+=("$target.restore.$$")
+        if cp -p "$BACKUP" "$target.restore.$$" 2>/dev/null && mv -fT "$target.restore.$$" "$target"; then
+            die "visudo -c found the whole sudo configuration broken after the install; the previous $INST_SUDOERS is back:
+$out"
+        fi
+        rm -f "$target"
+        die "visudo -c found the whole sudo configuration broken after the install, and the previous file could not be put back, so $INST_SUDOERS was removed; the previous one is $BACKUP_REAL:
+$out"
+    fi
+    rm -f "$target"
+    die "visudo -c found the whole sudo configuration broken after the install; $INST_SUDOERS was removed again:
+$out"
+}
+
+# includes_dir -- does /etc/sudoers read /etc/sudoers.d at all? Nothing in this file counts if not.
+#
+# Read from /etc/sudoers itself, not from visudo's output: visudo(8) (sudo 1.9.15p5, the
+# version on Ubuntu 24.04) says only that with -c "a message will be printed to the standard output
+# describing the status of sudoers"; it does not promise a line per included file. sudoers(5): an
+# `@includedir /etc/sudoers.d` line (`#includedir` is the older spelling of the same directive) makes
+# sudo read each file in it, "skipping file names that end in ~ or contain a . character" -- which
+# is also why the .keep and .new files this writes are inert.
+includes_dir() {
+    local f; f="$(dest /etc/sudoers)"
+    [[ -r "$f" ]] || { say "  warning: cannot read /etc/sudoers to see whether it reads /etc/sudoers.d, where $INST_SUDOERS is"; return 0; }
+    grep -qE '^[[:space:]]*[@#]includedir[[:space:]]+/etc/sudoers\.d/?[[:space:]]*$' "$f" && return 0
+    say "  warning: /etc/sudoers has no @includedir /etc/sudoers.d line, so sudo does not read $INST_SUDOERS"
+}
+
+# foreign_grants <old file> -- rc 0 when the replaced grants file was not this installer's, or was
+# written for another account: its lines are then not the three optional blocks dropped_grants knows.
+foreign_grants() {
+    local old="$1"
+    [[ -r "$old" ]] || return 1
+    [[ "$(head -n 1 "$old")" == "$INST_SUDOERS_HEADER" ]] || return 0
+    grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$old" | awk -v u="$INST_USER" '$1 != u {f=1} END {exit f ? 0 : 1}'
+}
+
+# lost_rules <old file> <new file> -- say HOW MANY rule lines of the replaced file the new one does
+# not have, and where they are kept. Only the count: an earlier file may hold rules nobody should
+# see echoed back (or copied into a log).
+lost_rules() {
+    local old="$1" new="$2" n
+    n="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$old" | grep -cvxF -f "$new" || true)"
+    (( n > 0 )) || return 0
+    say "  note: the earlier $INST_SUDOERS had $n rule line(s) that the new one does not have; they are kept in $BACKUP_REAL"
+}
+
+# dropped_grants <old file> <new file> -- name each optional block the earlier file had and this
+# run leaves out: the options are not remembered.
+dropped_grants() {
+    local old="$1" new="$2" label how
+    [[ -r "$old" ]] && [[ "$(head -n 1 "$old")" == "$INST_SUDOERS_HEADER" ]] || return 0
+    for label in "P4 power control only" "OVS power control only" "link-fault API only"; do
+        grep -qxF "# $label" "$old" || continue
+        grep -qxF "# $label" "$new" && continue
+        case "$label" in
+            P4*)  how="it comes back when the bmv2 binary is an executable and --no-p4-power is not given" ;;
+            OVS*) how="--ovs-power keeps it" ;;
+            *)    how="--link-faults keeps it" ;;
+        esac
+        say "  dropped: the '$label' grant the earlier file had; $how (options are not remembered)"
+    done
+    return 0
+}
+
+# --- the three modes ----------------------------------------------------------------------------
+resolve_progs() {
+    resolve_prog PROG_OVS ovs-vsctl /usr/bin/ovs-vsctl
+    if [[ "$OVS_POWER" == yes ]]; then resolve_prog PROG_IFC ifconfig /usr/sbin/ifconfig; fi
+    if [[ "$LINK_FAULTS" == yes ]]; then resolve_prog PROG_TC tc /usr/sbin/tc; fi
+    return 0
+}
+
+if [[ "$MODE" == print ]]; then
+    resolve_user; decide_p4; resolve_progs; helper_paths_ok
+    for n in "${PROG_NOTES[@]}"; do printf '%s\n' "$n" >&2; done
+    sudoers_block; exit 0
+fi
+
+need_root
+
+if [[ "$MODE" == uninstall ]]; then
+    s="$(dest "$INST_SUDOERS")"
+    if [[ -e "$s" ]] && [[ "$(head -n 1 "$s")" != "$INST_SUDOERS_HEADER" ]]; then
+        die "refusing to remove $INST_SUDOERS: this installer did not write it (its first line is not the installer's), so nothing was removed. Remove it yourself with: sudo rm $INST_SUDOERS"
+    fi
+    must_be_regular "$INST_SUDOERS" "$INST_POWER" "$INST_HELPER" "$INST_CONF"
+    say "ndtwin-lab-install: uninstalling${INST_ROOT:+ under $INST_ROOT (NDTWIN_LAB_INSTALL_ROOT)}"
+    for f in "$INST_SUDOERS" "$INST_POWER" "$INST_HELPER"; do
+        if [[ -e "$(dest "$f")" || -L "$(dest "$f")" ]]; then rm -f "$(dest "$f")"; printf '  %-34s removed\n' "$f"
+        else printf '  %-34s absent\n' "$f"; fi
+    done
+    c="$(dest "$INST_CONF")"
+    if [[ ! -e "$c" && ! -L "$c" ]]; then
+        printf '  %-34s absent\n' "$INST_CONF"
+    elif [[ "$PURGE" == no ]]; then
+        printf '  %-34s kept (--purge removes it, when this installer wrote it)\n' "$INST_CONF"
+    elif [[ -f "$c" && ! -L "$c" && "$(head -n 1 "$c")" == "$INST_CONF_HEADER" ]]; then
+        rm -f "$c"; printf '  %-34s removed\n' "$INST_CONF"
+    else
+        printf '  %-34s kept: this installer did not write it (its first line is not the installer'"'"'s)\n' "$INST_CONF"
+    fi
+    # The earlier files are the user's; an uninstall never takes them.
+    for f in "$(dest "$INST_SUDOERS")".keep.* "$(dest "$INST_CONF")".keep.*; do
+        # Only names this installer's own naming makes are its files; any other name is left as it is.
+        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then printf '  %-34s kept (never removed)\n' "${f#"$INST_ROOT"}"
+        elif [[ -e "$f" || -L "$f" ]]; then printf '  %-34s left as it is\n' "${f#"$INST_ROOT"}"; fi
+    done
+    say "ndtwin-lab-install: done"
+    exit 0
+fi
+
+resolve_user
+command -v visudo >/dev/null 2>&1 || die "visudo was not found on the PATH sudo gives the installer, so the grants cannot be checked; nothing was written. Install the sudo package, which provides visudo, then run this again"
+decide_p4
+[[ "$P4_INCLUDED" == no || -f "$INST_POWER_SRC" ]] || die "no $INST_POWER_SRC in this checkout; nothing was written"
+old_values
+decide_conf
+resolve_progs
+helper_paths_ok
+# Every path this run writes is a regular file or absent, and a file it replaces can be read (so a
+# copy of it can be kept).
+must_be_regular "$INST_HELPER" "$INST_CONF" "$INST_SUDOERS"
+[[ "$P4_INCLUDED" == no ]] || must_be_regular "$INST_POWER"
+for f in "$INST_CONF" "$INST_SUDOERS"; do
+    if [[ -f "$(dest "$f")" && ! -r "$(dest "$f")" ]]; then die "cannot read $f; nothing was written. Make it readable by the account that runs this, or move it away, then run this again"; fi
+done
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"; rm -f "${TEMPS[@]}"' EXIT
+conf_text > "$WORK/conf"
+sudoers_block > "$WORK/sudoers"
+# The candidate config must be one the helper accepts, before anything is written.
+if ! ( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1 ); then
+    reason="$( clear_keys; lab_config_parse "$WORK/conf" >/dev/null 2>&1; printf '%s' "$LAB_CONF_ERROR" )"
+    die "the helper would refuse this config file, so nothing was written: ${reason//$WORK\/conf/the new $INST_CONF}"
+fi
+
+# A configuration that is already broken is not this run's to repair, and a rollback after the
+# rename would blame the install for it: refuse first.
+if ! out="$(visudo -c 2>&1)"; then
+    die "visudo -c reports that the sudo configuration is already broken, before this run changed anything; nothing was written. Fix what it names first:
+$out"
+fi
+
+say "ndtwin-lab-install: for user $INST_USER, from $INST_CHECKOUT${INST_ROOT:+ (written under $INST_ROOT: NDTWIN_LAB_INSTALL_ROOT)}"
+say "  P4 power control: $P4_WHY"
+for n in "${PROG_NOTES[@]}"; do say "  $n"; done
+
+put "$INST_HELPER_SRC" "$INST_HELPER" 755 no
+printf '  %-34s %s  sha256 %.8s\n' "$INST_HELPER" "$PUT" "$(sha256sum "$INST_HELPER_SRC")"
+if [[ "$P4_INCLUDED" == yes ]]; then
+    put "$INST_POWER_SRC" "$INST_POWER" 755 no
+    printf '  %-34s %s  sha256 %.8s\n' "$INST_POWER" "$PUT" "$(sha256sum "$INST_POWER_SRC")"
+elif [[ -e "$(dest "$INST_POWER")" ]]; then
+    printf '  %-34s %s\n' "$INST_POWER" "left as it is; the new grants do not name it"
+fi
+
+put "$WORK/conf" "$INST_CONF" 644 yes
+printf '  %-34s %s\n' "$INST_CONF" "$PUT"
+[[ -z "$OLD_NOTE" ]] || say "    note: $OLD_NOTE"
+for k in "${INST_KEYS[@]}"; do
+    if [[ -n "${VAL[$k]}" ]]; then printf '    %s=%s  (%s)\n' "$k" "${VAL[$k]}" "${FROM[$k]}"
+    else
+        case "$k" in
+            NTG_PY)     printf '    NTG_PY not set: no topology starts without it; give --ntg-py <python>\n' ;;
+            NTG_DIR)    printf '    NTG_DIR not set: the P4 topology does not start without it; give --ntg-dir <dir>\n' ;;
+            ENERGY_DIR) printf '    ENERGY_DIR not set: energy-start refuses; give --energy-dir <dir> to use it\n' ;;
+            SIM_DIR)    printf '    SIM_DIR not set: sim-start refuses; give --sim-dir <dir> to use it\n' ;;
+        esac
+    fi
+done
+[[ -z "${VAL[NTG_PY]}" || -x "${VAL[NTG_PY]}" ]] || say "    warning: NTG_PY=${VAL[NTG_PY]} is not an executable"
+[[ -z "${VAL[NTG_DIR]}" || -f "${VAL[NTG_DIR]}/network_traffic_generator.py" ]] ||
+    say "    warning: NTG_DIR=${VAL[NTG_DIR]} is not a Network-Traffic-Generator checkout; topo-start will refuse it"
+
+[[ ! -f "$(dest "$INST_SUDOERS")" ]] || cp "$(dest "$INST_SUDOERS")" "$WORK/sudoers.before" 2>/dev/null || true
+put "$WORK/sudoers" "$INST_SUDOERS" 440 yes visudo_file
+if [[ "$PUT" == unchanged ]]; then
+    printf '  %-34s %s\n' "$INST_SUDOERS" "unchanged"
+else
+    visudo_whole
+    printf '  %-34s %s, visudo: parsed OK\n' "$INST_SUDOERS" "$PUT"
+fi
+sed -n '2,$p' "$WORK/sudoers" | sed 's/^/    /'
+if [[ "$PUT" != unchanged ]] && foreign_grants "$WORK/sudoers.before"; then
+    lost_rules "$WORK/sudoers.before" "$WORK/sudoers"
+else
+    dropped_grants "$WORK/sudoers.before" "$WORK/sudoers"
+fi
+includes_dir
+say "ndtwin-lab-install: done. Check it with 'sudo ndtwin-lab config' and, as $INST_USER, 'ndt status' (its sudo grants row)"

@@ -167,9 +167,10 @@ m=$(mutant m8 "$NDT" \
 report "M8: ndt's copy of the parser does not know NTG_DIR" "$m" \
        "🔴 ndt reads KERNEL_DIR out of a config that has NTG_DIR in it"
 
-# The default moves: a machine with no config file no longer runs what it ran before.
+# The default moves: a machine with no config file runs a built-in NTG checkout again, and ndt's
+# copy no longer matches. [Co-developed with claude code -- Adam]
 m=$(mutant m9 "$LAB" \
-    'LAB_DEFAULT_NTG_DIR=/home/adam/Network-Traffic-Generator' \
+    'LAB_DEFAULT_NTG_DIR=' \
     'LAB_DEFAULT_NTG_DIR=/opt/Network-Traffic-Generator')
 report "M9: the helper's built-in default moves away from ndt's" "$m" \
        "the built-in default is the checkout ndt carries too"

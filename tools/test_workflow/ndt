@@ -1633,10 +1633,10 @@ lab_call_verdict() {
 # this. NTG_DIR's value IS copied: `ndt ntg` edits that checkout's NTG config, and it has
 # to be the checkout the P4 bridge imports NTG from (see lab_ntg_dir).
 LAB_CONF=/etc/ndtwin-lab.conf
-LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel
+LAB_DEFAULT_KERNEL_DIR=
 # [Co-developed with claude code -- Adam]
 # The helper's LAB_DEFAULT_NTG_DIR, pinned against its source by tests/shell/test_ndt_ntg_mode.sh.
-LAB_DEFAULT_NTG_DIR=/home/adam/Network-Traffic-Generator
+LAB_DEFAULT_NTG_DIR=
 
 # lab_conf_path_trusted <path> -- root-owned and not group- or other-writable.
 #
@@ -1732,6 +1732,13 @@ lab_kernel_dir() {
         # you configured" is the failure to avoid.
         LAB_KERNEL_DIR_SOURCE="built-in default ($LAB_CONF was REFUSED)"
     fi
+    # [Co-developed with claude code -- Adam] The helper has no built-in tree (2026-12-14), so with
+    # an empty default the answer is "not set", never "built-in default" beside an empty path.
+    # A refused file comes first: its reason, not a missing line, is what to fix.
+    if [[ -z "$LAB_DEFAULT_KERNEL_DIR" ]]; then
+        LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"
+        [[ "$LAB_KERNEL_DIR_SOURCE" != *REFUSED* ]] || LAB_KERNEL_DIR_SOURCE="${LAB_KERNEL_DIR_SOURCE%)}: 'sudo ndtwin-lab config' says why)"
+    fi
     printf '%s' "$LAB_DEFAULT_KERNEL_DIR"
 }
 
@@ -1769,6 +1776,11 @@ lab_ntg_dir() {
             LAB_NTG_DIR_SOURCE="built-in default ($LAB_CONF was REFUSED)"
         fi
     fi
+    # [Co-developed with claude code -- Adam] As lab_kernel_dir: no built-in NTG_DIR, so "not set".
+    if [[ -z "$LAB_DEFAULT_NTG_DIR" ]]; then
+        LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"
+        [[ "$LAB_NTG_DIR_SOURCE" != *REFUSED* ]] || LAB_NTG_DIR_SOURCE="${LAB_NTG_DIR_SOURCE%)}: 'sudo ndtwin-lab config' says why)"
+    fi
     printf '%s' "$LAB_DEFAULT_NTG_DIR"
 }
 
@@ -1776,8 +1788,8 @@ lab_ntg_dir() {
 #
 # [Co-developed with claude code -- Adam]
 # Measured 2026-09-10. `ndt` derives $REPO from its own location; $LAB is a
-# root-owned COPY whose KERNEL_DIR is a BUILT-IN CONSTANT (ndtwin-lab:98) and is deliberately
-# not readable from the environment -- root executes the bridge script, so letting the caller
+# root-owned COPY whose KERNEL_DIR comes from its root-only config file (no built-in value since
+# 2026-12-14) and is deliberately not readable from the environment -- root executes the bridge script, so letting the caller
 # choose the tree is the escalation that helper's header refuses to allow. Run `ndt` from a
 # worktree and the two are DIFFERENT TREES, and one `ndt up` then builds one stack out of two
 # checkouts: the fabric (ntg_bmv2_topo.py, testbed_topo.py, setting/*.json, the compiled
@@ -1814,6 +1826,14 @@ guard_lab_acts_in_this_tree() {
     lab="${both%%$'\t'*}"; src="${both#*$'\t'}"
     lab="$(realpath "$lab" 2>/dev/null || printf '%s' "$lab")"
     [[ "$repo" == "$lab" ]] && return 0
+    # [Co-developed with claude code -- Adam] No tree at all (no config file, or one that does not
+    # set KERNEL_DIR, and no built-in tree since 2026-12-14): there is no second path to print.
+    if [[ -z "$lab" ]]; then
+        err "refusing to build: 'sudo $LAB' has no kernel tree to act in."
+        err "  $src"
+        err "  Set KERNEL_DIR=$repo in $LAB_CONF, or from $repo run:  sudo tools/test_workflow/ndtwin-lab-install  (user guide 3.1); then check it with:  sudo ndtwin-lab config"
+        return 1
+    fi
 
     err "refusing to build: 'sudo $LAB' does not act in this checkout."
     err "  kernel + proxy would come from  $repo  (host_count_override $(host_count_in "$repo"))"
@@ -1827,13 +1847,11 @@ guard_lab_acts_in_this_tree() {
     err "   128, ovs-topo-4host 4 -- so those two numbers name the two trees, not what OVS builds.)"
     err "  and that second path comes from: $src"
     err "  fabric would come from $lab, kernel/proxy from $repo; run ndt from $lab or point the lab at $repo"
-    err "  KERNEL_DIR is a built-in constant in the installed helper and is NOT read from the"
-    err "  environment (ndtwin-lab's header says why: root runs the bridge script). The"
-    err "  supported way to move it is the install-time config file, and it is root's"
-    err "  decision, not this script's -- ndtwin-lab's own header gives the command:"
-    err "    sudo install -o root -g root -m 644 /dev/stdin $LAB_CONF <<'EOF'"
-    err "    KERNEL_DIR=$repo"
-    err "    EOF"
+    err "  KERNEL_DIR comes from the installed helper's config file and is NOT read from the"
+    err "  environment (ndtwin-lab's header says why: root runs the bridge script). Moving it is"
+    err "  root's decision: change the KERNEL_DIR= line of $LAB_CONF, as root, and keep its"
+    err "  other lines (user guide 3.3)."
+    err "  Or, from $repo:  sudo tools/test_workflow/ndtwin-lab-install  (it keeps the other keys of a file it can read and trust)."
     err "  It names ONE tree, so two worktrees cannot both be live at the same time."
     err "  Refused before anything is built: on 09-10 this ran a whole fabric, proxy, kernel"
     err "  and 16256-path convergence first, and then said only that the host count differed."
@@ -3426,10 +3444,24 @@ expected_shortfall() {
     esac
 }
 
-# check_rate_lines <rate-token> <plane> -- what `ndt check` says about the rate, as lines.
-# No I/O, so tests/shell/test_ndt_check_sample_rate.sh can drive every branch with no fabric.
+# check_rate_lines <rate-token> <plane> [<pipeline-kind>] -- what `ndt check` says about the rate,
+# as lines. No I/O, so tests/shell/test_ndt_check_sample_rate.sh can drive every branch with no fabric.
+#
+# [Co-developed with claude code -- Adam]
+# <pipeline-kind> is app_pipeline_kind's word, and `foreign:` is the test `status_rate_rows` uses
+# for `n/a (package pipeline)`. Under it the rate and the source row come from the build of
+# ndtwin_switch.json, which the switches of that fabric did not load, and the calibration below was
+# measured on an OVS fabric (2026-09-06), not with that fabric's pipeline: the rate line reads what
+# `status` reads there, and one line says the expectation is not applied. Only the printing changes:
+# the ratio, the verdict and the exit code are computed before this is called.
 check_rate_lines() {
-    local rate="$1" plane="$2" ref mean pct n
+    local rate="$1" plane="$2" kind="${3:-none}" ref mean pct n
+    case "$kind" in
+        foreign:*)
+            printf '  sample rate          %s\n' "n/a (package pipeline)"
+            printf '      package pipeline: the calibration expectation was not measured with this fabric'\''s pipeline and is not applied here\n'
+            return 0 ;;
+    esac
     printf '  sample rate          %s\n' "$(rate_label "$rate")"
     printf '      source           %s\n' "$(rate_source "$plane")"
     if ref="$(expected_shortfall "$rate")"; then
@@ -9947,9 +9979,12 @@ cmd_status() {
     # without ovs-vsctl `ndt up p4` stops with "cannot tell" (unless it reuses a P4 fabric) and the plane
     # can read unknown; without the helper's grant the forwarding check says it was NOT tested. The table
     # decides which grants matter; this loop only reports them. [Co-developed with claude code -- Adam]
+    # The rows are printed when all are granted too: the helper's row says what that grant amounts to,
+    # and a line the report adds for a wider grant than ndt needs is yellow and not a --check problem.
     local sudo_report; sudo_report="$(ndt_sudo_report)"; local src=$?
     case $src in
-        0) printf '  %-14s %s\n' "sudo grants" "all $(ndt_sudo_rows all | wc -l) granted" ;;
+        0) printf '  %-14s %s\n' "sudo grants" "all $(ndt_sudo_rows all | wc -l) granted"
+           [[ -n "$sudo_report" ]] && printf '%s\n' "$sudo_report" | sed 's/^/                 /' ;;
         1) printf '  %-14s %s\n' "sudo grants" "${R}refused -- readings below them are not measurements${N}"
            printf '%s\n' "$sudo_report" | sed 's/^/                 /'
            problems+=("a sudo grant ndt needs is refused; see the sudo grants block above") ;;
@@ -10570,7 +10605,7 @@ PY
     # and what was measured for the ratio at that rate -- printed in the same breath, because
     # `ok` spans 0.5-1.5 and 0.65 printed `ok` while the twin was a quarter low.
     # [Co-developed with claude code -- Adam]
-    check_rate_lines "$crate" "$cplane"
+    check_rate_lines "$crate" "$cplane" "$hpipe"
 
     echo
     info 'CPU: /ndt/get_cpu_utilization answers -1 (not measured) for every switch in MININET mode.'
@@ -15641,6 +15676,7 @@ cmd_ntg() {
     if [[ -z "$ntg_dir" ]]; then
         err "refusing: which NTG checkout the helper uses is not known here -- nothing was read or edited."
         err "  $src"
+        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF, or run:  sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then check it with:  sudo ndtwin-lab config"
         return 1
     fi
     ntg_config probe "$ntg_dir"
@@ -16997,6 +17033,12 @@ usage: ndt <command>
                   healthy fabric (the lines under the ratio name the rate in force
                   and, where it was measured, the shortfall to expect at it) and a
                   red on that side would fire on the EXPECTED reading.
+                  On a fabric brought up from an app package that runs its own
+                  pipeline on at least one switch ('package pipeline' in 'ndt
+                  status') the sample rate line reads n/a (package pipeline),
+                  and one line under it says the calibration expectation was
+                  not measured with this fabric's pipeline and is not applied
+                  there. Not yet verified on a live fabric.
                   🔴 rc 0 ALSO MEANS "nothing was compared". With
                   under 1 Mbit/s of ground truth crossing the fabric this command
                   prints no ratio and no verdict at all -- it says so -- and exits

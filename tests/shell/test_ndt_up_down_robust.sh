@@ -671,7 +671,11 @@ has   "  the lab's tree, with ITS host count"              "$FIX/other-tree  (ho
 has   "  and where that second path came from"             "built-in default" "$OUT"
 has   "🔴 the sentence that says which half comes from where, and both ways out" \
       "fabric would come from $FIX/other-tree, kernel/proxy from $FIX; run ndt from $FIX/other-tree or point the lab at $FIX" "$OUT"
-has   "  and how root would move the lab's tree"           "sudo install -o root -g root -m 644 /dev/stdin $FIX/etc/ndtwin-lab.conf" "$OUT"
+# [Co-developed with claude code -- Adam] Moving the tree keeps the config's other lines: a one-line
+# install over the file would drop every other key, and none has a built-in value since 2026-12-14.
+has   "  and how root would move the lab's tree"           "change the KERNEL_DIR= line of $FIX/etc/ndtwin-lab.conf, as root, and keep its" "$OUT"
+has   "  keeping the config's other lines"                 "other lines (user guide 3.3)." "$OUT"
+hasnt "  and no command that overwrites the config file"   "/dev/stdin" "$OUT"
 SUDO="$(cat "$FIX/sudo.log")"; STACKLOG="$(cat "$FIX/stack.log")"
 check "🔴 nothing on the machine was touched"              ""   "$SUDO"
 check "  no fabric was started"                            ""   "$STACKLOG"

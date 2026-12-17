@@ -113,7 +113,9 @@ def facts_flow_data(d):
     return {
         "flows_detected": _cat(len(d)),
         # [Co-developed with claude code -- Adam] The computed path when the record has one: `path`
-        # can be the sampled links, which are there even when the flow tables are not.
+        # can be the sampled links, which are there even when the flow tables are not. Also false
+        # when a flow's route runs through a switch that is powered off or a link known to be
+        # down: the kernel leaves that computed path empty.
         "all_paths_populated": all(
             f["computed_path"] if "computed_path" in f else f.get("path") for f in d) if d else False,
         "any_rate_nonzero": any(

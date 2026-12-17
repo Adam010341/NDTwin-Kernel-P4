@@ -146,7 +146,7 @@ report "N3: the missing-file error does not say where NTG_DIR came from" "$m" \
 
 # The copy drifts from the helper -- the one failure a copied rule is guaranteed to have.
 m=$(mutant n4 "$NDT" \
-    'LAB_DEFAULT_NTG_DIR=/home/adam/Network-Traffic-Generator' \
+    'LAB_DEFAULT_NTG_DIR=' \
     'LAB_DEFAULT_NTG_DIR=/opt/NTG')
 report "N4: ndt's default NTG_DIR drifts from the helper's" "$m" \
        "🔴 ndt's default NTG_DIR is the helper's default"
@@ -497,6 +497,38 @@ m=$(mutant n8 "$NDT" \
     '# lab_ntg_dir -- the NTG checkout `sudo ndtwin-lab` hands the P4 bridge. Sets LAB_NTG_DIR_SOURCE.' \
     '# lab_ntg_dir -- the NTG checkout `sudo ndtwin-lab` hands the P4 bridge (x). Sets LAB_NTG_DIR_SOURCE.')
 control "N8: a comment-only edit" "$m"
+
+# [Co-developed with claude code -- Adam] A refused config: ndt ntg points at its reason first.
+m=$(mutant n63 "$NDT" \
+    '        [[ "$LAB_NTG_DIR_SOURCE" != *REFUSED* ]] || LAB_NTG_DIR_SOURCE="${LAB_NTG_DIR_SOURCE%)}: '"'"'sudo ndtwin-lab config'"'"' says why)"' \
+    '        :')
+report "N63: a refused config does not point at its reason" "$m" \
+       "🔴 a refused config: ndt ntg says 'sudo ndtwin-lab config' says why"
+
+# [Co-developed with claude code -- Adam] No built-in NTG_DIR (2026-12-14): "not set" and how to set it.
+m=$(mutant n60 "$NDT" \
+    '        LAB_NTG_DIR_SOURCE="NTG_DIR not set ${LAB_NTG_DIR_SOURCE#built-in default }"' \
+    '        :')
+report "N60: an empty NTG_DIR default is still called the built-in default" "$m" \
+       "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set"
+
+m=$(mutant n61 "$NDT" \
+    '        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF, or run:  sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then check it with:  sudo ndtwin-lab config"' \
+    '        :')
+report "N61: ndt ntg does not say how to set NTG_DIR" "$m" \
+       "  and says how to set it"
+
+m=$(mutant n62 "$NDT" \
+    'or run:  sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then' \
+    '(user guide section 3.3); then')
+report "N62: ndt ntg does not name the installer option" "$m" \
+       "  and names the installer option that sets it"
+
+m=$(mutant n64 "$NDT" \
+    '  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then' \
+    '  (user guide 3.1); then')
+report "N64: ndt ntg does not say the grant options are not remembered" "$m" \
+       "  and says the installer's grant options are not remembered"
 
 echo
 NOW_NDT=$(sha256sum "$NDT" "$MOD" "$BRIDGE" | cut -d' ' -f1 | tr '\n' ' ')

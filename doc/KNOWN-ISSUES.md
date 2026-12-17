@@ -86,7 +86,7 @@ loses the abort message the same way.
 
 **When.** The bridge process dies before the fabric is up (a missing module, a bad package).
 
-**Why.** The helper starts the bridge in a detached tmux session (`tools/test_workflow/ndtwin-lab:584`)
+**Why.** The helper starts the bridge in a detached tmux session (`p4_topo_start` in `tools/test_workflow/ndtwin-lab`)
 without `remain-on-exit`, and tmux removes the session when the bridge exits. `ndt` notices the missing
 session at two checks in a row and prints the `look at the pane` line, and then the log tail
 (`up_p4` in `tools/test_workflow/ndt`, the wait loop after `topo-start`).

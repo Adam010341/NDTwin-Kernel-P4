@@ -87,14 +87,15 @@ FAKETREE="$TMPROOT/kernel"; mkdir -p "$FAKETREE/p4_proxy/mininet"
 : > "$FAKETREE/p4_proxy/mininet/ntg_bmv2_topo.py"
 FAKENTG="$TMPROOT/ntg checkout"; mkdir -p "$FAKENTG"; : > "$FAKENTG/network_traffic_generator.py"
 
-# The helper's built-in default (LAB_DEFAULT_NTG_DIR in tools/test_workflow/ndtwin-lab) is the
-# checkout a machine with no config file has always run. ndt carries its own copy of it, so a
-# default that moved in the helper alone shows as a difference between the two. (The value itself
-# is pinned in test_ndt_ntg_mode.sh.)
-NDT_DEFAULT_NTG_DIR="$(sed -n 's/^LAB_DEFAULT_NTG_DIR=//p' "$NDT" | head -1)"
+# The helper's built-in default (LAB_DEFAULT_NTG_DIR in tools/test_workflow/ndtwin-lab) is what a
+# machine with no config file runs: since 2026-12-14 nothing (empty). ndt carries its own copy of
+# it, so a default that moved in the helper alone shows as a difference between the two. (The
+# value itself is pinned in test_ndt_ntg_mode.sh.) [Co-developed with claude code -- Adam]
+NDT_DEFAULT_NTG_DIR="$(grep -m1 '^LAB_DEFAULT_NTG_DIR=' "$NDT" | sed 's/^LAB_DEFAULT_NTG_DIR=//' || true)"
+check "ndt carries a copy of the built-in default" 1 "$(grep -c '^LAB_DEFAULT_NTG_DIR=' "$NDT" || true)"
 check "the built-in default is the checkout ndt carries too" \
-      "${NDT_DEFAULT_NTG_DIR:-<no LAB_DEFAULT_NTG_DIR in ndt>}" \
-      "${LAB_DEFAULT_NTG_DIR:-<no LAB_DEFAULT_NTG_DIR>}"
+      "$NDT_DEFAULT_NTG_DIR" \
+      "${LAB_DEFAULT_NTG_DIR-<no LAB_DEFAULT_NTG_DIR>}"
 
 # [Co-developed with claude code -- Adam]
 # The bridge's own fallback (a bridge started by hand) is asked of the bridge: its module-level
@@ -150,7 +151,7 @@ check "a relative NTG_DIR is refused like any other path" 1 "$relrc"
 after="$( NTG_DIR=/nonexistent/NDT-TEST-FIXTURE/half-applied
           lab_config_load "$good" >/dev/null 2>&1
           printf '%s' "$NTG_DIR" )"
-check "🔴 a refused config file leaves NTG_DIR at the default" "${LAB_DEFAULT_NTG_DIR:-<no LAB_DEFAULT_NTG_DIR>}" "$after"
+check "🔴 a refused config file leaves NTG_DIR at the default" "${LAB_DEFAULT_NTG_DIR-<no LAB_DEFAULT_NTG_DIR>}" "$after"
 
 # --- section 2: the recorder ---------------------------------------------------------------
 REC="$TMPROOT/rec-tmux"
@@ -180,6 +181,9 @@ TMUX="$REC"
 KERNEL_DIR="$REPO"
 BRIDGE="$KERNEL_DIR/p4_proxy/mininet/ntg_bmv2_topo.py"
 NTG_DIR="$FAKENTG"
+# [Co-developed with claude code -- Adam] Set here: the helper has no built-in NTG_PY, and an
+# unset one is refused before anything is launched (test_ndtwin_lab_config.sh, section 4).
+NTG_PY=/nonexistent/NDT-TEST-FIXTURE/ntg-python
 
 echo "what topo-start hands root"
 check "ndtwin-lab defines p4_topo_start" defined \

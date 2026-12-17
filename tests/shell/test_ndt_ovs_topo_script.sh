@@ -68,6 +68,17 @@ if [[ ! -f "$KERNEL_DIR/p4_proxy/mininet/ntg_bmv2_topo.py" ]]; then
     echo "           on this machine; the launch sections use this checkout ($REPO) instead"
     KERNEL_DIR="$REPO"
 fi
+# [Co-developed with claude code -- Adam] (2026-12-14) The same for the interpreter: the helper has
+# no built-in NTG_PY, and ovs_topo_start refuses an unset one before it launches anything
+# (test_ndtwin_lab_config.sh, section 4). Only the argv is recorded here, so any path will do.
+# [Co-developed with claude code -- Adam] (2026-12-17) Remember that it was a fixture: section 5 needs
+# to know whether a real interpreter was configured.
+NTG_PY_IS_FIXTURE=no
+if [[ -z "$NTG_PY" ]]; then
+    NTG_PY_IS_FIXTURE=yes
+    echo "  note     ndtwin-lab's NTG_PY is not set on this machine; the launch sections name a fixture path"
+    NTG_PY=/nonexistent/NDT-TEST-FIXTURE/ntg-python
+fi
 
 # The seam itself is the first check, and it is a check rather than a bail-out because its
 # absence IS the defect: with the launch written inline in the root-only dispatch, nothing short
@@ -247,17 +258,23 @@ check "  and it is gone once reaped"               0 "$(sweep_count "$(ovs_topo_
 # check cannot mean anything. It is not silently skipped -- a machine that HAS mininet runs it.
 echo "the file it launches is one that interpreter can run"
 
-PY_UNDER_TEST=""
+# [Co-developed with claude code -- Adam] (2026-12-17) With no NTG_PY configured, the system python3
+# is the stand-in, and it must not see the system's dist-packages by itself: with `-S` (no site
+# import) the only way to find mininet is the file's own two `sys.path.append` lines, which is what
+# NTG_PY's venv gave this check on main. Without it the stand-in imports mininet anyway and a file
+# that lost its bootstrap still passes. A configured NTG_PY is used as it is.
+PY_UNDER_TEST=""; PY_UNDER_TEST_FLAG=""
+[[ "$NTG_PY_IS_FIXTURE" == yes ]] && PY_UNDER_TEST_FLAG="-S"
 for cand in "$NTG_PY" /usr/bin/python3 python3; do
     command -v "$cand" >/dev/null 2>&1 || continue
-    if "$cand" -c "import sys; sys.path.append('/usr/lib/python3/dist-packages'); import mininet" >/dev/null 2>&1; then
+    if "$cand" $PY_UNDER_TEST_FLAG -c "import sys; sys.path.append('/usr/lib/python3/dist-packages'); import mininet" >/dev/null 2>&1; then
         PY_UNDER_TEST="$cand"; break
     fi
 done
 if [[ -z "$PY_UNDER_TEST" ]]; then
     echo "  n/a      no interpreter on this machine can import mininet at all -- 2 checks not run"
 else
-    imp_rc="$("$PY_UNDER_TEST" - "$REPO/testbed_topo.py" <<'PY' >/dev/null 2>&1; echo $?
+    imp_rc="$("$PY_UNDER_TEST" $PY_UNDER_TEST_FLAG - "$REPO/testbed_topo.py" <<'PY' >/dev/null 2>&1; echo $?
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("topo_under_test", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
@@ -268,7 +285,7 @@ PY
 
     # ...and it is the file the FIXED-ISSUES G-10 fix changed: the banner is derived, and says NOT MEASURED for
     # the two claims nothing in it tests. NTG's copy has neither symbol.
-    banner="$("$PY_UNDER_TEST" - "$REPO/testbed_topo.py" 2>/dev/null <<'PY'
+    banner="$("$PY_UNDER_TEST" $PY_UNDER_TEST_FLAG - "$REPO/testbed_topo.py" 2>/dev/null <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("topo_under_test", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)

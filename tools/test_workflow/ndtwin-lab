@@ -4,10 +4,11 @@
 #
 # [Co-developed with claude code -- Adam]
 #
-# Install (needs sudo, run once):
+# Install (needs sudo; again after you update the checkout), with its sudo grants and its config
+# file, from the checkout:
+#   sudo tools/test_workflow/ndtwin-lab-install
+# or by hand, as doc/2026-11-05_user-guide.md sections 3.1-3.3 describe:
 #   sudo install -o root -g root -m 755 tools/test_workflow/ndtwin-lab /usr/local/sbin/ndtwin-lab
-# then grant it to the account that runs ndt, as doc/2026-11-05_user-guide.md section 3.2
-# describes (it writes the sudoers file through visudo).
 #
 # Security shape: the script is root-owned, so a non-root write cannot change it (what it starts is
 # another matter, see below), and it takes fixed subcommands only, which replaces handing out
@@ -66,12 +67,11 @@ TMUX="tmux -L ndtwinlab"
 #   env var        the caller chooses, at call time            -> any user holding the grant
 #   config file    the machine's administrator chooses, once   -> only someone who is already root
 #
-# 🔑 Stated plainly so nobody reads more safety into this than it has: the DEFAULT KERNEL_DIR is
-#    /home/adam/Desktop/NDTwin-Kernel, which is adam-writable. Root has therefore been executing
-#    an adam-writable .py since this script was written. That is the status quo, not something
-#    introduced here, and this change does not add a new class of escalation -- it moves the
-#    CHOICE of tree behind a file only root can edit. Making the executed tree itself
-#    root-owned is a separate decision and is NOT made here.
+# 🔑 Stated plainly so nobody reads more safety into this than it has: the KERNEL_DIR a config
+#    file names is a checkout its user can write, so root executes a user-writable .py. That is
+#    the status quo, not something introduced here, and this change does not add a new class of
+#    escalation -- it moves the CHOICE of tree behind a file only root can edit. Making the
+#    executed tree itself root-owned is a separate decision and is NOT made here.
 #
 # The guards below exist because a config file that anyone could write would be exactly the env
 # override wearing a different hat:
@@ -85,32 +85,40 @@ TMUX="tmux -L ndtwinlab"
 #   * KERNEL_DIR must be absolute and must actually contain the bridge script, so a
 #     mis-typed path fails at load rather than at `topo-start`.
 #
-# 🔑 A missing config file changes which tree runs not at all. Every default below is the value
-#    this script had before G-7, so a machine with no /etc/ndtwin-lab.conf runs the same tree,
-#    interpreter and NTG checkout as before. One thing does differ (2026-10-27): where NTG_DIR
-#    is not an NTG checkout, topo-start now refuses at once instead of starting a pane that dies.
+# 🔑 There are no built-in paths (2026-12-14). The defaults below used to name the checkouts of
+#    one machine, which on any other machine was a tree that did not exist, run as root. Now a
+#    machine with no /etc/ndtwin-lab.conf has no tree, interpreter or app directory at all, and
+#    every verb that would use one refuses at once and names the key (lab_need). Where NTG_DIR
+#    is set but is not an NTG checkout, topo-start also refuses at once (2026-10-27).
 #
 # Install one with:
 #   sudo install -o root -g root -m 644 /dev/stdin /etc/ndtwin-lab.conf <<'EOF'
-#   KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel-worktree
-#   NTG_DIR=/home/adam/Network-Traffic-Generator
+#   KERNEL_DIR=/home/<user>/NDTwin-Kernel-P4
+#   NTG_PY=/home/<user>/ntg-venv/bin/python
+#   NTG_DIR=/home/<user>/Network-Traffic-Generator
 #   EOF
 # and check what took effect with `sudo ndtwin-lab config`.
 
 LAB_CONF=/etc/ndtwin-lab.conf
 
-# The pre-G-7 values, unchanged. These are what runs when there is no config file, and what a
-# REFUSED config file falls back to.
+# The built-in values: empty, so nothing is set. They are what is in force when there is no config
+# file, and what a REFUSED config file falls back to.
 #
 # Held in their own LAB_DEFAULT_* variables rather than only in the live ones, because the live
 # ones are what a config file overwrites: restoring "whatever they were when load started" is
 # only the same thing while load is called exactly once. It is called once today. A restore that
 # silently depends on that is the kind of assumption this repo keeps paying for, and the fix is
 # four more lines.
-LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel
-LAB_DEFAULT_NTG_PY=/home/adam/miniconda3/envs/ntg-env/bin/python
-LAB_DEFAULT_ENERGY_DIR=/home/adam/Energy-Saving-App
-LAB_DEFAULT_SIM_DIR=/home/adam/Simulation-Platform-Manager
+#
+# [Co-developed with claude code -- Adam]
+# Empty rather than removed: ndt keeps a copy of two of them (pinned against this file by
+# tests/shell/test_ndt_helper_apps_window.sh and test_ndt_ntg_mode.sh), and tests point them at
+# fixtures. The machine's real paths belong in the config file, which tools/test_workflow/
+# ndtwin-lab-install writes.
+LAB_DEFAULT_KERNEL_DIR=
+LAB_DEFAULT_NTG_PY=
+LAB_DEFAULT_ENERGY_DIR=
+LAB_DEFAULT_SIM_DIR=
 # [Co-developed with claude code -- Adam]
 # NTG_DIR is the Network-Traffic-Generator checkout the P4 bridge imports NTG's CLI from. It
 # used to be a literal inside ntg_bmv2_topo.py with an environment override, and the
@@ -118,14 +126,14 @@ LAB_DEFAULT_SIM_DIR=/home/adam/Simulation-Platform-Manager
 # root's tmux. On a machine where NTG lives anywhere else, `topo-start` started a pane that died
 # at once and `ndt up p4` waited three minutes to say "0/10 switches". So it is a key here, read
 # from the same root-only file as the other four, and handed to the bridge explicitly (see
-# p4_topo_start). The default is the value the bridge used to carry, so a machine with no config
-# file still points at the same NTG checkout -- and where that checkout is not there, topo-start
-# now refuses at once instead of starting a pane that dies.
+# p4_topo_start). Like the other four it has no built-in value (it used to carry the path the
+# bridge had); topo-start refuses at once, naming the key, while it is not set, and where it names
+# a directory that is not an NTG checkout, instead of starting a pane that dies.
 #
 # Not derived from NTG_PY: the interpreter is a conda env or a venv that lives wherever its
 # installer put it, usually outside the NTG checkout, so its path says nothing reliable about
 # where the checkout is.
-LAB_DEFAULT_NTG_DIR=/home/adam/Network-Traffic-Generator
+LAB_DEFAULT_NTG_DIR=
 
 KERNEL_DIR=$LAB_DEFAULT_KERNEL_DIR
 NTG_PY=$LAB_DEFAULT_NTG_PY
@@ -344,6 +352,44 @@ BRIDGE=$KERNEL_DIR/p4_proxy/mininet/ntg_bmv2_topo.py
 SIM_LOG=$KERNEL_DIR/.test_run/logs/app_sim.log
 
 die() { echo "ndtwin-lab: $*" >&2; exit 1; }
+
+# lab_need <verb> <KEY>... -- refuse <verb>, at once and naming each key, when any KEY is empty.
+#
+# [Co-developed with claude code -- Adam]
+# There are no built-in paths (see the KERNEL_DIR comment at the top), so an empty key means the
+# config file does not set it. Asked by every verb that starts something from one of these
+# paths, before tmux is asked to start anything: an empty KERNEL_DIR would otherwise
+# make the bridge "/p4_proxy/mininet/ntg_bmv2_topo.py", an empty ENERGY_DIR would start the app in
+# root's working directory, and an empty NTG_PY would hand tmux an empty program name.
+# lab_key_line <KEY> -- "<the config line that sets KEY>|<the installer option that writes it>".
+lab_key_line() {
+    case "$1" in
+        KERNEL_DIR) printf 'KERNEL_DIR=<the kernel checkout the lab runs>|run it from that checkout' ;;
+        NTG_PY)     printf 'NTG_PY=<the Python that runs the topology>|--ntg-py <path>' ;;
+        NTG_DIR)    printf 'NTG_DIR=<the Network-Traffic-Generator checkout>|--ntg-dir <dir>' ;;
+        ENERGY_DIR) printf 'ENERGY_DIR=<the directory with energy_saving_app>|--energy-dir <dir>' ;;
+        SIM_DIR)    printf 'SIM_DIR=<the directory with simulation_platform_manager>|--sim-dir <dir>' ;;
+        *)          printf '%s=<absolute path>|' "$1" ;;
+    esac
+}
+
+lab_need() {
+    local verb="$1" key kl is=is lines="" missing=()
+    shift
+    for key in "$@"; do
+        [[ -n "${!key}" ]] || missing+=("$key")
+    done
+    (( ${#missing[@]} == 0 )) && return 0
+    (( ${#missing[@]} > 1 )) && is=are
+    for key in "${missing[@]}"; do
+        kl="$(lab_key_line "$key")"
+        lines+="$(printf '    %-58s installer: %s' "${kl%%|*}" "${kl#*|}")"$'\n'
+    done
+    die "refusing $verb: ${missing[*]} $is not set (config in use: $LAB_CONF_SOURCE).
+  The helper has no built-in paths. Set each, as an absolute path, in $LAB_CONF as root, or have
+  the installer write it (from the kernel checkout: sudo tools/test_workflow/ndtwin-lab-install):
+${lines}  then check what took effect with:  sudo ndtwin-lab config"
+}
 
 # [Co-developed with claude code -- Adam]
 # Refuse a non-root invocation instead of answering it wrongly.
@@ -564,22 +610,23 @@ ntg_dir_usable() { [[ -d "$NTG_DIR" && -f "$NTG_DIR/network_traffic_generator.py
 # Nothing else could carry it: sudo's env_reset drops whatever the caller exported, the tmux
 # server's environment is whatever it was when root first started it, and this script does not
 # take paths from its caller anyway (the KERNEL_DIR comment at the top says why). The value is
-# the one the config file set, or the built-in default -- the administrator's choice, never the
-# caller's.
+# the one the config file set -- the administrator's choice, never the caller's. Unset, it is
+# refused by lab_need with the other two keys this launch uses.
 #
 # Refused HERE when NTG_DIR is not an NTG checkout, for the reason ovs_topo_start refuses a
 # missing topology: otherwise tmux's window exits at once, this verb still prints "started", and
 # `ndt up p4` waits 180 s to report "0/10 switches". Measured 2026-10-26 on a fresh VM whose NTG
-# checkout was not under /home/adam: rc 1 after 185.4 s, and the only line naming the cause was
-# in topo.log.
+# checkout was not where the built-in default of the time pointed: rc 1 after 185.4 s, and the
+# only line naming the cause was in topo.log.
 #
 # A function rather than inline in the dispatch so a non-root test can call it with a recording
 # $TMUX, exactly as tests/shell/test_ndt_ovs_topo_script.sh does for ovs_topo_start.
 p4_topo_start() {
+    lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR
     ntg_dir_usable || die "NTG_DIR=$NTG_DIR is not a Network-Traffic-Generator checkout
   (no network_traffic_generator.py there). The P4 bridge imports NTG's CLI from it.
-  It is the built-in default unless $LAB_CONF has an NTG_DIR= line (config in use: $LAB_CONF_SOURCE).
-  Set it to your NTG checkout with an NTG_DIR= line in $LAB_CONF, then check it with:
+  It comes from the NTG_DIR= line in $LAB_CONF (config in use: $LAB_CONF_SOURCE).
+  Point that line at your NTG checkout, then check it with:
     sudo ndtwin-lab config"
     $TMUX new-session -d -s topo -c "$KERNEL_DIR/p4_proxy/mininet" \
         /usr/bin/env "NTG_DIR=$NTG_DIR" PYTHONDONTWRITEBYTECODE=1 "$NTG_PY" "$BRIDGE"
@@ -593,8 +640,8 @@ p4_topo_start() {
 #
 # [Co-developed with claude code -- Adam]
 #
-# 2026-09-03: `ovs-topo-start` ran /home/adam/Network-Traffic-Generator/
-# testbed_topo.py -- a file in ANOTHER REPO -- while everything else in this project that names
+# 2026-09-03: `ovs-topo-start` ran Network-Traffic-Generator/testbed_topo.py from the NTG
+# checkout -- a file in ANOTHER REPO -- while everything else in this project that names
 # the 128-host OVS topology names THIS repo's copy: components.env:80 defines
 # OVS_TOPO_SCRIPT=$KERNEL_DIR/testbed_topo.py, and stack.sh:775 prints exactly that path for the
 # operator to run by hand. So the manual path and the `ndt up ovs` path ran two different files.
@@ -642,6 +689,7 @@ ovs_topo_pattern() { printf '%s/testbed_topo.py' "${KERNEL_DIR##*/}"; }
 # instantly, `ovs-topo-start` still prints "started", and the caller (`ndt up ovs`) then waits
 # 300 s for a fabric that was never going to appear. Refusing here names the file instead.
 ovs_topo_start() {
+    lab_need ovs-topo-start KERNEL_DIR NTG_PY
     local script; script="$(ovs_topo_script)"
     [[ -r "$script" ]] || die "no readable OVS topology at $script
   KERNEL_DIR is $KERNEL_DIR ($LAB_CONF_SOURCE).
@@ -2109,12 +2157,14 @@ case "${1:-}" in
         # Ryu must already be listening on 6653 -- the agent starts it unprivileged first, and
         # ports.sh's 6653/6633 rows are what say whether it is THIS round's Ryu.
         session_running topo && die "topo session already running (topo-stop first)"
+        lab_need ovs-topo-4host KERNEL_DIR NTG_PY
         $TMUX new-session -d -s topo -c "$KERNEL_DIR" \
             /usr/bin/env PYTHONDONTWRITEBYTECODE=1 "$NTG_PY" "$KERNEL_DIR/tools/test_workflow/ovs_4host_topo.py"
         echo "OVS 4-host topo session started (attach: sudo tmux -L ndtwinlab attach -t topo)"
         ;;
     energy-start)
         session_running energy && die "energy session already running"
+        lab_need energy-start ENERGY_DIR
         $TMUX new-session -d -s energy -c "$ENERGY_DIR" ./energy_saving_app
         echo "energy_saving_app started"
         ;;
@@ -2130,6 +2180,9 @@ case "${1:-}" in
         ;;
     sim-start)
         session_running sim && die "sim session already running"
+        # [Co-developed with claude code -- Adam] KERNEL_DIR too: sim's log goes under it, and an
+        # empty one would make root create /.test_run.
+        lab_need sim-start SIM_DIR KERNEL_DIR
         # [Co-developed with claude code -- Adam]
         # sim used to write ONLY to its tmux pane. On 2026-08-30, when the pane went,
         # sim's account of its own behaviour went with it -- there was no app_sim.log under
@@ -2178,14 +2231,18 @@ case "${1:-}" in
         # tree was used and nothing said so": fabric 128, model 4, every structural check green. A
         # verb that answers "which tree am I about to run" is the cheap half of that fix.
         printf 'config:     %s\n' "$LAB_CONF_SOURCE"
-        printf 'KERNEL_DIR: %s\n' "$KERNEL_DIR"
-        printf 'BRIDGE:     %s\n' "$BRIDGE"
-        printf 'NTG_PY:     %s\n' "$NTG_PY"
-        printf 'ENERGY_DIR: %s\n' "$ENERGY_DIR"
-        printf 'SIM_DIR:    %s\n' "$SIM_DIR"
+        # [Co-developed with claude code -- Adam] An empty key is said to be unset rather than
+        # printed as nothing: there is no built-in path behind it.
+        printf 'KERNEL_DIR: %s\n' "${KERNEL_DIR:-(not set)}"
+        if [[ -n "$KERNEL_DIR" ]]; then printf 'BRIDGE:     %s\n' "$BRIDGE"; else printf 'BRIDGE:     (not set)\n'; fi
+        printf 'NTG_PY:     %s\n' "${NTG_PY:-(not set)}"
+        printf 'ENERGY_DIR: %s\n' "${ENERGY_DIR:-(not set)}"
+        printf 'SIM_DIR:    %s\n' "${SIM_DIR:-(not set)}"
         # [Co-developed with claude code -- Adam] With the answer topo-start will give about it,
         # so "will the P4 bridge find NTG" is readable before anything is started.
-        if ntg_dir_usable; then
+        if [[ -z "$NTG_DIR" ]]; then
+            printf 'NTG_DIR:    (not set)\n'
+        elif ntg_dir_usable; then
             printf 'NTG_DIR:    %s\n' "$NTG_DIR"
         else
             printf 'NTG_DIR:    %s  (NOT an NTG checkout: topo-start will refuse)\n' "$NTG_DIR"
