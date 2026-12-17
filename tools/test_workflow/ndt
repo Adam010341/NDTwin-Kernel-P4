@@ -2073,9 +2073,13 @@ else:
 # new file in it. The topology script is launched through tmux under a fixed root environment
 # where no operator-set variable arrives, which is why it is a file and not an export.
 #
-# 🔴 `ndt down` DOES NOT CLEAR IT, and nothing relies on the file outliving a teardown: every
-# `ndt up p4` applies the word it resolved (telemetry_knob_apply, below), removing the file for
-# `auto`, so what a teardown leaves describes the last bring-up and the next one replaces it.
+# 🔴 IT GOES WITH THE FABRIC IT DESCRIBES. `ndt down`, and `ndt clean` run on its own, remove it
+# on the readings that clear .test_run/up.target -- none of the fabric left -- and keep it, said
+# so, while any of it is still there or those readings were not taken (telemetry_knob_settle,
+# below). Until 2026-12-14 a teardown left it, and `ndt status`, a P4 topology or proxy started by
+# hand, and a check of a restored lab against its starting state all read a word whose fabric was
+# gone. No bring-up relies on it either way: every `ndt up p4` applies the word it resolved
+# (telemetry_knob_apply, below), removing the file for `auto`.
 # [Co-developed with claude code -- Adam]
 TELEMETRY_WORDS="auto none cooperative link"
 # fresh|reused, set by up_p4's fabric step for the ready line; empty outside a bring-up.
@@ -2151,6 +2155,38 @@ telemetry_knob_apply() {
         info "telemetry    auto   (cleared $(short_repo_path "$f") -- an absent knob IS auto)"
     else
         info "telemetry    auto   ($(short_repo_path "$f") absent -- auto, then the package)"
+    fi
+    return 0
+}
+
+# telemetry_knob_settle <who looked> -- after a teardown's readings, the knob goes the way
+# .test_run/up.target goes: removed when they found none of the fabric (CLEAN_FABRIC_LEFT empty;
+# cmd_clean fills it, and leaves its refusal sentence in it when it measured nothing), kept and
+# said so otherwise. Silent when there is no file, so a teardown of a lab that never chose a
+# source says nothing about it.
+#
+# [Co-developed with claude code -- Adam]
+# 🔴 THE SAME READINGS, NOT A SECOND TEST OF "THE FABRIC IS GONE". `ndt down` decides up.target on
+# CLEAN_FABRIC_LEFT; a second predicate here could disagree with it about the same machine.
+# A file that cannot be removed is said and does not change the exit code: nothing that decides
+# the verdict of a teardown reads this file.
+telemetry_knob_settle() {
+    local who="$1" f w
+    f="$(telemetry_knob_path)"
+    [[ -e "$f" ]] || return 0
+    w="$(telemetry_knob_word)"
+    [[ "$w" == absent ]] && w="no source"
+    if [[ -n "$CLEAN_FABRIC_LEFT" ]]; then
+        warn "kept the telemetry knob ($(short_repo_path "$f"), $w): $who did not show the fabric gone ($CLEAN_FABRIC_LEFT)."
+        warn "  It goes with the next 'ndt down' or 'ndt clean' that finds none of the fabric, and the next"
+        warn "  'ndt up p4' writes the word it works out, or removes the file for auto (one that refuses leaves it as it is)."
+        return 0
+    fi
+    if rm -f "$f" 2>/dev/null; then
+        info "telemetry knob cleared: $w ($(short_repo_path "$f")) -- $who found no bmv2 switch, no Mininet host or switch process and no topo session; no file means auto"
+    else
+        warn "could NOT remove $(short_repo_path "$f") (it names $w); a P4 topology or proxy started by hand"
+        warn "  would still read it. Remove it by hand:  rm -f $(short_repo_path "$f")"
     fi
     return 0
 }
@@ -8124,6 +8160,9 @@ cmd_down() {
     else
         up_target_kept "$CLEAN_FABRIC_LEFT"
     fi
+    # [Co-developed with claude code -- Adam] The telemetry knob goes and stays on the same readings, also when the
+    # verify was refused (telemetry_knob_settle). cmd_clean leaves it to this line when it is this teardown's step.
+    telemetry_knob_settle "'verify clean'"
     # 🔴 The SECOND reading of the ports [1/3] complained about, and the one the rc
     # follows. Taken by port number with the same probe cmd_clean's residue uses, rather than
     # inherited from clean_rc -- `cmd_clean` is red about a held port for its own reasons, so a
@@ -8459,6 +8498,10 @@ cmd_clean() {
     # grpc_ports.py refuses on an unreadable ip_local_port_range: unknown is not safe.
     (( prc == 2 )) && rc=1
     (( prc == 0 )) && ok "ports closed: $(ndt_port_label all)"
+    # [Co-developed with claude code -- Adam] On its own this command settles the telemetry knob on the readings
+    # above. As the last step of `ndt down` it leaves that to `ndt down`, which does it after this step, also when
+    # this step was refused.
+    (( run_owned )) && telemetry_knob_settle "this check"
 
     echo
     if (( rc != 0 )); then say "${R}not clean${N}"; (( run_owned )) && run_leave clean "$run_prev_trap"; return $rc; fi
@@ -16853,6 +16896,16 @@ usage: ndt <command>
                   naming them. The other two halves of that status -- a port held by
                   something this stack STARTED, and a component that ended on a fatal
                   signal -- are red whatever the sweep does. (2026-09-12)
+                  The telemetry knob (p4_proxy/mininet/telemetry_override, the word
+                  'ndt up p4' chose, or one written by hand) goes and stays on the
+                  readings that decide the 'ndt up' record: removed when 'verify clean'
+                  finds no bmv2 switch, no Mininet host or switch and no topo session
+                  ('telemetry knob cleared: <word>'), kept with a line that says so
+                  ('kept the telemetry knob') when it finds any of them or 'verify clean'
+                  is itself refused. A down refused by a guard (5, above) or interrupted
+                  before 'verify clean' leaves it as it is and says nothing about it. A
+                  knob it cannot remove is said, and does not change the exit code. Not
+                  yet verified on a live fabric.
   status [--check | --measuring]
                 what is running, who has the lab, and the state that
                 decides every number. --check also exits non-zero on anything
@@ -16958,6 +17011,11 @@ usage: ndt <command>
                   removed and does not refuse. (2026-09-12)
                   It refuses the same way, rc 5, while an 'ndt up' or another 'ndt clean'
                   from this checkout is running, and keeps its own marker meanwhile.
+                  On its own it also removes the telemetry knob
+                  (p4_proxy/mininet/telemetry_override) when it finds no bmv2 switch,
+                  no Mininet host or switch and no topo session, and keeps it, saying
+                  so, when it finds any of them (see down). Refused (5), it leaves the
+                  knob as it is and says nothing about it.
   check [--force]
                 telemetry double-count tripwire
                   --force runs it over a measurement the claim declares

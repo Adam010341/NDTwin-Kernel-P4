@@ -2729,11 +2729,12 @@ def ndtwin_teardown(knob_before, steps_out=None, telemetry_before=None):
     if not ok:
         problems.append(why)
     # 🔴 THE TELEMETRY KNOB TOO, and for the reason the host knob is put back rather than the
-    # reason `ndt release` gives. `ndt down` does not touch p4_proxy/mininet/telemetry_override
-    # and `ndt release` does not check it, so nothing refuses over it -- which
-    # is exactly why a round that moved it and walked away would decide the NEXT bring-up's
-    # telemetry source with nothing on screen saying so. Bytes, not the word, for the same
-    # reason as the host knob: the file may be annotated.
+    # reason `ndt release` gives. `ndt down` removes p4_proxy/mininet/telemetry_override once
+    # it finds the fabric gone (and keeps it otherwise), and `ndt release` does not check it, so
+    # nothing puts back the bytes this round found -- an operator's own word included -- but
+    # this. A file the teardown removed reads as absent here and is written back. Bytes, not the
+    # word, for the same reason as the host knob: the file may be annotated.
+    # [Co-developed with claude code -- Adam]
     tok, twhy = knob_restore(telemetry_before, TELEMETRY_KNOB)
     say("   telemetry_override: %s" % twhy)
     if not tok:

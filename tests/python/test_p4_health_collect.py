@@ -914,7 +914,7 @@ class TestLabRound(Sealed):
             fh.write(text)
 
     def runner(self, down_rc=0, release_rc=0, claim_rc=0, diff_rc=0, tc_add_rc=0,
-               status="  measuring      nothing\n"):
+               status="  measuring      nothing\n", down_removes=()):
         knob, test = self.host_knob, self
 
         def claim(argv, env, inp):
@@ -930,6 +930,9 @@ class TestLabRound(Sealed):
 
         def down(argv, env, inp):
             test.write_claim(note="down at 2026-10-03 18:20:00; verified clean; claim kept")
+            for path in down_removes:             # `ndt down` removes the telemetry knob once the fabric is gone
+                if os.path.exists(path):
+                    os.remove(path)
             return (down_rc, "")
 
         def release(argv, env, inp):
@@ -1095,6 +1098,20 @@ class TestLabRound(Sealed):
             self.assertEqual(fh.read(), b"/some/other/package\n")
         self.assertTrue(rec["knobs_restored"])
         self.assertFalse(os.path.exists(os.path.join(self.knobs, "telemetry_override")))
+
+    def test_a_telemetry_knob_the_teardown_removed_is_written_back(self):
+        """[Co-developed with claude code -- Adam] `ndt down` removes p4_proxy/mininet/telemetry_override
+        once the fabric is gone. A knob that held bytes before the round is then missing at restore time:
+        it is written back, and the round is complete, not a failed restore."""
+        tele = os.path.join(self.knobs, "telemetry_override")
+        with open(tele, "wb") as fh:
+            fh.write(b"# mine\ncooperative\n")
+        r = self.runner(down_removes=(tele,))
+        _lr, rec = self.round(r)
+        with open(tele, "rb") as fh:
+            self.assertEqual(fh.read(), b"# mine\ncooperative\n")
+        self.assertTrue(rec["knobs_restored"], rec["problems"])
+        self.assertTrue(rec["complete"], rec["problems"])
 
     def test_the_state_file_is_written_before_each_machine_change(self):
         r = self.runner()
