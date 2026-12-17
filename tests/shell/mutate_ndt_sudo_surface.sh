@@ -619,6 +619,130 @@ t=$(tmutant t4 "$TEST" \
 report_test "T4: the suite's fake helper answers a lost ping with rc 0, not the refusal's rc" "$t" \
        "injection took effect: the fake helper answers a lost ping with rc 1, the same rc as a refusal"
 
+# --- [Co-developed with claude code -- Adam] what the grants amount to: the helper's row and an unrestricted mnexec rule ---
+m=$(mutant g1 "$SURFACE" \
+    "               printf 'sudo: %-10s granted%s\n' \"\$key\" \"\${amounts:+ -- \$amounts}\" ;;" \
+    "               printf 'sudo: %-10s granted\n' \"\$key\" ;;")
+report_all "G1: a granted row no longer says what it amounts to" "$m" \
+       "granted: the helper's row says the grant is root-equivalent" \
+       "status, all granted: the helper's row is printed under 'all 2 granted' and says root-equivalent"
+m=$(mutant g2 "$SURFACE" \
+    "|root-equivalent: its verbs run the topology scripts and the two apps as root (user guide 3.2)" \
+    "|root-equivalent: topo-cmd and the topology scripts run as root (user guide 3.2)")
+report_all "G2: the helper's row is no longer the short line, and names a verb" "$m" \
+       "granted: the helper's row is the short line, word for word" \
+       "granted: the helper's row names no verb (the list is in the user guide)"
+m=$(mutant g3 "$SURFACE" \
+    "               printf 'sudo: %-10s REFUSED -- %s\n' \"\$key\" \"\$(ndt_sudo_field \"\$key\" 2)\"" \
+    "               printf 'sudo: %-10s REFUSED -- %s -- %s\n' \"\$key\" \"\$(ndt_sudo_field \"\$key\" 2)\" \"\$(ndt_sudo_field \"\$key\" 6)\"")
+report "G3: a refused row says what the grant would amount to, as if it were live" "$m" \
+       "control: a refused helper's row claims nothing about what it amounts to"
+m=$(mutant g4 "$SURFACE" \
+    "        printf 'sudo: %-10s %s%s%s\n' mnexec \"\${Y:-}\" \\" \
+    "        printf 'sudo: %-10s %s%s%s\n' mnexec \"\" \\")
+report_all "G4: the unrestricted mnexec line is not yellow" "$m" \
+       "an unrestricted mnexec rule: a yellow line that says it is root-equivalent and ndt does not need it" \
+       "an unrestricted mnexec rule: the yellow line, word for word"
+m=$(mutant g5 "$SURFACE" \
+    '               "${N:-}"
+    fi' \
+    '               "${N:-}"
+        blind=1
+    fi')
+report_all "G5: the unrestricted mnexec line becomes a --check problem" "$m" \
+       "an unrestricted mnexec rule: the report still returns 0, so it is no problem for --check" \
+       "status --check, an unrestricted mnexec rule: the yellow line, and the same exit code and problems as without it"
+m=$(mutant g6 "$SURFACE" \
+    '    if (( live )) && wide="$(ndt_sudo_unlimited mnexec)"; then' \
+    '    if false && wide="$(ndt_sudo_unlimited mnexec)"; then')
+report_all "G6: sudo's list is never read, so the rule is never seen" "$m" \
+       "the guide's file and nothing else: no yellow line, and sudo's list was read" \
+       "an unrestricted mnexec rule: a yellow line that says it is root-equivalent and ndt does not need it" \
+       "status, the guide's file only: no yellow line in the sudo block, and sudo's list was read"
+m=$(mutant g7 "$SURFACE" \
+    '    if (( live )) && wide="$(ndt_sudo_unlimited mnexec)"; then' \
+    '    if wide="$(ndt_sudo_unlimited mnexec)"; then')
+report "G7: sudo's list is asked for when no grant answered without a password" "$m" \
+       "control: no row granted -- the list is not asked for"
+m=$(mutant g8 "$SURFACE" \
+    '            (( nopw )) || continue' \
+    '            : nopw')
+report "G8: a rule that asks for a password counts as unrestricted" "$m" \
+       "control: a mnexec rule that asks for a password (PASSWD after NOPASSWD) is not shown"
+m=$(mutant g9 "$SURFACE" \
+    '            [[ "$ru" == *",root,"* || "$ru" == *",ALL,"* ]] || continue' \
+    '            : runas')
+report "G9: a rule that runs as another user counts as root" "$m" \
+       "control: a mnexec rule that runs as another user, not root, is not shown"
+m=$(mutant g10 "$SURFACE" \
+    '            [[ "$ru" == *",root,"* || "$ru" == *",ALL,"* ]] || continue' \
+    '            [[ "$ru" == *",root,"* ]] || continue')
+report "G10: a rule for any user (ALL) is not read as root" "$m" \
+       "a rule for any user (ALL : ALL): found"
+m=$(mutant g11 "$SURFACE" \
+    '            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue' \
+    '            [[ "$item" == /*"/$prog"* ]] || continue')
+report "G11: a mnexec rule that names its arguments counts as unrestricted" "$m" \
+       "the guide's optional mnexec lines, which name the arguments, are not shown as unrestricted"
+m=$(mutant g12 "$SURFACE" \
+    '            rules+=" ${line#"${line%%[! ]*}"}"' \
+    '            :')
+report "G12: a rule sudo wrapped is not joined back" "$m" \
+       "a rule sudo wrapped over two lines, its tag set before the comma: still found"
+m=$(mutant g13 "$SURFACE" \
+    '            item="${item#"${item%%[! ]*}"}"' \
+    '            item="${item#"${item%%[! ]*}"}"; nopw=0')
+report_all "G13: a tag is not kept for the commands after it in the same rule" "$m" \
+       "a rule sudo wrapped over two lines, its tag set before the comma: still found" \
+       "a second command in one rule keeps the runas and tag of the first: found"
+m=$(mutant g14 "$NDT" \
+    "           [[ -n \"\$sudo_report\" ]] && printf '%s\n' \"\$sudo_report\" | sed 's/^/                 /' ;;" \
+    "           : ;;")
+report_all "G14: ndt status prints only 'all 2 granted' again, without the rows" "$m" \
+       "status, all granted: the helper's row is printed under 'all 2 granted' and says root-equivalent" \
+       "status, the helper's row is the report's own line, word for word" \
+       "status --check, an unrestricted mnexec rule: the yellow line, and the same exit code and problems as without it"
+m=$(mutant g15 "$SURFACE" \
+    "        done < <(sed -E ':a; s/(\\([^)]*),([^)]*\\))/\\1\\x01\\2/; ta' <<<\"\$rule\" | tr ',' '\\n')" \
+    "        done < <(tr ',' '\\n' <<<\"\$rule\")")
+report "G15: a rule is split on every comma, a runas list's included" "$m" \
+       "a runas list with a comma, (root, operator): the rule is read whole and found"
+m=$(mutant g16 "$SURFACE" \
+    '            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue' \
+    '            [[ "$item" == /*"/$prog" ]] || continue')
+report "G16: a rule whose last word is mnexec's path counts, whatever program it runs" "$m" \
+       "control: another program whose argument is mnexec's path (chmod 4755 /usr/bin/mnexec) is not shown, and the code is unchanged"
+m=$(mutant g17 "$SURFACE" \
+    '               amounts="$(ndt_sudo_field "$key" 6)"' \
+    '               amounts="$(ndt_sudo_field lab 6)"')
+report "G17: every granted row carries the helper's words" "$m" \
+       "the guide's file: the ovs-vsctl row claims nothing it was not measured to be"
+m=$(mutant g18 "$SURFACE" \
+    '    out="$(ndt_sudo_capture -l)" || return 2' \
+    '    out="$(ndt_sudo_capture -l)" || return 0')
+report "G18: a list sudo refused reads as a rule found" "$m" \
+       "control: sudo refuses the list -- no yellow line, and the report's code is unchanged"
+m=$(mutant g19 "$SURFACE" \
+    '            [[ "$ru" == *"!"* ]] && continue' \
+    '            :')
+report "G19: a runas list that excludes root counts as ALL" "$m" \
+       "control: a runas list that excludes root, (ALL, !root), is not shown"
+m=$(mutant g20 "$SURFACE" \
+    '            while [[ "$item" =~ ^([A-Z_]+)(:|=[^\ ]*)\ +(.*)$ ]]; do' \
+    '            while [[ "$item" =~ ^([A-Z_]+)(:)\ +(.*)$ ]]; do')
+report "G20: an option before the command (CWD=/x) is not stripped, so its tag is never read" "$m" \
+       "tags and an option before the command (SETENV:, CWD=/x, NOPASSWD:): found"
+m=$(mutant g21 "$SURFACE" \
+    '            [[ "$item" == /*"/$prog" && "$item" != *[[:space:]]* ]] || continue' \
+    '            [[ "$item" == /usr/bin/"$prog" ]] || continue')
+report "G21: only /usr/bin/mnexec is recognised" "$m" \
+       "mnexec installed elsewhere (/usr/local/bin/mnexec): found, and named by that path"
+t=$(tmutant t5 "$TEST" \
+    '    printf '"'"'%s\n'"'"' "${FAKE_SUDO_LIST:-}"' \
+    '    :')
+report_test "T5: the suite's fake sudo -n -l prints nothing whatever it is given" "$t" \
+       "injection took effect: the fake sudo -n -l prints the list it is given"
+
 echo
 [[ "$(sha256sum "$SURFACE" | cut -d' ' -f1)" == "$BASE_SURFACE" ]] || { echo "🔴 baseline CHANGED -- sudo_surface.sh was written during the gate"; exit 3; }
 [[ "$(sha256sum "$NDT" | cut -d' ' -f1)" == "$BASE_NDT" ]] || { echo "🔴 baseline CHANGED -- ndt was written during the gate"; exit 3; }

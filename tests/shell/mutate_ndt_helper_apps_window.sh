@@ -266,7 +266,7 @@ report "M14: an unknown key is skipped instead of refusing the file" "$m" \
 # The copy drifts from the original -- the one failure a copied rule is guaranteed to have
 # eventually, and the only thing that can see it happen.
 m=$(mutant m15 "$NDT" \
-    'LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel' \
+    'LAB_DEFAULT_KERNEL_DIR=' \
     'LAB_DEFAULT_KERNEL_DIR=/opt/NDTwin-Kernel-worktree')
 report "M15: ndt's default drifts from the helper's" "$m" \
        "🔴 ndt's default KERNEL_DIR is the helper's default"
@@ -468,6 +468,37 @@ m=$(mutant m38 "$NDT" \
     '        if [[ "$lm" =~ ^[0-9]+$ ]]; then')
 report "M38 (widening): an end before the start is accepted" "$m" \
        "🔴 a log older than the pidfile does not invert the window"
+
+# --- moving KERNEL_DIR keeps the config's other lines; a refused config points at its reason ------
+# [Co-developed with claude code -- Adam]
+m=$(mutant m43 "$NDT" \
+    '    err "  other lines (user guide 3.3)."' \
+    '    err "  other lines (user guide 3.3)."
+    err "    sudo install -o root -g root -m 644 /dev/stdin $LAB_CONF <<'"'"'EOF'"'"'"')
+report "M43: the two-trees refusal prints a command that overwrites the config file again" "$m" \
+       "  and prints no command that overwrites the config file"
+
+m=$(mutant m44 "$NDT" \
+    '        [[ "$LAB_KERNEL_DIR_SOURCE" != *REFUSED* ]] || LAB_KERNEL_DIR_SOURCE="${LAB_KERNEL_DIR_SOURCE%)}: '"'"'sudo ndtwin-lab config'"'"' says why)"' \
+    '        :')
+report "M44: a refused config does not point at its reason" "$m" \
+       "🔴 a refused config: the source says 'sudo ndtwin-lab config' says why"
+
+# --- no built-in tree (2026-12-14): "not set", never a blank "built-in default" ------------------
+# [Co-developed with claude code -- Adam]
+m=$(mutant m40 "$NDT" \
+    '        LAB_KERNEL_DIR_SOURCE="KERNEL_DIR not set ${LAB_KERNEL_DIR_SOURCE#built-in default }"' \
+    '        :')
+report "M40: an empty default is still called the built-in default" "$m" \
+       "  and it says KERNEL_DIR is not set"
+
+m=$(mutant m41 "$NDT" \
+    '    if [[ -z "$lab" ]]; then
+        err "refusing to build: '"'"'sudo $LAB'"'"' has no kernel tree to act in."' \
+    '    if false; then
+        err "refusing to build: '"'"'sudo $LAB'"'"' has no kernel tree to act in."')
+report "M41: the guard prints a blank second tree when there is none" "$m" \
+       "  and prints no empty path"
 
 # --- the control -------------------------------------------------------------------------------
 # A comment-only edit must NOT turn the suite red. If it does, this gate is measuring "the file

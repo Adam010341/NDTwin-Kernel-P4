@@ -224,29 +224,24 @@ check "  in this checkout the default is a file that exists" yes \
 
 # --- 6. what is left, counted ------------------------------------------------------------------
 echo "what remains of that home directory in this change's scope (a count, not an exercise)"
-# The needle is the /home/<name> prefix of the helper's own default tree, read at run time, so this
-# file does not spell it out. No prefix to read means nothing can be counted: refuse.
-HELPER="$REPO/tools/test_workflow/ndtwin-lab"
-NEEDLE="$(sed -n 's/^LAB_DEFAULT_KERNEL_DIR=//p' "$HELPER" 2>/dev/null | head -1 | grep -oE '^/home/[^/]+' || true)"
+# The needle is the /home/<name> prefix of the compiler fixture's tutorials path in test_convert.py
+# (its _TUT line), read at run time, so this file does not spell it out. It used to be read from
+# the helper's default tree, which since 2026-12-14 names no path. No prefix to read means nothing
+# can be counted: refuse. [Co-developed with claude code -- Adam]
+CONVERT_TEST="$REPO/tools/p4_exercise/tests/test_convert.py"
+NEEDLE="$(sed -n 's/^_TUT = "\(\/home\/[^/"]*\).*/\1/p' "$CONVERT_TEST" 2>/dev/null | head -1 || true)"
 if [[ -z "$NEEDLE" ]]; then
-    echo "  FAILED   no /home/<name> prefix in LAB_DEFAULT_KERNEL_DIR of $HELPER, so there is nothing to count"
+    echo "  FAILED   no /home/<name> prefix in the _TUT line of $CONVERT_TEST, so there is nothing to count"
     FAIL=$((FAIL+1)); summary; exit 2
 fi
-# file:count. Each remaining occurrence is one of: a copy of a default of the root helper
-# tools/test_workflow/ndtwin-lab (which users reinstall, so it is not edited here) or of ndt's copy
-# of it, whether anchored on by a gate or pinned by a config suite; an anchor into a doc/audit
-# harness (mutate_drive_exercise.sh); or a compiler's output in a fixture (test_convert.py).
+# file:count. Each remaining occurrence is one of: an anchor into a doc/audit harness
+# (mutate_drive_exercise.sh), or a compiler's output in a fixture (test_convert.py). The root
+# helper tools/test_workflow/ndtwin-lab and ndt's copy of its defaults are counted too, at 0: since
+# 2026-12-14 they name no home directory.
 # manifest_backfill.sh is in the list below with no entry here: its configure line shows the
 # venv path as a placeholder, so the count for it is 0. [Co-developed with claude code -- Adam]
 EXPECTED='
 tests/shell/mutate_drive_exercise.sh:1
-tests/shell/mutate_g7_ndtwin_lab_config.sh:1
-tests/shell/mutate_ndt_helper_apps_window.sh:1
-tests/shell/mutate_ndt_ntg_mode.sh:1
-tests/shell/mutate_ndt_ovs_topo_script.sh:2
-tests/shell/mutate_ndtwin_lab_ntg_dir.sh:1
-tests/shell/test_ndt_ntg_mode.sh:1
-tests/shell/test_ndtwin_lab_config.sh:6
 tools/p4_exercise/tests/test_convert.py:1
 '
 TOUCHED='
@@ -289,6 +284,8 @@ tools/test_workflow/build_bmv2_fast.sh
 tools/test_workflow/greenlet_dump_smoke.py
 tools/test_workflow/live_cells/CELLS.md
 tools/test_workflow/manifest_backfill.sh
+tools/test_workflow/ndt
+tools/test_workflow/ndtwin-lab
 tools/test_workflow/test_ndt_lab_session.sh
 '
 actual=""

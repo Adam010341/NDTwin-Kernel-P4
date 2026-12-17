@@ -103,7 +103,7 @@ Status is one of: fixed, partly fixed, not a defect, decided not to change. The 
 | G-3 | A chaos-harness control called two routes that do not exist, so the 404 "reproduced" a defect. | fixed | `tests/python/test_chaos_c07_control.py` |
 | G-4 | ndt status could not tell that sampling was switched off. | fixed | `tools/test_workflow/ndt` |
 | G-6 | ndt apps sim and energy printed "started" with rc 0 while the app might be dead, and stop said "stopped". | fixed | `tools/test_workflow/ndt`; `tests/shell/mutate_g6_apps_liveness.sh` |
-| G-7 | ndtwin-lab hard-coded one person's absolute paths and could not be overridden; a config file now overrides them, but the built-in defaults still point at that person's home. | partly fixed | `tools/test_workflow/ndtwin-lab`; `tests/shell/mutate_g7_ndtwin_lab_config.sh` |
+| G-7 | ndtwin-lab hard-coded one person's absolute paths and could not be overridden. A config file now sets them, and there are no built-in paths: a key the file does not set is not set, and the verb that needs it refuses and names the key (not yet verified on a live machine). | fixed | `tools/test_workflow/ndtwin-lab`; `tests/shell/test_ndtwin_lab_config.sh`; `tests/shell/mutate_g7_ndtwin_lab_config.sh` |
 | G-8 | The User Manual only symlinked ndt, and with ndtwin-lab absent ndt up failed without saying why. | fixed | `tools/test_workflow/ndt`; `doc/2026-11-05_user-guide.md` |
 | G-9 | The ndtwin-lab cleanup called pkill -f four times. | fixed | `tools/test_workflow/ndtwin-lab`; `tests/shell/mutate_g9_cleanup_no_pkill_f.sh` |
 | G-10 | The testbed_topo.py self-test printed three OK lines although 128 pings had failed. | fixed | `testbed_topo.py`; `tests/python/test_testbed_banner.py` |
