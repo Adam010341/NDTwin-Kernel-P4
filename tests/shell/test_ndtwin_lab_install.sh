@@ -16,8 +16,7 @@
 #    runs as root.
 #
 # What only a real machine can show (sudo reading the file, the whole-configuration check of a
-# real visudo, the grants working for the account) is not shown here; the user guide says the
-# installer has not yet been verified on a live machine.
+# real visudo, the grants working for the account) is not shown here.
 #
 # Run:  bash tests/shell/test_ndtwin_lab_install.sh
 # Env:  INSTALLER_UNDER_TEST=<path>  (the mutation gate's copy)
@@ -495,7 +494,7 @@ check "K17 an uninstall lists every keep file as kept" "3" \
 check "🔴 a user's ndtwin-lab.keep.mine is listed as left as it is, not as the installer's" "yes no" \
       "$(grep -qE '/etc/sudoers.d/ndtwin-lab.keep.mine +left as it is' <<<"$out" && echo yes || echo no) $(grep -qE 'keep.mine +kept' <<<"$out" && echo yes || echo no)"
 check "  and it is still there"                    "a file of the user" "$(cat "$S12/etc/sudoers.d/ndtwin-lab.keep.mine")"
-# (F2) a numeric name the installer did not necessarily make: the same plain label, claiming nothing.
+# A numeric keep name the installer did not necessarily make: the same plain label, claiming nothing.
 printf 'a file of the user\n' > "$S12/etc/sudoers.d/ndtwin-lab.keep.9"
 out="$(run_inst "$S12" -- --uninstall)"
 check "🔴 a numeric keep name is labelled kept, never as a file this installer replaced" "yes no" \
@@ -682,13 +681,13 @@ check "🔴 P12 not on the PATH and the guide's directory not root's alone: refu
       "$(rc_of "$out") $(has "refusing to grant ovs-vsctl: /usr/bin/ovs-vsctl, the path the user guide shows, is not a path only root can change (/usr/bin can be written by group or others); nothing was written" "$out")"
 check "🔴 and it names the fix for the directory that failed, without offering an install that cannot help" "yes no" \
       "$(has "Make /usr/bin owned by root and not writable by group or others (chown root /usr/bin; chmod go-w /usr/bin), then run this again" "$out") $(has "or install ovs-vsctl" "$out")"
-# (F5) the file at the guide's path is what failed: installing the program there can change the result.
+# The file at the guide's path is what failed: installing the program there can change the result.
 if [[ -e /usr/bin/ovs-vsctl ]]; then
     out="$(pr "" STAT_FAKE_NOTROOT=/usr/bin/ovs-vsctl)"
-    check "🔴 F5 not on the PATH and the file at the guide's path not root's: refused, and an install there is offered" "1 yes" \
+    check "🔴 not on the PATH and the file at the guide's path not root's: refused, and an install there is offered" "1 yes" \
           "$(rc_of "$out") $(has "Make /usr/bin/ovs-vsctl owned by root and not writable by group or others (chown root /usr/bin/ovs-vsctl; chmod go-w /usr/bin/ovs-vsctl), or install ovs-vsctl at /usr/bin/ovs-vsctl, then run this again" "$out")"
 else
-    echo "  skipped  F5 file branch: this machine has no /usr/bin/ovs-vsctl for the stand-in to answer for"
+    echo "  skipped  the file at the guide's path: this machine has no /usr/bin/ovs-vsctl for the stand-in to answer for"
 fi
 S14="$(new_stage)"
 out="$(run_inst "$S14" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_WRITABLE=/usr/bin -- --no-p4-power)"
@@ -701,11 +700,11 @@ out="$(run_inst "$S14b" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/u
 check "🔴 P14 a group-writable /usr/local/sbin: a warning that says what it allows and the fix, and the install completes" "0 yes yes" \
       "$(rc_of "$out") $(has "ndtwin-lab-install: warning: /usr/local/sbin can be written by group or others (mode 775), so /usr/local/sbin/ndtwin-lab is not a path only root can change: a member of the group that owns /usr/local/sbin can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local/sbin; chmod go-w /usr/local/sbin. This warning alone does not stop the install." "$out") $([[ -f "$S14b/etc/sudoers.d/ndtwin-lab" && -f "$S14b/usr/local/sbin/ndtwin-lab" ]] && echo yes || echo no)"
 check "  and nothing says it refused"               no "$(has "refusing" "$out")"
-check "🔴 F4 the warning does not say it is installing anyway" no "$(has "Installing anyway" "$out")"
-# (F4) a warning followed by a refusal that stops the run: the text printed first is still true.
+check "🔴 the warning does not say it is installing anyway" no "$(has "Installing anyway" "$out")"
+# A warning followed by a refusal that stops the run: the text printed first is still true.
 S14g="$(new_stage)"; mkdir -p "$S14g/etc/sudoers.d"; ln -s "$T/linked-file" "$S14g/etc/sudoers.d/ndtwin-lab"
 out="$(run_inst "$S14g" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local/sbin -- --no-p4-power)"
-check "🔴 F4 a warning, then a refusal: rc 1, the warning does not claim an install, nothing written" "1 yes yes no " \
+check "🔴 a warning, then a refusal: rc 1, the warning does not claim an install, nothing written" "1 yes yes no " \
       "$(rc_of "$out") $(has "Fix it with: chown root /usr/local/sbin; chmod go-w /usr/local/sbin. This warning alone does not stop the install." "$out") $(has "refusing: /etc/sudoers.d/ndtwin-lab is a symbolic link" "$out") $(has "Installing anyway" "$out") $(files_in "$S14g" | sed 's|\./etc/sudoers.d/ndtwin-lab ||')"
 S14c="$(new_stage)"
 out="$(run_inst "$S14c" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_WRITABLE=/usr/local/sbin -- --no-p4-power)"
@@ -742,6 +741,27 @@ check "🔴 no visudo: refused, nothing written, and it says what to install" "1
 out="$(run_inst "$(new_stage)" -- --help)"
 check "🔴 the help says --print-sudoers without sudo reads your own PATH, and carries no not-verified note" "2 yes no" \
       "$(rc_of "$out") $(has "--print-sudoers run without sudo looks programs up on your own PATH, so its paths can differ" "$out") $(has "Not yet verified" "$out")"
+
+# ==============================================================================================
+echo "16. an option value with a control character is refused, naming the option, before anything is written"
+# [Co-developed with claude code -- Adam]
+for opt in --user --ntg-py --ntg-dir --energy-dir --sim-dir; do
+    S16="$(new_stage)"
+    out="$(run_inst "$S16" -- "$opt" $'/a\nKERNEL_DIR=/other' --no-p4-power)"
+    check "🔴 $opt with a newline in its value: refused, naming the option, nothing written, the value not echoed" "1 yes no " \
+          "$(rc_of "$out") $(has "refusing $opt: its value has a control character (a byte below 0x20, or 0x7f), which would start another line in the file it is written to; nothing was written" "$out") $(has "KERNEL_DIR=/other" "$out") $(files_in "$S16")"
+done
+S16="$(new_stage)"
+out="$(run_inst "$S16" -- --ntg-dir $'/a\x7fb' --no-p4-power)"
+check "🔴 a DEL (0x7f) in a value is refused as well" "1 yes " \
+      "$(rc_of "$out") $(has "refusing --ntg-dir: its value has a control character" "$out") $(files_in "$S16")"
+out="$(run_inst "$(new_stage)" -- --ntg-dir $'/a\t' --no-p4-power)"
+check "🔴 a tab at the end of a value is refused" "1 yes" "$(rc_of "$out") $(has "refusing --ntg-dir: its value has a control character" "$out")"
+out="$(run_inst "$(new_stage)" -- --print-sudoers --user $'x\ny' --no-p4-power)"
+check "🔴 --print-sudoers refuses it too, and prints no grant" "1 yes no" \
+      "$(rc_of "$out") $(has "refusing --user: its value has a control character" "$out") $(has "NOPASSWD" "$out")"
+out="$(run_inst "$(new_stage)" -- --ntg-dir "/an ordinary path" --no-p4-power)"
+check "  an ordinary value with a space is not refused for that" "no" "$(has "control character" "$out")"
 
 # ==============================================================================================
 echo "11. it never ran sudo"

@@ -332,7 +332,7 @@ through the API (§8 of the [API document](2026-01-02_ndt_api.md)) or the Python
 `sudo -n /usr/local/sbin/ndtwin-p4-power off|on <switch>`. That program is a root-owned
 copy of `tools/p4_power_helper.py`. The installer of 3.1 installs it and its grant when the bmv2
 binary that `p4_proxy/mininet/bmv2_binary_override` names is an executable (it says which path it
-looked at). Run the installer again after you build bmv2 or change that override, and when
+looked at). The installer's P4-power part has not yet been run on a live machine. Run the installer again after you build bmv2 or change that override, and when
 `tools/p4_power_helper.py` changes in a checkout you update. By hand, install it with
 
 ```bash

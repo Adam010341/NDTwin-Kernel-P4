@@ -172,7 +172,7 @@ second, lost 568 pings on each of the two streams that cross s4.
 Powering a bmv2 switch off or on needs the root helper `/usr/local/sbin/ndtwin-p4-power` and a
 sudo grant for it (`doc/2026-01-02_ndt_api.md` §8). The installer of the user guide's section 3.1,
 `sudo tools/test_workflow/ndtwin-lab-install`, installs both when the bmv2 binary the fabric runs is
-there (not yet verified on a live machine, see section 3.1); the install command and the grant line by hand are under "P4 power control" in section 3.2
+there (its P4-power part has not yet been run on a live machine, see section 3.2); the install command and the grant line by hand are under "P4 power control" in section 3.2
 (`doc/2026-11-05_user-guide.md`). Without them the power-off
 answers `500` and the app says the power-off may have taken effect, since the same `500` also
 comes back when the helper signalled the switch and it had not stopped 10 s later; the routes it

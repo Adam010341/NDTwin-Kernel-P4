@@ -34,7 +34,7 @@ repository.
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
   before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
-  which installs the helper and writes the file in one run (not yet verified on a live machine).
+  which installs the helper and writes the file in one run.
   (#N)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only

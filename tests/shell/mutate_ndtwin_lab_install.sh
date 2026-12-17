@@ -356,13 +356,13 @@ m=$(mutant ar12 "$INST" \
     '    if [[ "$ROC_OBJ" == "$g" && "$ROC_WHY" != "$g is a directory" ]]; then' \
     '    if false; then')
 report "A-r12: the refusal never offers an install at the guide's path" "$m" \
-       "🔴 F5 not on the PATH and the file at the guide's path not root's: refused, and an install there is offered"
+       "🔴 not on the PATH and the file at the guide's path not root's: refused, and an install there is offered"
 
 m=$(mutant ar13 "$INST" \
     'goes="This warning alone does not stop the install."' \
     'goes="Installing anyway."')
 report "A-r13: the warning says the install goes on, before the checks that can still stop it" "$m" \
-       "🔴 F4 the warning does not say it is installing anyway"
+       "🔴 the warning does not say it is installing anyway"
 
 m=$(mutant i33 "$INST" \
     '        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then' \
@@ -407,6 +407,49 @@ m=$(mutant br6 "$INST" \
     'trap '"'"'rm -rf "$WORK"'"'"' EXIT')
 report "B-r6: the EXIT trap leaves the temporary files" "$m" \
        "  K16 and no temporary file is left"
+
+# [Co-developed with claude code -- Adam]
+m=$(mutant cr1 "$INST" \
+    '    [[ "$2" != *[[:cntrl:]]* ]] || die' \
+    '    [[ "$2" != *[[:cntrl:]]* ]] || true')
+report "C-r1: a value with a control character is not refused" "$m" \
+       "🔴 --user with a newline in its value: refused, naming the option, nothing written, the value not echoed"
+
+m=$(mutant cr2 "$INST" \
+    '    [[ "$2" != *[[:cntrl:]]* ]] || die' \
+    '    [[ "$2" != *[$'"'"'\n'"'"']* ]] || die')
+report "C-r2: only a newline is refused, not the other control characters" "$m" \
+       "🔴 a DEL (0x7f) in a value is refused as well"
+
+m=$(mutant cr3 "$INST" \
+    'plain_value --user "$2"; ' \
+    '')
+report "C-r3: --user is not checked for control characters" "$m" \
+       "🔴 --user with a newline in its value: refused, naming the option, nothing written, the value not echoed"
+
+m=$(mutant cr4 "$INST" \
+    'plain_value --ntg-py "$2"; ' \
+    '')
+report "C-r4: --ntg-py is not checked for control characters" "$m" \
+       "🔴 --ntg-py with a newline in its value: refused, naming the option, nothing written, the value not echoed"
+
+m=$(mutant cr5 "$INST" \
+    'plain_value --ntg-dir "$2"; ' \
+    '')
+report "C-r5: --ntg-dir is not checked for control characters" "$m" \
+       "🔴 --ntg-dir with a newline in its value: refused, naming the option, nothing written, the value not echoed"
+
+m=$(mutant cr6 "$INST" \
+    'plain_value --energy-dir "$2"; ' \
+    '')
+report "C-r6: --energy-dir is not checked for control characters" "$m" \
+       "🔴 --energy-dir with a newline in its value: refused, naming the option, nothing written, the value not echoed"
+
+m=$(mutant cr7 "$INST" \
+    'plain_value --sim-dir "$2"; ' \
+    '')
+report "C-r7: --sim-dir is not checked for control characters" "$m" \
+       "🔴 --sim-dir with a newline in its value: refused, naming the option, nothing written, the value not echoed"
 
 echo
 echo "control -- a comment-only change must stay green:"

@@ -117,19 +117,26 @@ USAGE
 }
 
 # --- arguments ----------------------------------------------------------------------------------
+# [Co-developed with claude code -- Adam]
+# plain_value <option> <value> -- refuse a value with a control character (a byte below 0x20, or
+# 0x7f): written into /etc/ndtwin-lab.conf or a grant, it would start another line there.
+plain_value() {
+    local LC_ALL=C
+    [[ "$2" != *[[:cntrl:]]* ]] || die "refusing $1: its value has a control character (a byte below 0x20, or 0x7f), which would start another line in the file it is written to; nothing was written"
+}
 ORIG_ARGS=("$@")
 MODE=install; OPT_USER=""; P4_POWER=yes; OVS_POWER=no; LINK_FAULTS=no; PURGE=no; SAW_UNINSTALL=no; SAW_PRINT=no
 declare -A OPT_PATH=()
 while (( $# > 0 )); do
     case "$1" in
-        --user)          (( $# >= 2 )) || usage; OPT_USER="$2"; shift ;;
+        --user)          (( $# >= 2 )) || usage; plain_value --user "$2"; OPT_USER="$2"; shift ;;
         --no-p4-power)   P4_POWER=no ;;
         --ovs-power)     OVS_POWER=yes ;;
         --link-faults)   LINK_FAULTS=yes ;;
-        --ntg-py)        (( $# >= 2 )) || usage; OPT_PATH[NTG_PY]="$2"; shift ;;
-        --ntg-dir)       (( $# >= 2 )) || usage; OPT_PATH[NTG_DIR]="$2"; shift ;;
-        --energy-dir)    (( $# >= 2 )) || usage; OPT_PATH[ENERGY_DIR]="$2"; shift ;;
-        --sim-dir)       (( $# >= 2 )) || usage; OPT_PATH[SIM_DIR]="$2"; shift ;;
+        --ntg-py)        (( $# >= 2 )) || usage; plain_value --ntg-py "$2"; OPT_PATH[NTG_PY]="$2"; shift ;;
+        --ntg-dir)       (( $# >= 2 )) || usage; plain_value --ntg-dir "$2"; OPT_PATH[NTG_DIR]="$2"; shift ;;
+        --energy-dir)    (( $# >= 2 )) || usage; plain_value --energy-dir "$2"; OPT_PATH[ENERGY_DIR]="$2"; shift ;;
+        --sim-dir)       (( $# >= 2 )) || usage; plain_value --sim-dir "$2"; OPT_PATH[SIM_DIR]="$2"; shift ;;
         --uninstall)     MODE=uninstall; SAW_UNINSTALL=yes ;;
         --purge)         PURGE=yes ;;
         --print-sudoers) MODE=print; SAW_PRINT=yes ;;
