@@ -90,7 +90,7 @@ repository.
   that removed it reads `auto`; after one that printed `kept the telemetry knob` it still reads the
   old word. To start one with another source, write `p4_proxy/mininet/telemetry_override` after the
   teardown: `none`, `cooperative` or `link` alone on a line. `ndt up p4` is unchanged: it sets the
-  file again every time (removing it for `auto`). Not yet verified on a live fabric. (#N)
+  file again every time (removing it for `auto`). Not yet verified on a live fabric. (#227)
 
 ### Added
 
@@ -479,7 +479,7 @@ repository.
   left. A command refused by a guard (rc 5)
   leaves it as it is. A file that cannot be removed is said and does not change the exit code.
   Before, both left the word in place, so `ndt status` went on printing it after a restore
-  (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#N)
+  (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#227)
 
 #### Examples
 
