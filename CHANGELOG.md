@@ -34,7 +34,7 @@ repository.
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
   before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
-  which installs the helper and writes the file in one run. (#224)
+  which installs the helper and writes the file in one run. (#224, #226)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
   for commands you type inside a Mininet host yourself. (#127)
@@ -186,7 +186,7 @@ repository.
   (fix: `chown root <dir>; chmod go-w <dir>`); for one owned by another account it refuses.
   `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
   grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it.
-  (#N)
+  (#226)
 
 #### Python SDK (`sdk/python`, now 1.3.0)
 
