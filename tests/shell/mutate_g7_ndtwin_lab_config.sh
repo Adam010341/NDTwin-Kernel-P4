@@ -152,11 +152,12 @@ KERNEL_DIR="${KERNEL_DIR:-$LAB_DEFAULT_KERNEL_DIR}"
 NTG_PY=$LAB_DEFAULT_NTG_PY
 PAIR
 
-# "A missing config file changes NOTHING" is a claim about specific literal values, so it is
-# pinned to those values rather than to the sentence.
+# [Co-developed with claude code -- Adam]
+# "There are no built-in paths" (2026-12-14) is a claim about literal values, so it is pinned to
+# them: a default tree put back is caught by name.
 CASES+=(default-tree-changed)
-write_case default-tree-changed "KERNEL_DIR is the pre-G-7 default" <<'PAIR'
-LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel
+write_case default-tree-changed "KERNEL_DIR has no built-in value" <<'PAIR'
+LAB_DEFAULT_KERNEL_DIR=
 @@@TO@@@
 LAB_DEFAULT_KERNEL_DIR=/opt/NDTwin-Kernel-somewhere-else
 PAIR
@@ -229,6 +230,64 @@ write_case gate-not-given-the-sub-verb "the dispatch hands the gate the sub-verb
 lab_conf_gate "${1:-}" "${2:-}"
 @@@TO@@@
 lab_conf_gate "${1:-}"
+PAIR
+
+# --- 2026-12-14: an unset path refuses the verb that needs it, naming the key -----------
+# [Co-developed with claude code -- Adam]
+CASES+=(need-lets-an-empty-key-pass)
+write_case need-lets-an-empty-key-pass "topo-start with no KERNEL_DIR is refused, nothing launched" <<'PAIR'
+        [[ -n "${!key}" ]] || missing+=("$key")
+@@@TO@@@
+        :
+PAIR
+
+CASES+=(need-names-no-key)
+write_case need-names-no-key "  and it names the key" <<'PAIR'
+    die "refusing $verb: ${missing[*]} $is not set (config in use: $LAB_CONF_SOURCE).
+@@@TO@@@
+    die "refusing $verb: a path is not set (config in use: $LAB_CONF_SOURCE).
+PAIR
+
+CASES+=(p4-launch-does-not-ask)
+write_case p4-launch-does-not-ask "topo-start with no KERNEL_DIR is refused, nothing launched" <<'PAIR'
+    lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR
+@@@TO@@@
+    :
+PAIR
+
+CASES+=(ovs-launch-does-not-ask)
+write_case ovs-launch-does-not-ask "ovs-topo-start with no NTG_PY is refused, nothing launched" <<'PAIR'
+    lab_need ovs-topo-start KERNEL_DIR NTG_PY
+@@@TO@@@
+    :
+PAIR
+
+CASES+=(ovs4-arm-does-not-ask)
+write_case ovs4-arm-does-not-ask "ovs-topo-4host with no KERNEL_DIR is refused, nothing launched" <<'PAIR'
+        lab_need ovs-topo-4host KERNEL_DIR NTG_PY
+@@@TO@@@
+        :
+PAIR
+
+CASES+=(energy-arm-does-not-ask)
+write_case energy-arm-does-not-ask "energy-start with no ENERGY_DIR is refused, nothing launched" <<'PAIR'
+        lab_need energy-start ENERGY_DIR
+@@@TO@@@
+        :
+PAIR
+
+CASES+=(sim-arm-forgets-its-log-tree)
+write_case sim-arm-forgets-its-log-tree "sim-start with no KERNEL_DIR is refused (its log goes there)" <<'PAIR'
+        lab_need sim-start SIM_DIR KERNEL_DIR
+@@@TO@@@
+        lab_need sim-start SIM_DIR
+PAIR
+
+CASES+=(config-prints-an-empty-key)
+write_case config-prints-an-empty-key "config says NTG_PY is not set" <<'PAIR'
+        printf 'NTG_PY:     %s\n' "${NTG_PY:-(not set)}"
+@@@TO@@@
+        printf 'NTG_PY:     %s\n' "$NTG_PY"
 PAIR
 
 CASES+=(control-comment-only)

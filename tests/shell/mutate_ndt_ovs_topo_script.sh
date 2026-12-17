@@ -42,9 +42,11 @@ BASE_LAB="$(sha256sum "$LAB" | cut -d' ' -f1)"
 BASE_TOPO="$(sha256sum "$TOPO" | cut -d' ' -f1)"
 # [Co-developed with claude code -- Adam]
 # The tree ndtwin-lab falls back to when no config names one, read from the helper: mutation 5
-# hard-codes exactly that tree as "a second constant", so the literal is whatever the helper says.
+# hard-codes exactly that tree as "a second constant". Since 2026-12-14 the helper has none (the
+# value is empty), so the constant is then a fixture path no checkout is at.
+grep -q '^LAB_DEFAULT_KERNEL_DIR=' "$LAB" || { echo "refused: no LAB_DEFAULT_KERNEL_DIR in $LAB"; exit 2; }
 DEFAULT_KERNEL_DIR="$(sed -n 's/^LAB_DEFAULT_KERNEL_DIR=//p' "$LAB" | head -1)"
-[[ -n "$DEFAULT_KERNEL_DIR" ]] || { echo "refused: no LAB_DEFAULT_KERNEL_DIR in $LAB"; exit 2; }
+DEFAULT_KERNEL_DIR="${DEFAULT_KERNEL_DIR:-/nonexistent/NDT-TEST-FIXTURE/NDTwin-Kernel}"
 
 CAUGHT=0; SURVIVORS=0; WIDE_OK=0
 
@@ -260,7 +262,7 @@ report_green "N3 (widening): the refusal tests -e rather than -r" "$m"
 # the built-in KERNEL_DIR is not there, and the suite must fall back to its own checkout and stay
 # green -- not refuse, and not end at the first launch.
 m=$(mutant n4 "$LAB" \
-    "LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel" \
+    "LAB_DEFAULT_KERNEL_DIR=" \
     "LAB_DEFAULT_KERNEL_DIR=/nonexistent/NDT-TEST-FIXTURE/NDTwin-Kernel")
 report_green "N4 (widening): no lab install -- the suite uses its own checkout" "$m"
 
@@ -268,7 +270,7 @@ report_green "N4 (widening): no lab install -- the suite uses its own checkout" 
 # mkdir does that on any machine that lets it, and a directory is not a kernel tree.
 mkdir -p "$BK/empty-tree-at-the-built-in-path"
 m=$(mutant n5 "$LAB" \
-    "LAB_DEFAULT_KERNEL_DIR=/home/adam/Desktop/NDTwin-Kernel" \
+    "LAB_DEFAULT_KERNEL_DIR=" \
     "LAB_DEFAULT_KERNEL_DIR=$BK/empty-tree-at-the-built-in-path")
 report_green "N5 (widening): an empty directory at the built-in path is not a lab install" "$m"
 
