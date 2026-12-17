@@ -34,8 +34,7 @@ repository.
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
   before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
-  which installs the helper and writes the file in one run.
-  (#N)
+  which installs the helper and writes the file in one run. (#224)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
   for commands you type inside a Mininet host yourself. (#127)
@@ -277,6 +276,10 @@ repository.
   effect once the helper is reinstalled. (#71)
 - A P4 topology started by hand without `NTG_DIR` looks for NTG in the invoking user's home
   directory, also under sudo. (#87)
+- `p4_proxy/venv` can now run a P4 tutorials controller through
+  `tools/p4_exercise/run_external_controller.py`: `p4_proxy/regen_p4runtime_pb2.py` also writes the
+  `p4.tmp` module the tutorials' `p4runtime_lib` imports; which existing venv needs it run again is in
+  the P4 application guide, section 6. Not yet verified on a live fabric. (#222)
 
 #### `ndt` commands
 
@@ -383,6 +386,21 @@ repository.
   not that it will show none: `path` can still show the links a flow was sampled on (that it does
   on a fabric with no route role is not yet verified on a live fabric). The P4 app guide now says
   the same where it describes a table that is shaped like a route but does not bind. (#220)
+- `ndt check` on a fabric brought up from an app package that runs its own pipeline on at least one
+  switch no longer prints the `source` line naming `ndtwin_switch.json`, the rate of NDTwin's own
+  build or the measured ratios (0.902 at 1/256 and the other two) as the expected reading. Its
+  `sample rate` line reads `n/a (package pipeline)`, as in `ndt status`, with one line under it
+  saying that the calibration expectation (measured on an OVS fabric, 2026-09-06) was not measured
+  with this fabric's pipeline and is not applied here. The ratio, the verdict, the exit codes and the
+  output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified
+  on a live fabric. (#221)
+- `ndt status` prints the line of each sudo grant under `sudo grants` also when both are granted,
+  and the helper's line says that grant is root-equivalent: its verbs run the topology scripts and
+  the two apps as root (the verbs are named in the user guide, section 3.2). When at least one of
+  the two grants answers, `ndt status` also reads sudo's list of the account's rules; a rule there
+  that runs `mnexec` as root without a password and names no arguments gets a line, yellow on a
+  terminal, saying it is root-equivalent and not needed by `ndt`, with what to do about it (user
+  guide, section 3.2); it is not a problem for `--check`. Not yet verified on a live fabric. (#223)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line

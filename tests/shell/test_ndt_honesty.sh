@@ -1633,6 +1633,9 @@ has   "  and where the rate in force is printed"         "the lines under the ra
 crl() { bash -c "source '$NDT' >/dev/null 2>&1; check_rate_lines $1 ovs" 2>&1; }
 has   "  at 1/256 the rate lines give the shortfall"     "at 1/256 the twin under-reports by" "$(crl 256)"
 has   "  at a rate nobody measured they give none"       "no reference measurement for this rate" "$(crl 100)"
+# [Co-developed with claude code -- Adam] On a fabric whose switches run an app package's own
+# pipeline the expectation above is not applied; the help says so, and says it was not seen live.
+has   "🔴 the check entry says a package pipeline gets no calibration expectation" "On a fabric brought up from an app package that runs its own pipeline on at least one switch ('package pipeline' in 'ndt status') the sample rate line reads n/a (package pipeline), and one line under it says the calibration expectation was not measured with this fabric's pipeline and is not applied there. Not yet verified on a live fabric." "$HELP_FLAT"
 has   "  check [--force] and NDT_CHECK_SECS"             "check [--force]" "$HELP"
 has   "  --force runs it over a declared measurement"    "--force runs it over a measurement the claim declares (measuring=), which it otherwise refuses (1)." "$HELP_FLAT"
 has   "  NDT_CHECK_SECS changes the window"              "NDT_CHECK_SECS=<s> changes how long it samples (default 8 s)" "$HELP_FLAT"

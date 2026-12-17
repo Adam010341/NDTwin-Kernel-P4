@@ -114,6 +114,14 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    pipeline. The parentheses around the last command keep its `cd` inside them, so the shell stays
    at the root of the checkout, where every later command of this guide runs (apart from the bmv2 build under
    "Building bmv2 for realistic throughput").
+
+   The third command also writes the `p4.tmp` module that the P4 tutorials' controllers import, so
+   that the same venv can run one (not yet verified on a live fabric; the P4 application guide,
+   section 6). A venv you built from `p4_proxy/requirements.txt` (protobuf 5.x) before the script
+   wrote `p4.tmp` needs the third command once more, with no `pip`; a venv that still has protobuf 3.x
+   must be rebuilt first (`p4_proxy/requirements.txt`, "UPGRADING AN EXISTING VENV"), and on it the
+   script writes nothing. On a protobuf 5.x venv the script's last line ends `and p4.tmp.` when `p4.tmp`
+   is there, and it prints `replaced p4/tmp/p4config_pb2.py` on the run that adds it.
 4. NTG's Python environment. The helper runs every topology script with the interpreter its
    `NTG_PY` names (3.3), and the P4 topology hands the fabric to NTG in that same process, so that
    interpreter needs NTG's packages. Use Python 3.10 or newer: CI compiles this repository's Python
@@ -376,8 +384,23 @@ also described; the line above it is what you need):
                     taught in:  ...
 ```
 
-With `--check`, a refused or untestable grant counts as a problem. Only the two `ndt` grants are
-tested; the kernel's own grants are not.
+When both grants are live the row reads `all 2 granted` and the lines of the two grants, the
+helper's and `ovs-vsctl`'s, follow it all the same. The helper's line says what that grant amounts
+to: `sudo: lab        granted -- root-equivalent: its verbs run the topology scripts and the two apps
+as root (user guide 3.2)`. The verbs it means are `topo-start`, `ovs-topo-start` and
+`ovs-topo-4host` (the topology scripts), `energy-start` and `sim-start` (the two apps), and
+`topo-cmd`, which types into the topology's console, a root shell at a `mininet>` prompt (see the
+paragraph after the default file above). When at least one of the two grants is live, `ndt status`
+also reads sudo's list of your rules (`sudo -n -l`); if that list holds a rule that runs `mnexec` as
+root without a password and names no arguments (the bare line at the end of this section), it adds a
+line, `sudo: mnexec     granted with no limit on its arguments:
+root-equivalent, and ndt does not need it -- ...`, which says to remove that rule unless you run the
+maintainers' tools that need it. That line is yellow on a terminal; through a pipe, or with
+`NO_COLOR` set to a non-empty value, it has no colour. The helper's line and the `mnexec` line are
+not yet verified on a live fabric.
+
+With `--check`, a refused or untestable grant counts as a problem; the `mnexec` line does not.
+Only the two `ndt` grants are tested; the kernel's own grants are not.
 
 Pings between hosts need no grant beyond the helper's. `ndt ping h1:h3 --for 60s` (4.12) starts them in
 the background and reads each stream's loss afterwards, and `ndt ping h1:10.0.0.2 --for 2s --wait` is
@@ -417,7 +440,9 @@ The maintainers' tools that run other commands inside a host (`tools/p4_health/`
 and the `FAULTS_TC` and `FAULTS_KILL` forms in `tools/test_workflow/faults.sh`) need forms these lines
 do not cover. For them the line is the bare one, `$USER ALL=(root) NOPASSWD: /usr/bin/mnexec`, and it
 is root-equivalent: `mnexec -a <pid> <any command>` runs any command as root. Give it only on a lab
-machine, to a user who may be root there.
+machine, to a user who may be root there. To take it away again, delete that line from the file
+under `/etc/sudoers.d/` you added it to, editing the file with `sudo visudo -f <that file>`; `ndt`
+does not need it.
 
 ### 3.3 The helper's config file `/etc/ndtwin-lab.conf`
 
@@ -968,8 +993,8 @@ line says which of three cases it is:
   more traffic or check over a longer window (`NDT_CHECK_SECS`).
 - `twin reads zero; not judged, the sample rate is not known: <reason>`: `ndt check` cannot tell
   the rate the switches sample at, so it does not judge. This is the case under an app package that
-  runs its own pipeline or one it cannot read, when not every switch uses `cooperative` telemetry,
-  on a fabric older than the built pipeline, when no running fabric was identified, or when the
+  runs its own pipeline on at least one switch or one it cannot read, when not every switch uses
+  `cooperative` telemetry, on a fabric older than the built pipeline, when no running fabric was identified, or when the
   rate read is not one number (the reason then quotes the words of the `sample rate` line:
   `SAMPLING DISABLED`, `NO sFlow record on any bridge`, `sFlow records DISAGREE`, `UNREADABLE` or
   `unknown`). The same `not judged` line ends `the interface's packet counter went backwards` when
@@ -977,7 +1002,12 @@ line says which of three cases it is:
 
 R is the rate printed on the `sample rate` line under the ratio. When the rate is not known, the
 `sample rate` line can still show a number (read from the built pipeline); these lines did not use
-it. N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
+it. The exception is a fabric brought up from an app package that runs its own pipeline on at least
+one switch: there the line reads `n/a (package pipeline)`, as in `ndt status`, and one line under it
+says that the calibration expectation (the ratio `ndt check` otherwise gives as the expected reading
+for the rate in force, measured on an OVS fabric on 2026-09-06) was not measured with this fabric's
+pipeline and is not applied here. That output has not been verified on a live fabric.
+N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
 reads 5.0 there.
 
 ### 4.6 Sampling rate and the other knobs
