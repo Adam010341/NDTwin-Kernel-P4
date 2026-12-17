@@ -224,7 +224,7 @@ back, it removes the grants file, says so, and the previous one stays in its kee
 config file it replaces is kept beside it as `<file>.keep.1`, `.keep.2`, ... (a copy already kept is
 not made twice); it says which. It never overwrites or removes these files. It refuses, before
 writing anything, a path that is a symbolic link or not a regular file, and a grant names each
-program at the path `type -P` finds on the installer's PATH (root's PATH when it runs under `sudo`),
+program at the path `type -P` finds on the installer's PATH (the PATH `sudo` gives it, under `sudo`),
 as found, when that path is absolute and made only of the characters `A-Z a-z 0-9 . _ + / -`, and
 only when root alone can change what it leads to: every directory on the way, the directory of every
 symbolic link on the way, and the file are root-owned and not group- or other-writable. Otherwise it
@@ -247,8 +247,7 @@ can differ from what a run under `sudo` writes. `sudo tools/test_workflow/ndtwin
 `/etc/sudoers.d/ndtwin-lab` (it refuses, and removes nothing, when the grants file was not written
 by the installer); `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. It
 never removes the `.keep` files and says where they are. A grants or config file whose first line is
-the installer's is removed whole, lines added by hand included. Not yet verified on a live machine:
-the installer has been run only by its tests, into a scratch directory with a stand-in for `visudo`.
+the installer's is removed whole, lines added by hand included.
 
 To install the helper alone, by hand:
 
@@ -287,8 +286,8 @@ do not widen them to the bare programs.
 
 The installer of 3.1 writes this file, with the P4 power line when P4 power control is included and
 the OVS power and link-fault lines when asked (`--ovs-power`, `--link-faults`), naming each program
-at the path where root's PATH finds it when only root can change that path, else at the path shown
-here (3.1). It rewrites `/etc/sudoers.d/ndtwin-lab` whole each time, so put lines of your own in a
+at the path the installer finds it at on the PATH `sudo` gives it, when only root can change that
+path, else at the path shown here (3.1). It rewrites `/etc/sudoers.d/ndtwin-lab` whole each time, so put lines of your own in a
 file of your own under `/etc/sudoers.d/`, checked the same way. To write the file by hand instead,
 write it somewhere safe, let `visudo` check it, and only then install it, so that a typo cannot lock
 sudo:

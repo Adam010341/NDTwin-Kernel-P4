@@ -180,14 +180,14 @@ repository.
   `/etc/ndtwin-lab.conf` in one command, with the P4 power helper and its grant when the bmv2 binary
   is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
   installed, and a second run changes nothing. A grants or config file it replaces is kept beside
-  it as `<file>.keep.N` and never overwritten or removed. A grant names a program where root's PATH
-  finds it, only when root alone can change that path; it warns, and installs anyway, when a
-  directory on the helper's path (`/usr/local/sbin` or one above it) can be written by group or
-  others, which lets them replace the helper the grants run as root (fix: `chown root <dir>; chmod
-  go-w <dir>`).
+  it as `<file>.keep.N` and never overwritten or removed. A grant names a program where the PATH
+  sudo gives the installer finds it, only when root alone can change that path. For a directory on
+  the helper's path (`/usr/local/sbin` or one above it) that root owns and group or others can
+  write, it warns and installs anyway, since they can replace the helper the grants run as root
+  (fix: `chown root <dir>; chmod go-w <dir>`); for one owned by another account it refuses.
   `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
-  grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. Not yet verified on a
-  live machine. (#N)
+  grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it.
+  (#N)
 
 #### Python SDK (`sdk/python`, now 1.3.0)
 

@@ -205,7 +205,7 @@ report "I15: nothing checks that /etc/sudoers reads /etc/sudoers.d" "$m" \
        "🔴 an /etc/sudoers without @includedir /etc/sudoers.d is warned about"
 
 m=$(mutant i16 "$INST" \
-    "        if [[ \"\${f##*.keep.}\" =~ ^[0-9]+\$ ]] && [[ -e \"\$f\" || -L \"\$f\" ]]; then printf '  %-34s kept (a file this installer replaced)\\n' \"\${f#\"\$INST_ROOT\"}\"" \
+    "        if [[ \"\${f##*.keep.}\" =~ ^[0-9]+\$ ]] && [[ -e \"\$f\" || -L \"\$f\" ]]; then printf '  %-34s kept (never removed)\\n' \"\${f#\"\$INST_ROOT\"}\"" \
     '        rm -rf "$f"; if false; then :')
 report "I16: an uninstall deletes the keep files" "$m" \
        "🔴 the helper, the power helper and the grants are gone; the config and every keep file stay"
@@ -344,6 +344,25 @@ m=$(mutant ar9 "$INST" \
     '            absent)    : ;;')
 report "A-r9: a missing program gets no note" "$m" \
        "P11 not on the PATH: the guide's path, and the note says so"
+
+# [Co-developed with claude code -- Adam]
+m=$(mutant ar11 "$INST" \
+    '    if [[ "$ROC_OBJ" == "$g" && "$ROC_WHY" != "$g is a directory" ]]; then' \
+    '    if true; then')
+report "A-r11: the refusal offers an install at the guide's path even when it cannot help" "$m" \
+       "🔴 and it names the fix for the directory that failed, without offering an install that cannot help"
+
+m=$(mutant ar12 "$INST" \
+    '    if [[ "$ROC_OBJ" == "$g" && "$ROC_WHY" != "$g is a directory" ]]; then' \
+    '    if false; then')
+report "A-r12: the refusal never offers an install at the guide's path" "$m" \
+       "🔴 F5 not on the PATH and the file at the guide's path not root's: refused, and an install there is offered"
+
+m=$(mutant ar13 "$INST" \
+    'goes="This warning alone does not stop the install."' \
+    'goes="Installing anyway."')
+report "A-r13: the warning says the install goes on, before the checks that can still stop it" "$m" \
+       "🔴 F4 the warning does not say it is installing anyway"
 
 m=$(mutant i33 "$INST" \
     '        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then' \

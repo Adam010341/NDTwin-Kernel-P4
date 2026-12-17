@@ -41,8 +41,6 @@
 # first line is this installer's is removed whole, lines added by hand below it included; --purge
 # also removes /etc/ndtwin-lab.conf on the same condition. The .keep files are never removed.
 #
-# Not yet verified on a live machine: run only by tests/shell/test_ndtwin_lab_install.sh.
-#
 # 🔴 A sudoers file with a syntax error locks sudo, for the administrator too. So the grants are
 #    written to a temporary file beside the target (its name has a dot, which sudo's @includedir
 #    skips), checked with `visudo -cf`, and only then renamed over the target, which is atomic; an
@@ -52,7 +50,7 @@
 #    when the copy back fails, the grants file is removed and the previous one stays in its keep
 #    file. The kept files have a dot in their names, so sudo ignores them. A path that is a symbolic
 #    link or not a regular file is refused before anything is written. A grant names each program
-#    at the path `type -P` finds on the installer's PATH (root's PATH when it runs under sudo), as
+#    at the path `type -P` finds on the installer's PATH (the PATH sudo gives it, under sudo), as
 #    found, when that path is absolute and made only of the characters [A-Za-z0-9._+/-], and only
 #    when root alone can change what it leads to: every directory on the way, the directory of
 #    every symbolic link on the way, and the file are root-owned and not group- or other-writable.
@@ -113,7 +111,7 @@ usage: sudo tools/test_workflow/ndtwin-lab-install [--user NAME] [--no-p4-power]
             tools/test_workflow/ndtwin-lab-install --print-sudoers [--user NAME] [--no-p4-power]
                 [--ovs-power] [--link-faults]
 --print-sudoers run without sudo looks programs up on your own PATH, so its paths can differ
-from what a run under sudo writes. Not yet verified on a live machine (user guide section 3.1).
+from what a run under sudo writes (user guide section 3.1).
 USAGE
     exit 2
 }
@@ -268,7 +266,11 @@ resolve_prog() {
         unsafe:*)  msg+=", and neither is $p (${why#unsafe:})" ;;
         unnamable) msg+=", and $p cannot be written in a grant" ;;
     esac
-    die "$msg; nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), or install $prog at $g, then run this again"
+    # Installing the program at the guide's path changes the result only when the file there is what failed.
+    if [[ "$ROC_OBJ" == "$g" && "$ROC_WHY" != "$g is a directory" ]]; then
+        die "$msg; nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), or install $prog at $g, then run this again"
+    fi
+    die "$msg; nothing was written. $(fix_for "$ROC_WHY" "$ROC_OBJ"), then run this again"
 }
 
 # fix_for <why> <object> -- the fix a user can follow for one reason root_only_chain gave.
@@ -286,7 +288,7 @@ fix_for() {
 # allows and how to fix it, and the run goes on; an object owned by another account, or a path that
 # cannot be read, refuses.
 helper_paths_ok() {
-    local helpers=("$INST_HELPER") h d m who goes="Installing anyway." seen=" "
+    local helpers=("$INST_HELPER") h d m who goes="This warning alone does not stop the install." seen=" "
     [[ "$P4_INCLUDED" != yes ]] || helpers+=("$INST_POWER")
     [[ "$MODE" != print ]] || goes="The grants are printed anyway."
     for h in "${helpers[@]}"; do
@@ -613,7 +615,7 @@ if [[ "$MODE" == uninstall ]]; then
     # The earlier files are the user's; an uninstall never takes them.
     for f in "$(dest "$INST_SUDOERS")".keep.* "$(dest "$INST_CONF")".keep.*; do
         # Only names this installer's own naming makes are its files; any other name is left as it is.
-        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then printf '  %-34s kept (a file this installer replaced)\n' "${f#"$INST_ROOT"}"
+        if [[ "${f##*.keep.}" =~ ^[0-9]+$ ]] && [[ -e "$f" || -L "$f" ]]; then printf '  %-34s kept (never removed)\n' "${f#"$INST_ROOT"}"
         elif [[ -e "$f" || -L "$f" ]]; then printf '  %-34s left as it is\n' "${f#"$INST_ROOT"}"; fi
     done
     say "ndtwin-lab-install: done"
@@ -621,7 +623,7 @@ if [[ "$MODE" == uninstall ]]; then
 fi
 
 resolve_user
-command -v visudo >/dev/null 2>&1 || die "visudo was not found on root's PATH, so the grants cannot be checked; nothing was written. Install the sudo package, which provides visudo, then run this again"
+command -v visudo >/dev/null 2>&1 || die "visudo was not found on the PATH sudo gives the installer, so the grants cannot be checked; nothing was written. Install the sudo package, which provides visudo, then run this again"
 decide_p4
 [[ "$P4_INCLUDED" == no || -f "$INST_POWER_SRC" ]] || die "no $INST_POWER_SRC in this checkout; nothing was written"
 old_values

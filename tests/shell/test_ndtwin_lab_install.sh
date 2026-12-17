@@ -441,7 +441,7 @@ check "🔴 the helper, the power helper and the grants are gone; the config and
       "./etc/ndtwin-lab.conf ./etc/sudoers.d/ndtwin-lab.keep.1 ./etc/sudoers.d/ndtwin-lab.keep.2 " "$(files_in "$S1")"
 check "  each keep file with the bytes it was made with" "$keep1_sha $keep2_sha" \
       "$(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.keep.1") $(sha256sum < "$S1/etc/sudoers.d/ndtwin-lab.keep.2")"
-check "  and it says where the earlier files are"  yes "$(grep -qE '/etc/sudoers.d/ndtwin-lab.keep.2 +kept \(a file this installer replaced\)' <<<"$out" && echo yes || echo no)"
+check "  and it says where the earlier files are"  yes "$(grep -qE '/etc/sudoers.d/ndtwin-lab.keep.2 +kept \(never removed\)' <<<"$out" && echo yes || echo no)"
 out="$(run_inst "$S1" -- --uninstall --purge)"
 check "--purge removes the config file the installer wrote, and still keeps the keep files" \
       "./etc/sudoers.d/ndtwin-lab.keep.1 ./etc/sudoers.d/ndtwin-lab.keep.2 " "$(files_in "$S1")"
@@ -491,10 +491,15 @@ check "  and keep.1 and keep.2 are as they were"    "$hand $inst1" \
 printf 'a file of the user\n' > "$S12/etc/sudoers.d/ndtwin-lab.keep.mine"
 out="$(run_inst "$S12" -- --uninstall)"
 check "K17 an uninstall lists every keep file as kept" "3" \
-      "$(grep -cE '/etc/sudoers.d/ndtwin-lab.keep.[123] +kept \(a file this installer replaced\)' <<<"$out")"
+      "$(grep -cE '/etc/sudoers.d/ndtwin-lab.keep.[123] +kept \(never removed\)' <<<"$out")"
 check "🔴 a user's ndtwin-lab.keep.mine is listed as left as it is, not as the installer's" "yes no" \
       "$(grep -qE '/etc/sudoers.d/ndtwin-lab.keep.mine +left as it is' <<<"$out" && echo yes || echo no) $(grep -qE 'keep.mine +kept' <<<"$out" && echo yes || echo no)"
 check "  and it is still there"                    "a file of the user" "$(cat "$S12/etc/sudoers.d/ndtwin-lab.keep.mine")"
+# (F2) a numeric name the installer did not necessarily make: the same plain label, claiming nothing.
+printf 'a file of the user\n' > "$S12/etc/sudoers.d/ndtwin-lab.keep.9"
+out="$(run_inst "$S12" -- --uninstall)"
+check "🔴 a numeric keep name is labelled kept, never as a file this installer replaced" "yes no" \
+      "$(grep -qE '/etc/sudoers.d/ndtwin-lab.keep.9 +kept \(never removed\)$' <<<"$out" && echo yes || echo no) $(has "replaced" "$out")"
 check "  and they are all still there"              "$hand $inst1 $hand2" \
       "$(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.1") $(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.2") $(sha256sum < "$S12/etc/sudoers.d/ndtwin-lab.keep.3")"
 # (K7) a user's own file already at keep.1: left byte for byte, the replaced file goes to keep.2.
@@ -675,8 +680,16 @@ check "P11 not on the PATH: the guide's path, and the note says so" "/usr/bin/ov
 out="$(pr "" STAT_FAKE_WRITABLE=/usr/bin)"
 check "🔴 P12 not on the PATH and the guide's directory not root's alone: refused" "1 yes" \
       "$(rc_of "$out") $(has "refusing to grant ovs-vsctl: /usr/bin/ovs-vsctl, the path the user guide shows, is not a path only root can change (/usr/bin can be written by group or others); nothing was written" "$out")"
-check "🔴 and it names a fix a user can follow"   yes \
-      "$(has "Make /usr/bin owned by root and not writable by group or others (chown root /usr/bin; chmod go-w /usr/bin), or install ovs-vsctl at /usr/bin/ovs-vsctl, then run this again" "$out")"
+check "🔴 and it names the fix for the directory that failed, without offering an install that cannot help" "yes no" \
+      "$(has "Make /usr/bin owned by root and not writable by group or others (chown root /usr/bin; chmod go-w /usr/bin), then run this again" "$out") $(has "or install ovs-vsctl" "$out")"
+# (F5) the file at the guide's path is what failed: installing the program there can change the result.
+if [[ -e /usr/bin/ovs-vsctl ]]; then
+    out="$(pr "" STAT_FAKE_NOTROOT=/usr/bin/ovs-vsctl)"
+    check "🔴 F5 not on the PATH and the file at the guide's path not root's: refused, and an install there is offered" "1 yes" \
+          "$(rc_of "$out") $(has "Make /usr/bin/ovs-vsctl owned by root and not writable by group or others (chown root /usr/bin/ovs-vsctl; chmod go-w /usr/bin/ovs-vsctl), or install ovs-vsctl at /usr/bin/ovs-vsctl, then run this again" "$out")"
+else
+    echo "  skipped  F5 file branch: this machine has no /usr/bin/ovs-vsctl for the stand-in to answer for"
+fi
 S14="$(new_stage)"
 out="$(run_inst "$S14" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_WRITABLE=/usr/bin -- --no-p4-power)"
 check "  and an install run writes nothing"         "1 " "$(rc_of "$out") $(files_in "$S14")"
@@ -686,8 +699,14 @@ check "P13 a found path sudo would read specially: the guide's path, and the not
 S14b="$(new_stage)"
 out="$(run_inst "$S14b" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local/sbin -- --no-p4-power)"
 check "🔴 P14 a group-writable /usr/local/sbin: a warning that says what it allows and the fix, and the install completes" "0 yes yes" \
-      "$(rc_of "$out") $(has "ndtwin-lab-install: warning: /usr/local/sbin can be written by group or others (mode 775), so /usr/local/sbin/ndtwin-lab is not a path only root can change: a member of the group that owns /usr/local/sbin can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local/sbin; chmod go-w /usr/local/sbin. Installing anyway." "$out") $([[ -f "$S14b/etc/sudoers.d/ndtwin-lab" && -f "$S14b/usr/local/sbin/ndtwin-lab" ]] && echo yes || echo no)"
+      "$(rc_of "$out") $(has "ndtwin-lab-install: warning: /usr/local/sbin can be written by group or others (mode 775), so /usr/local/sbin/ndtwin-lab is not a path only root can change: a member of the group that owns /usr/local/sbin can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local/sbin; chmod go-w /usr/local/sbin. This warning alone does not stop the install." "$out") $([[ -f "$S14b/etc/sudoers.d/ndtwin-lab" && -f "$S14b/usr/local/sbin/ndtwin-lab" ]] && echo yes || echo no)"
 check "  and nothing says it refused"               no "$(has "refusing" "$out")"
+check "🔴 F4 the warning does not say it is installing anyway" no "$(has "Installing anyway" "$out")"
+# (F4) a warning followed by a refusal that stops the run: the text printed first is still true.
+S14g="$(new_stage)"; mkdir -p "$S14g/etc/sudoers.d"; ln -s "$T/linked-file" "$S14g/etc/sudoers.d/ndtwin-lab"
+out="$(run_inst "$S14g" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local/sbin -- --no-p4-power)"
+check "🔴 F4 a warning, then a refusal: rc 1, the warning does not claim an install, nothing written" "1 yes yes no " \
+      "$(rc_of "$out") $(has "Fix it with: chown root /usr/local/sbin; chmod go-w /usr/local/sbin. This warning alone does not stop the install." "$out") $(has "refusing: /etc/sudoers.d/ndtwin-lab is a symbolic link" "$out") $(has "Installing anyway" "$out") $(files_in "$S14g" | sed 's|\./etc/sudoers.d/ndtwin-lab ||')"
 S14c="$(new_stage)"
 out="$(run_inst "$S14c" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_WRITABLE=/usr/local/sbin -- --no-p4-power)"
 check "P14b an other-writable /usr/local/sbin: the warning says any user, and the install completes" "0 yes yes" \
@@ -698,7 +717,7 @@ check "  --print-sudoers warns the same, and prints the grants" "0 yes yes" \
 S14d="$(new_stage)"
 out="$(run_inst "$S14d" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local -- --no-p4-power)"
 check "🔴 P14c a group-writable /usr/local: a warning naming /usr/local, and the install completes" "0 yes no yes" \
-      "$(rc_of "$out") $(has "ndtwin-lab-install: warning: /usr/local can be written by group or others (mode 775), so /usr/local/sbin/ndtwin-lab is not a path only root can change: a member of the group that owns /usr/local can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local; chmod go-w /usr/local. Installing anyway." "$out") $(has "warning: /usr/local/sbin can be written" "$out") $([[ -f "$S14d/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no)"
+      "$(rc_of "$out") $(has "ndtwin-lab-install: warning: /usr/local can be written by group or others (mode 775), so /usr/local/sbin/ndtwin-lab is not a path only root can change: a member of the group that owns /usr/local can replace /usr/local/sbin/ndtwin-lab, which the grants run as root. Fix it with: chown root /usr/local; chmod go-w /usr/local. This warning alone does not stop the install." "$out") $(has "warning: /usr/local/sbin can be written" "$out") $([[ -f "$S14d/etc/sudoers.d/ndtwin-lab" ]] && echo yes || echo no)"
 S14e="$(new_stage)"
 out="$(run_inst "$S14e" PATH="$STATBIN:$BIN" "${FAKE[@]}" STAT_FAKE_GWRITABLE=/usr/local:/usr/local/sbin -- --no-p4-power)"
 check "  both writable: one warning for each, and the install completes" "0 2" \
@@ -713,16 +732,16 @@ check "P15 ifconfig and tc found at links are named as found, in every command" 
 check "  P0"                                       yes "$(names_ok "$(rule_lines "$out")")"
 
 # ==============================================================================================
-echo "15. refusals and help name a fix, and the help says what is not verified"
+echo "15. refusals and help name a fix, and the help carries no not-verified note"
 NOVISUDO="$T/bin-novisudo"; mkdir -p "$NOVISUDO"
 for f in "$BIN"/*; do [[ "${f##*/}" == visudo ]] || ln -s "$(readlink -f "$f")" "$NOVISUDO/${f##*/}"; done
 S15="$(new_stage)"
 out="$(run_inst "$S15" PATH="$NOVISUDO" -- --no-p4-power)"
 check "🔴 no visudo: refused, nothing written, and it says what to install" "1  yes" \
-      "$(rc_of "$out") $(files_in "$S15") $(has "visudo was not found on root's PATH, so the grants cannot be checked; nothing was written. Install the sudo package, which provides visudo, then run this again" "$out")"
+      "$(rc_of "$out") $(files_in "$S15") $(has "visudo was not found on the PATH sudo gives the installer, so the grants cannot be checked; nothing was written. Install the sudo package, which provides visudo, then run this again" "$out")"
 out="$(run_inst "$(new_stage)" -- --help)"
-check "🔴 the help says --print-sudoers without sudo reads your own PATH, and that it is not verified live" "2 yes yes" \
-      "$(rc_of "$out") $(has "--print-sudoers run without sudo looks programs up on your own PATH, so its paths can differ" "$out") $(has "Not yet verified on a live machine (user guide section 3.1)." "$out")"
+check "🔴 the help says --print-sudoers without sudo reads your own PATH, and carries no not-verified note" "2 yes no" \
+      "$(rc_of "$out") $(has "--print-sudoers run without sudo looks programs up on your own PATH, so its paths can differ" "$out") $(has "Not yet verified" "$out")"
 
 # ==============================================================================================
 echo "11. it never ran sudo"
