@@ -141,10 +141,10 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    Then name `/home/<user>/ntg-venv/bin/python` as `NTG_PY` in `/etc/ndtwin-lab.conf` (3.3). An
    interpreter without `nornir` stops the P4 bring-up with `this interpreter has no 'nornir'`.
 
-Then do 3.1 (install the helper), 3.2 (the two sudo grants) and 3.3 (the config file naming this
-checkout) before the first `ndt up`. Without 3.3 it refuses on both planes; without the helper or
-its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What the `ovs-vsctl` grant guards
-is in the table of 3.2.
+Then run the installer of 3.1 before the first `ndt up`: one command installs the helper (3.1), its
+sudo grants (3.2) and the config file naming this checkout (3.3). Without 3.3 it refuses on both
+planes; without the helper or its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What
+the `ovs-vsctl` grant guards is in the table of 3.2.
 
 ### Building bmv2 for realistic throughput
 
@@ -211,6 +211,55 @@ namespace and nothing else of the host (not its mount namespace, no `mnexec`), s
 `mnexec` grant; one call is at most 600 s of ping. Install it from the checkout, once, and again after you update the checkout:
 
 ```bash
+sudo tools/test_workflow/ndtwin-lab-install
+```
+
+That one command installs the helper as `/usr/local/sbin/ndtwin-lab`, writes the sudo grants of 3.2
+to `/etc/sudoers.d/ndtwin-lab` for the account that ran `sudo` (`--user <name>` names another), and
+writes the config file of 3.3. When the bmv2 binary that `p4_proxy/mininet/bmv2_binary_override`
+names is an executable, it also installs the P4 power helper and its grant ("P4 power control" in
+3.2); `--no-p4-power` leaves them out, and when the binary is not there yet it says so, with the
+path the override names (or that it names none): run it again after you build bmv2 ("Building bmv2
+for realistic throughput" above). `--ovs-power` and `--link-faults` add the optional lines of 3.2.
+These options are not remembered: each run writes the grants its own options ask for, and names any
+optional grant of the earlier file it drops. When the earlier grants file was not written by the
+installer, or was written for another account, it says only how many of its rule lines the new file
+does not have, and where they are kept. It refuses to start when `visudo -c` finds the sudo
+configuration already broken, checks the grants with `visudo -cf` before it installs them, never
+edits the file in place, and if `visudo -c` then finds the whole configuration broken it puts the
+previous file back, or removes the new one when there was none; if the previous file cannot be put
+back, it removes the grants file, says so, and the previous one stays in its keep file. A grants or
+config file it replaces is kept beside it as `<file>.keep.1`, `.keep.2`, ... (a copy already kept is
+not made twice); it says which. It never overwrites or removes these files. It refuses, before
+writing anything, a path that is a symbolic link or not a regular file, and a grant names each
+program at the path `type -P` finds on the installer's PATH (the PATH `sudo` gives it, under `sudo`),
+as found, when that path is absolute and made only of the characters `A-Z a-z 0-9 . _ + / -`, and
+only when root alone can change what it leads to: every directory on the way, the directory of every
+symbolic link on the way, and the file are root-owned and not group- or other-writable. Otherwise it
+names the path this guide shows, checked the same way, and says why; such a grant lets the plain
+`sudo <program>` call through only when that file is the one sudo runs, as the note says. When the
+guide's path fails the check too it refuses and writes nothing. It applies the same check to
+`/usr/local/sbin`. A directory on the helper's path that group or others can write
+(`/usr/local/sbin` itself, or one above it such as `/usr/local`) gets a warning, and the install
+goes on: a member of that group (any user, when others can write it) can replace the helper that the
+grants run as root, so fix it with `chown root <dir>; chmod go-w <dir>` for the directory the
+warning names. A directory on that path owned by an account other than root, or a path that cannot
+be read, refuses, and it names which. Run it with `sudo`, so that it looks programs up on the PATH
+sudo uses. It warns when `/etc/sudoers` has no `@includedir /etc/sudoers.d` line, without which sudo
+does not read the grants. It prints each file with `installed` or `unchanged`, and run again with
+nothing changed it changes nothing. Check the result with `sudo ndtwin-lab config` and `ndt status`
+(its `sudo grants` row). `tools/test_workflow/ndtwin-lab-install --print-sudoers` prints the grants
+it would write, without root; run without `sudo` it looks programs up on your own PATH, so its paths
+can differ from what a run under `sudo` writes. `sudo tools/test_workflow/ndtwin-lab-install
+--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and
+`/etc/sudoers.d/ndtwin-lab` (it refuses, and removes nothing, when the grants file was not written
+by the installer); `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. It
+never removes the `.keep` files and says where they are. A grants or config file whose first line is
+the installer's is removed whole, lines added by hand included.
+
+To install the helper alone, by hand:
+
+```bash
 sudo install -o root -g root -m 755 tools/test_workflow/ndtwin-lab /usr/local/sbin/ndtwin-lab
 ```
 
@@ -243,8 +292,13 @@ Grant only what you use. The default file below holds the two `ndt` grants. Add 
 that follow it only for the feature they name; they are scoped to what the kernel actually runs, so
 do not widen them to the bare programs.
 
-Write the rule file somewhere safe, let `visudo` check it, and only then install it, so that a typo
-cannot lock sudo:
+The installer of 3.1 writes this file, with the P4 power line when P4 power control is included and
+the OVS power and link-fault lines when asked (`--ovs-power`, `--link-faults`), naming each program
+at the path the installer finds it at on the PATH `sudo` gives it, when only root can change that
+path, else at the path shown here (3.1). It rewrites `/etc/sudoers.d/ndtwin-lab` whole each time, so put lines of your own in a
+file of your own under `/etc/sudoers.d/`, checked the same way. To write the file by hand instead,
+write it somewhere safe, let `visudo` check it, and only then install it, so that a typo cannot lock
+sudo:
 
 ```bash
 tmp=$(mktemp)
@@ -284,8 +338,10 @@ P4 power control. Every power-off of a bmv2 switch, and every power-on of one th
 through the API (§8 of the [API document](2026-01-02_ndt_api.md)) or the Python client's
 `power_off` and `power_on`, makes the kernel run
 `sudo -n /usr/local/sbin/ndtwin-p4-power off|on <switch>`. That program is a root-owned
-copy of `tools/p4_power_helper.py`; nothing installs it for you. Install it once, and again when
-that file changes in a checkout you update:
+copy of `tools/p4_power_helper.py`. The installer of 3.1 installs it and its grant when the bmv2
+binary that `p4_proxy/mininet/bmv2_binary_override` names is an executable (it says which path it
+looked at). The installer's P4-power part has not yet been run on a live machine. Run the installer again after you build bmv2 or change that override, and when
+`tools/p4_power_helper.py` changes in a checkout you update. By hand, install it with
 
 ```bash
 sudo install -o root -g root -m 755 tools/p4_power_helper.py /usr/local/sbin/ndtwin-p4-power
@@ -390,11 +446,22 @@ does not need it.
 
 ### 3.3 The helper's config file `/etc/ndtwin-lab.conf`
 
-Write this file before the first `ndt up`. The helper has no built-in paths, so `ndt up` refuses
-until the file names your checkout (`KERNEL_DIR`), and the topology does not start until it names
-NTG's interpreter (`NTG_PY`, both planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`). The
-helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR`
-from it too, as your user, under the same trust rules, so keep it mode 644:
+This file must exist before the first `ndt up`. The helper has no built-in paths, so `ndt up`
+refuses until the file names your checkout (`KERNEL_DIR`), and the topology does not start until it
+names NTG's interpreter (`NTG_PY`, both planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`).
+The helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR`
+from it too, as your user, under the same trust rules, so keep it mode 644.
+
+The installer of 3.1 writes it: `KERNEL_DIR` is the checkout you ran it from, and each other key
+comes from its option (`--ntg-py`, `--ntg-dir`, `--energy-dir`, `--sim-dir`), else from the file
+already installed when the helper would use that file, else from the directory that holds the
+checkout (call it D): `NTG_PY` is `D/ntg-venv/bin/python` when that is an executable, `NTG_DIR` is
+`D/Network-Traffic-Generator` when it holds `network_traffic_generator.py`, `ENERGY_DIR` is
+`D/Energy-Saving-App` when it holds an executable `energy_saving_app`, and `SIM_DIR` is
+`D/Simulation-Platform-Manager` when it holds an executable `simulation_platform_manager`. With the
+checkout cloned in your home directory, D is your home, where section 2 puts NTG and its venv;
+anywhere else, give the options. It prints each key with where it came from, and a key it could not
+fill as `not set`, with the option that sets it. To write the file by hand:
 
 ```bash
 sudo install -o root -g root -m 644 /dev/stdin /etc/ndtwin-lab.conf <<'EOF'

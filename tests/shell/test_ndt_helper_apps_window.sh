@@ -332,6 +332,7 @@ G0="$(inner 'LAB=/usr/local/sbin/ndtwin-lab; guard_lab_acts_in_this_tree; echo R
 check "🔴 no tree: the bring-up guard refuses"            "1" "$(rc_of "$G0")"
 has   "🔴 no tree: the guard says KERNEL_DIR is not set"   "KERNEL_DIR not set (no " "$G0"
 has   "  and says how to set it"                          "Set KERNEL_DIR=$FIX in " "$G0"
+has   "  and names the installer, run from this checkout" "or from $FIX run:  sudo tools/test_workflow/ndtwin-lab-install" "$G0"
 hasnt "  and has not 'built-in default'"                  "built-in default" "$G0"
 hasnt "  and prints no empty path"                        "come from      " "$G0"
 # [Co-developed with claude code -- Adam] Two trees: moving KERNEL_DIR keeps the file's other lines.
@@ -341,6 +342,7 @@ check "🔴 two trees: the guard refuses"                     "1" "$(rc_of "$G2"
 has   "🔴 two trees: it says to change the KERNEL_DIR= line and keep the others" "change the KERNEL_DIR= line of " "$G2"
 hasnt "  and prints no command that overwrites the config file" "/dev/stdin" "$G2"
 hasnt "  and does not say the helper's header gives the command" "header gives the command" "$G2"
+has   "  and names the installer, which keeps the other keys" "sudo tools/test_workflow/ndtwin-lab-install  (it keeps the other keys of a file it can read and trust)" "$G2"
 # A refused config: the not-set source sends the user to the reason first.
 printf 'KERNEL_DIR=%s\n' "$FIX/othertree" > "$FIX/conf/refused.conf"; chmod 644 "$FIX/conf/refused.conf"
 has   "🔴 a refused config: the source says 'sudo ndtwin-lab config' says why" \

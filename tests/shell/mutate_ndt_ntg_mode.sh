@@ -513,10 +513,22 @@ report "N60: an empty NTG_DIR default is still called the built-in default" "$m"
        "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set"
 
 m=$(mutant n61 "$NDT" \
-    '        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF (user guide section 3.3), then check it with:  sudo ndtwin-lab config"' \
+    '        [[ "$src" == "NTG_DIR not set"* ]] && err "  Set NTG_DIR=<your NTG checkout> in $LAB_CONF, or run:  sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then check it with:  sudo ndtwin-lab config"' \
     '        :')
 report "N61: ndt ntg does not say how to set NTG_DIR" "$m" \
        "  and says how to set it"
+
+m=$(mutant n62 "$NDT" \
+    'or run:  sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then' \
+    '(user guide section 3.3); then')
+report "N62: ndt ntg does not name the installer option" "$m" \
+       "  and names the installer option that sets it"
+
+m=$(mutant n64 "$NDT" \
+    '  (user guide 3.1; its grant options are not remembered, so give --ovs-power or --link-faults again if you use them); then' \
+    '  (user guide 3.1); then')
+report "N64: ndt ntg does not say the grant options are not remembered" "$m" \
+       "  and says the installer's grant options are not remembered"
 
 echo
 NOW_NDT=$(sha256sum "$NDT" "$MOD" "$BRIDGE" | cut -d' ' -f1 | tr '\n' ' ')

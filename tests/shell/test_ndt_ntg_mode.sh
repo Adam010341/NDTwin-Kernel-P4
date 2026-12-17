@@ -198,6 +198,8 @@ check "  rc 1"                                       "RC=1" "$(grep -m1 '^RC=' <
 out="$(inner 'LAB_DEFAULT_NTG_DIR=; cmd_ntg; echo RC=$?')"
 has   "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set" "NTG_DIR not set (no " "$out"
 has   "  and says how to set it"                    "Set NTG_DIR=<your NTG checkout> in " "$out"
+has   "  and names the installer option that sets it" "sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>" "$out"
+has   "  and says the installer's grant options are not remembered" "its grant options are not remembered, so give --ovs-power or --link-faults again if you use them" "$out"
 hasnt "  and has not 'built-in default'"            "built-in default" "$out"
 check "  rc 1, nothing read or edited"              "RC=1" "$(grep -m1 '^RC=' <<<"$out")"
 # [Co-developed with claude code -- Adam] A refused config (this user owns it): the reason comes first.

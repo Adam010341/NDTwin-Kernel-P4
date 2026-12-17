@@ -372,6 +372,9 @@ out="$( ( set_all; NTG_PY=; lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR ) 2>&1
 check "one key unset -> refused"                 yes "$(has "refusing topo-start: NTG_PY is not set" "$out")"
 check "  and it names the config file"           yes "$(has "/etc/ndtwin-lab.conf" "$out")"
 check "  and says there is no built-in path"     yes "$(has "no built-in paths" "$out")"
+check "  and names the installer that writes the file" yes "$(has "the installer write it (from the kernel checkout: sudo tools/test_workflow/ndtwin-lab-install)" "$out")"
+check "  and gives the config line for the missing key" yes "$(has "NTG_PY=<the Python that runs the topology>" "$out")"
+check "  and names the installer option that sets it" yes "$(has "installer: --ntg-py <path>" "$out")"
 out="$( ( set_all; KERNEL_DIR=; NTG_DIR=; lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR ) 2>&1 )"
 check "two keys unset -> both named"             yes "$(has "KERNEL_DIR NTG_DIR are not set" "$out")"
 

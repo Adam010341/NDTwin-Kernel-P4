@@ -248,6 +248,27 @@ write_case need-names-no-key "  and it names the key" <<'PAIR'
     die "refusing $verb: a path is not set (config in use: $LAB_CONF_SOURCE).
 PAIR
 
+CASES+=(need-forgets-the-installer)
+write_case need-forgets-the-installer "  and names the installer that writes the file" <<'PAIR'
+  the installer write it (from the kernel checkout: sudo tools/test_workflow/ndtwin-lab-install):
+@@@TO@@@
+  the installer write it:
+PAIR
+
+CASES+=(need-gives-no-line)
+write_case need-gives-no-line "  and gives the config line for the missing key" <<'PAIR'
+        lines+="$(printf '    %-58s installer: %s' "${kl%%|*}" "${kl#*|}")"$'\n'
+@@@TO@@@
+        :
+PAIR
+
+CASES+=(need-gives-no-option)
+write_case need-gives-no-option "  and names the installer option that sets it" <<'PAIR'
+        NTG_PY)     printf 'NTG_PY=<the Python that runs the topology>|--ntg-py <path>' ;;
+@@@TO@@@
+        NTG_PY)     printf 'NTG_PY=<the Python that runs the topology>|' ;;
+PAIR
+
 CASES+=(p4-launch-does-not-ask)
 write_case p4-launch-does-not-ask "topo-start with no KERNEL_DIR is refused, nothing launched" <<'PAIR'
     lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR

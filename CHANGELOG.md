@@ -33,7 +33,8 @@ repository.
   another key it leaves out is not set, and of the helper's verbs the one that needs it
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
-  before you reinstall the helper. (#224)
+  before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
+  which installs the helper and writes the file in one run. (#224, #226)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
   for commands you type inside a Mininet host yourself. (#127)
@@ -174,6 +175,18 @@ repository.
   `orphans_verdict.sh` reads that as `NOT CLEAN`); `ndt down` and `ndt up` warn about it without
   stopping it, and `ndt status` shows it in a `hand-run` row. (#118, #130)
 - `stack.sh stop <name>...` stops only the named components (`kernel`, `p4_proxy`, `ryu`). (#119)
+- `sudo tools/test_workflow/ndtwin-lab-install` installs the root helper, its sudo grants and
+  `/etc/ndtwin-lab.conf` in one command, with the P4 power helper and its grant when the bmv2 binary
+  is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
+  installed, and a second run changes nothing. A grants or config file it replaces is kept beside
+  it as `<file>.keep.N` and never overwritten or removed. A grant names a program where the PATH
+  sudo gives the installer finds it, only when root alone can change that path. For a directory on
+  the helper's path (`/usr/local/sbin` or one above it) that root owns and group or others can
+  write, it warns and installs anyway, since they can replace the helper the grants run as root
+  (fix: `chown root <dir>; chmod go-w <dir>`); for one owned by another account it refuses.
+  `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
+  grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it.
+  (#226)
 
 #### Python SDK (`sdk/python`, now 1.3.0)
 

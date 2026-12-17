@@ -500,6 +500,19 @@ m=$(mutant m41 "$NDT" \
 report "M41: the guard prints a blank second tree when there is none" "$m" \
        "  and prints no empty path"
 
+m=$(mutant m42 "$NDT" \
+    '        err "  Set KERNEL_DIR=$repo in $LAB_CONF, or from $repo run:  sudo tools/test_workflow/ndtwin-lab-install  (user guide 3.1); then check it with:  sudo ndtwin-lab config"' \
+    '        err "  Set KERNEL_DIR=$repo in $LAB_CONF (user guide section 3.3), then check it with:  sudo ndtwin-lab config"')
+report "M42: the guard does not name the installer" "$m" \
+       "  and names the installer, run from this checkout"
+
+m=$(mutant m45 "$NDT" \
+    '    err "  Or, from $repo:  sudo tools/test_workflow/ndtwin-lab-install  (it keeps the other keys of a file it can read and trust)."
+' \
+    '')
+report "M45: the two-trees refusal does not name the installer" "$m" \
+       "  and names the installer, which keeps the other keys"
+
 # --- the control -------------------------------------------------------------------------------
 # A comment-only edit must NOT turn the suite red. If it does, this gate is measuring "the file
 # changed" rather than "the behaviour changed" and every catch above is uninterpretable.
