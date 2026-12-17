@@ -264,7 +264,7 @@ repository.
   `path-walk failure '<key>' cleared` line follows once no walk has reached it for 30 s. A switch's
   own reachability is not read, so a missed probe alone does not end the walk; after two topology
   polls in which the switch reads unusable, those of its links that discovery had brought up read
-  down and the walk ends there. Not yet verified on a live fabric. (#N)
+  down and the walk ends there. Not yet verified on a live fabric. (#225)
 
 #### P4 proxy
 
