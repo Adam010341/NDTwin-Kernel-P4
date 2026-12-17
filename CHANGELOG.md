@@ -372,6 +372,13 @@ repository.
   with this fabric's pipeline and is not applied here. The ratio, the verdict, the exit codes and the
   output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified
   on a live fabric. (#221)
+- `ndt status` prints the line of each sudo grant under `sudo grants` also when both are granted,
+  and the helper's line says that grant is root-equivalent: its verbs run the topology scripts and
+  the two apps as root (the verbs are named in the user guide, section 3.2). When at least one of
+  the two grants answers, `ndt status` also reads sudo's list of the account's rules; a rule there
+  that runs `mnexec` as root without a password and names no arguments gets a line, yellow on a
+  terminal, saying it is root-equivalent and not needed by `ndt`, with what to do about it (user
+  guide, section 3.2); it is not a problem for `--check`. Not yet verified on a live fabric. (#223)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line

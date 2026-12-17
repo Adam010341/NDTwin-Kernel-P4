@@ -9918,9 +9918,12 @@ cmd_status() {
     # without ovs-vsctl `ndt up p4` stops with "cannot tell" (unless it reuses a P4 fabric) and the plane
     # can read unknown; without the helper's grant the forwarding check says it was NOT tested. The table
     # decides which grants matter; this loop only reports them. [Co-developed with claude code -- Adam]
+    # The rows are printed when all are granted too: the helper's row says what that grant amounts to,
+    # and a line the report adds for a wider grant than ndt needs is yellow and not a --check problem.
     local sudo_report; sudo_report="$(ndt_sudo_report)"; local src=$?
     case $src in
-        0) printf '  %-14s %s\n' "sudo grants" "all $(ndt_sudo_rows all | wc -l) granted" ;;
+        0) printf '  %-14s %s\n' "sudo grants" "all $(ndt_sudo_rows all | wc -l) granted"
+           [[ -n "$sudo_report" ]] && printf '%s\n' "$sudo_report" | sed 's/^/                 /' ;;
         1) printf '  %-14s %s\n' "sudo grants" "${R}refused -- readings below them are not measurements${N}"
            printf '%s\n' "$sudo_report" | sed 's/^/                 /'
            problems+=("a sudo grant ndt needs is refused; see the sudo grants block above") ;;
