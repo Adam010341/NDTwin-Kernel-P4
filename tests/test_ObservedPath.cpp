@@ -11,6 +11,9 @@
  * The decision is a pure function, so most cases below call it directly on a graph index built
  * from a hand-made graph, with the clock as an argument. The ObservedPathRows cases go through the
  * collector: rows put in its table, one pass run, and the rows read back as the API serves them.
+ * The ObservedPathWalk cases call the walk of the forwarding tables (`computed_path`) on the same
+ * kind of graph, with tables written by hand; the ObservedPathLoop cases run the collector's own
+ * 1 Hz loop with a Classifier the test seeds, and change the graph only through the monitor.
  *
  * The fabric is the lab's small one: s1 holds h1 (port 1) and h2 (port 2), s2 holds h3 (port 1)
  * and h4 (port 2), the spines s3 and s4 join s1 (s1 port 3 to s3, port 4 to s4) and s2 (s2 port
@@ -25,11 +28,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <shared_mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <boost/graph/adjacency_list.hpp>
@@ -485,6 +492,19 @@ TEST(ObservedPathDecide, AHeldChainEndsWhenAnOperatorDisablesALinkOfIt)
     EXPECT_EQ(ended.outcome, PathOutcome::Nothing) << "a chain over a disabled link was held";
 }
 
+// A switch of the held chain is powered off (admin_state "off") while every link of it still reads
+// up and enabled, as it does until the derived liveness takes the links down: the held chain ends.
+TEST(ObservedPathDecide, AHeldChainEndsWhenASwitchOfItIsPoweredOff)
+{
+    Fabric f = leafSpine();
+    const HeldPath held = heldA(f);
+    (*f.graph)[f.at.at("s4")].adminPoweredOff = true;
+
+    const obs::Decision d = decideFor(f, hopsA(kNow - 2000), held);
+    EXPECT_TRUE(d.heldLinkGone) << "a chain through a powered-off switch was kept";
+    EXPECT_EQ(d.outcome, PathOutcome::Nothing) << "a chain through a powered-off switch was held";
+}
+
 // The samples stop at s4 (the 12-09 blackhole). Not accepted, and `path` never ends at s4: it
 // is the held chain, or the walk.
 TEST(ObservedPathDecide, AChainThatStopsAtASwitchIsNotAccepted)
@@ -644,6 +664,315 @@ TEST(ObservedPathIndex, AnAddressFoundTwiceInOneDirectionGivesNoLinkInEither)
     ASSERT_TRUE(index.sourceHostLink(kH2).has_value()) << "control: a host on one switch";
 }
 
+// A link with a powered-off switch at either end reads known down, although the link itself still
+// reads up and enabled; a link between two live switches does not.
+TEST(ObservedPathIndex, ALinkWithAPoweredOffEndReadsKnownDown)
+{
+    Fabric f = leafSpine();
+    (*f.graph)[f.at.at("s4")].adminPoweredOff = true;
+    const obs::PathIndex index = f.index();
+
+    const sflow::ObservedEdgeKey s1ToS4{1, 4, false, 4, 1, false};
+    const sflow::ObservedEdgeKey s4ToS2{4, 2, false, 2, 4, false};
+    const sflow::ObservedEdgeKey s1ToS3{1, 3, false, 3, 1, false};
+    ASSERT_TRUE(index.contains(s1ToS4));
+    ASSERT_TRUE(index.contains(s1ToS3));
+    EXPECT_TRUE(index.isKnownDownLink(s1ToS4)) << "the far end is powered off";
+    EXPECT_TRUE(index.isKnownDownLink(s4ToS2)) << "the near end is powered off";
+    EXPECT_FALSE(index.isKnownDownLink(s1ToS3)) << "control: two live switches";
+}
+
+// === the walk of the forwarding tables ==========================================================
+
+namespace
+{
+
+/// Forwarding tables written by hand: the port each switch sends 10.0.4.4 on, and a count of the
+/// lookups each switch got.
+struct FakeTables
+{
+    std::map<uint64_t, uint32_t> port; ///< a switch with a table and a rule for the flow
+    std::set<uint64_t> known;          ///< a switch with a table and no rule for the flow
+    std::map<uint64_t, int> asked;     ///< lookups per switch
+
+    obs::Lookup lookup()
+    {
+        return [this](uint64_t dpid) -> std::optional<uint32_t> {
+            ++asked[dpid];
+            const auto it = port.find(dpid);
+            if (it == port.end())
+            {
+                return std::nullopt;
+            }
+            return it->second;
+        };
+    }
+
+    obs::KnowsSwitch knowsSwitch() const
+    {
+        return [this](uint64_t dpid) { return port.count(dpid) > 0 || known.count(dpid) > 0; };
+    }
+};
+
+/// Chain A: s1 sends on port 4, s4 on port 2, s2 on port 2.
+FakeTables
+chainATables()
+{
+    FakeTables t;
+    t.port = {{1, 4}, {4, 2}, {2, 2}};
+    return t;
+}
+
+sflow::FlowKey
+flowH2ToH4()
+{
+    sflow::FlowKey key{};
+    key.srcIP = kH2;
+    key.dstIP = kH4;
+    key.srcPort = 40000;
+    key.dstPort = 5001;
+    key.protocol = 17;
+    return key;
+}
+
+obs::WalkResult
+walkOn(const Fabric& f, FakeTables& t, const sflow::FlowKey& key = flowH2ToH4())
+{
+    return obs::walkComputedPath(*f.graph, key, t.lookup(), t.knowsSwitch());
+}
+
+} // namespace
+
+class ObservedPathWalk : public ::testing::Test
+{
+  protected:
+    static void SetUpTestSuite()
+    {
+        LogConfig cfg;
+        cfg.level = spdlog::level::off;
+        Logger::init(cfg);
+    }
+};
+
+// The host's own switch is powered off. The walk ends on the host's link, before the switch's
+// table is looked up: the fakes do not know dpid 1, so a walk that entered it would end with "no
+// flow table" instead.
+TEST_F(ObservedPathWalk, TheHostsOwnSwitchPoweredOffEndsTheWalkBeforeAnyLookup)
+{
+    Fabric f = leafSpine();
+    (*f.graph)[f.at.at("s1")].adminPoweredOff = true;
+    FakeTables t;
+    t.port = {{4, 2}, {2, 2}};
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_FALSE(w.ok);
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::PoweredOff);
+    EXPECT_EQ(w.failure.node, uint64_t{1});
+    EXPECT_EQ(w.failure.key, "powered-off:1");
+    EXPECT_EQ(w.failure.message,
+              "dpid 1 is powered off (admin_state off), so paths through it stay empty");
+    EXPECT_EQ(t.asked[1], 0) << "the table of a powered-off switch was looked up";
+}
+
+// A switch powered off that still reads reachable (a re-announce, or a restart the twin was not
+// told of) ends the walk: the commanded state is read, not reachability.
+TEST_F(ObservedPathWalk, ASwitchPoweredOffButStillReachableEndsTheWalk)
+{
+    Fabric f = leafSpine();
+    (*f.graph)[f.at.at("s4")].adminPoweredOff = true;
+    (*f.graph)[f.at.at("s4")].isUp = true;
+    FakeTables t = chainATables();
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_FALSE(w.ok);
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::PoweredOff);
+    EXPECT_EQ(w.failure.node, uint64_t{4});
+    EXPECT_EQ(t.asked[4], 0) << "the table of a powered-off switch was looked up";
+}
+
+// A link the loader started not up and not enabled, which discovery never brought up, carries no
+// evidence that anything failed: the walk crosses it, as the held chains do.
+TEST_F(ObservedPathWalk, ALinkNeverSeenUpDoesNotEndTheWalk)
+{
+    Fabric f = leafSpine();
+    f.setState("s1", "s4", false, false);
+    FakeTables t = chainATables();
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_TRUE(w.ok);
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::None);
+    EXPECT_EQ(w.path, pathA());
+}
+
+// A link an operator disabled ends the walk, named by its near end and port; so does the source
+// host's own link when a failure is declared for it, and the link into the destination host.
+TEST_F(ObservedPathWalk, ALinkKnownToBeDownEndsTheWalk)
+{
+    Fabric f = leafSpine();
+    f.setState("s1", "s4", true, false, true);
+    FakeTables t = chainATables();
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_FALSE(w.ok);
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::KnownDown);
+    EXPECT_EQ(w.failure.node, uint64_t{1});
+    EXPECT_EQ(w.failure.port, 4u);
+    EXPECT_EQ(w.failure.key, "known-down:1:4");
+    EXPECT_EQ(w.failure.message,
+              "the link from dpid 1 port 4 is known to be down (disabled, declared down, or "
+              "enabled and not up), so paths across it stay empty");
+
+    Fabric g = leafSpine();
+    g.setState("h2", "s1", false, true, false, true);
+    FakeTables u = chainATables();
+    const obs::WalkResult host = walkOn(g, u);
+    EXPECT_FALSE(host.ok);
+    EXPECT_EQ(host.failure.kind, obs::WalkFailureKind::KnownDown);
+    EXPECT_EQ(host.failure.key, "known-down:10.0.2.2:0");
+    EXPECT_EQ(u.asked[1], 0) << "the walk went past the source host's link known to be down";
+
+    // The link into the destination host: the check comes before the host test, so a walk that
+    // reaches the destination across a link known to be down is not served.
+    Fabric d = leafSpine();
+    d.setState("s2", "h4", false, true, false, true);
+    FakeTables v = chainATables();
+    const obs::WalkResult last = walkOn(d, v);
+    EXPECT_FALSE(last.ok) << "a walk into the destination across a link known down was served";
+    EXPECT_EQ(last.failure.kind, obs::WalkFailureKind::KnownDown);
+    EXPECT_EQ(last.failure.key, "known-down:2:2");
+}
+
+// Only the direction the walk crosses is read: s4 -> s1 declared down does not end a walk from s1
+// to s4.
+TEST_F(ObservedPathWalk, OnlyTheDirectionCrossedIsRead)
+{
+    Fabric f = leafSpine();
+    f.setState("s4", "s1", false, true, false, true);
+    FakeTables t = chainATables();
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_TRUE(w.ok);
+    EXPECT_EQ(w.path, pathA());
+}
+
+// After a power-on the power flag is cleared, but a link the derived liveness took down reads
+// enabled and not up until a link poll lists it again: the walk still ends there.
+TEST_F(ObservedPathWalk, ALinkStillDownAfterAPowerOnEndsTheWalk)
+{
+    Fabric f = leafSpine();
+    (*f.graph)[f.at.at("s4")].adminPoweredOff = false;
+    f.setState("s1", "s4", false, true);
+    FakeTables t = chainATables();
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_FALSE(w.ok);
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::KnownDown);
+    EXPECT_EQ(w.failure.node, uint64_t{1});
+    EXPECT_EQ(w.failure.port, 4u);
+}
+
+// A walk that reaches a host other than the destination is not a failure: the path ends at the
+// last switch, with no destination element.
+TEST_F(ObservedPathWalk, AWalkThatReachesAnotherHostEndsAtTheLastSwitch)
+{
+    Fabric f = leafSpine();
+    FakeTables t = chainATables();
+    t.port[2] = 1; // s2 sends 10.0.4.4 to h3
+
+    const obs::WalkResult w = walkOn(f, t);
+    EXPECT_TRUE(w.ok);
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::None);
+    EXPECT_EQ(w.path, (Path{{kH2, 2}, {1, 4}, {4, 2}, {2, 1}}));
+}
+
+// The walk's other endings keep the keys and messages the path loop has always logged.
+TEST_F(ObservedPathWalk, TheOtherFailuresKeepTheirKeysAndMessages)
+{
+    const Fabric f = leafSpine();
+
+    FakeTables noRule;
+    noRule.known = {1};
+    const obs::WalkResult r = walkOn(f, noRule);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.failure.kind, obs::WalkFailureKind::NoRule);
+    EXPECT_EQ(r.failure.key, "no-rule:1");
+    EXPECT_EQ(r.failure.message,
+              "dpid 1 has a flow table but no rule matches this flow; paths through it stay empty");
+
+    FakeTables noTable;
+    const obs::WalkResult n = walkOn(f, noTable);
+    EXPECT_FALSE(n.ok);
+    EXPECT_EQ(n.failure.kind, obs::WalkFailureKind::NoTable);
+    EXPECT_EQ(n.failure.key, "no-table:1");
+    EXPECT_EQ(n.failure.message,
+              "no flow table for dpid 1; the control plane has not reported it, so paths through "
+              "it stay empty");
+
+    FakeTables noEdge;
+    noEdge.port = {{1, 7}};
+    const obs::WalkResult e = walkOn(f, noEdge);
+    EXPECT_FALSE(e.ok);
+    EXPECT_EQ(e.failure.kind, obs::WalkFailureKind::NoEdge);
+    EXPECT_EQ(e.failure.key, "dpid-port:1:7");
+    EXPECT_EQ(e.failure.message,
+              "edge not found by dpid/port 1:7; the topology file has no link there, so paths "
+              "through it stay empty");
+
+    FakeTables any = chainATables();
+    sflow::FlowKey fromNowhere = flowH2ToH4();
+    fromNowhere.srcIP = kX;
+    const obs::WalkResult h = walkOn(f, any, fromNowhere);
+    EXPECT_FALSE(h.ok);
+    EXPECT_EQ(h.failure.kind, obs::WalkFailureKind::NoHostEdge);
+    EXPECT_EQ(h.failure.key, "host-edge:10.0.9.9");
+    EXPECT_EQ(h.failure.message,
+              "no host edge for 10.0.9.9; flows from it cannot be traced (first seen for "
+              "10.0.9.9 to 10.0.4.4 proto 17)");
+
+    FakeTables loop;
+    loop.port = {{1, 3}, {3, 1}}; // s1 -> s3 -> s1 -> ...
+    const obs::WalkResult l = walkOn(f, loop);
+    EXPECT_FALSE(l.ok);
+    EXPECT_TRUE(l.loop);
+    EXPECT_EQ(l.failure.kind, obs::WalkFailureKind::None) << "a loop is warned on, not keyed";
+
+    EXPECT_FALSE(obs::isDeadElementKey(r.failure.key));
+    EXPECT_FALSE(obs::isDeadElementKey(h.failure.key));
+    EXPECT_TRUE(obs::isDeadElementKey("powered-off:4"));
+    EXPECT_TRUE(obs::isDeadElementKey("known-down:1:4"));
+}
+
+// Two links leave s1 on port 4. The walk takes the first in the graph's edge order (out-edges are
+// ordered by their far end's vertex number, not by when they were added), as the monitor's own
+// lookup does: s5, added after s4's link but numbered lower.
+TEST_F(ObservedPathWalk, TheEdgeTakenIsTheFirstMatchInTheGraphsEdgeOrder)
+{
+    Fabric f = leafSpine(false);
+    f.addSwitch("s5", 5, kS5);
+    f.addSwitch("s4", 4, kS4);
+    f.link("s1", 4, "s4", 1);
+    f.link("s2", 4, "s4", 2);
+    f.oneWay("s1", 4, "s5", 1);
+
+    auto bus = std::make_shared<EventBus>();
+    const auto monitor = std::make_shared<TopologyAndFlowMonitor>(
+        f.graph, std::make_shared<std::shared_mutex>(), bus, utils::MININET);
+    const auto viaMonitor =
+        monitor->findEdgeByDpidAndPort(std::make_pair(uint64_t{1}, uint32_t{4}));
+    ASSERT_TRUE(viaMonitor.has_value());
+    ASSERT_EQ((*f.graph)[boost::target(*viaMonitor, *f.graph)].dpid, uint64_t{5})
+        << "setup: the monitor takes s1 -> s5";
+    const auto hostEdge = monitor->findEdgeByHostIp(kH2);
+    ASSERT_TRUE(hostEdge.has_value());
+
+    FakeTables t = chainATables(); // no table for s5
+    const obs::WalkResult w = walkOn(f, t);
+    ASSERT_GE(w.path.size(), 2u);
+    EXPECT_EQ(w.path[0], (std::pair<uint64_t, uint32_t>{kH2, (*f.graph)[*hostEdge].dstInterface}));
+    EXPECT_EQ(w.failure.kind, obs::WalkFailureKind::NoTable) << "the walk did not go to s5";
+    EXPECT_EQ(w.failure.node, uint64_t{5});
+}
+
 // === the rows the API serves ====================================================================
 
 class ObservedPathRows : public ::testing::Test
@@ -785,11 +1114,21 @@ class LoopCollector : public sflow::FlowLinkUsageCollector
 {
   public:
     LoopCollector(std::shared_ptr<TopologyAndFlowMonitor> monitor, std::shared_ptr<EventBus> bus)
+        : LoopCollector(std::move(monitor),
+                        std::move(bus),
+                        std::make_shared<ndtClassifier::Classifier>())
+    {
+    }
+
+    /// With a Classifier the test keeps, so that it can give the walk forwarding tables.
+    LoopCollector(std::shared_ptr<TopologyAndFlowMonitor> monitor,
+                  std::shared_ptr<EventBus> bus,
+                  std::shared_ptr<ndtClassifier::Classifier> classifier)
         : sflow::FlowLinkUsageCollector(std::move(monitor),
                                         nullptr,
                                         std::move(bus),
                                         utils::DeploymentMode::MININET,
-                                        std::make_shared<ndtClassifier::Classifier>())
+                                        std::move(classifier))
     {
         setReceivePortForTesting(0);
     }
@@ -855,4 +1194,202 @@ TEST_F(ObservedPathLoop, TheRunningPathLoopDecidesTheObservedPath)
     collector.stop();
 
     EXPECT_EQ(source, "observed") << "the path loop never decided this row's observed path";
+}
+
+namespace
+{
+
+/// The Classifier's input for chain A: s1, s4 and s2 each send everything for 10.0.4.4 on chain
+/// A's port (s1 port 4, s4 port 2, s2 port 2), in the shape the kernel hands the Classifier a
+/// /stats/flow/<dpid> body (see test_P4FlowStatsToClassifier.cpp).
+json
+chainAAsQueriedTables()
+{
+    const std::vector<std::pair<uint64_t, uint32_t>> routes = {{1, 4}, {4, 2}, {2, 2}};
+    json tables = json::array();
+    for (const auto& [dpid, port] : routes)
+    {
+        json rule = json::object();
+        rule["table_id"] = 0;
+        rule["priority"] = 0;
+        rule["match"] = json::object();
+        rule["match"]["nw_dst"] = "10.0.4.4";
+        rule["match"]["dl_type"] = 2048;
+        rule["actions"] = json::array();
+        rule["actions"].push_back("OUTPUT:" + std::to_string(port));
+        json flows = json::object();
+        flows[std::to_string(dpid)] = json::array();
+        flows[std::to_string(dpid)].push_back(rule);
+        json sw = json::object();
+        sw["dpid"] = dpid;
+        sw["flows"] = flows;
+        tables.push_back(sw);
+    }
+    return tables;
+}
+
+/// One h2 -> h4 row in the collector's real 1 Hz loop over leafSpine(), with a Classifier seeded
+/// for chain A. The row has no hop records, so `path` is the walk. A test changes the graph after
+/// start() only through monitor calls that take the graph lock, and takes any edge descriptor
+/// before start().
+struct ChainALoop
+{
+    ChainALoop()
+    {
+        classifier->updateFromQueriedTables(chainAAsQueriedTables());
+        collector.setControlPlaneForTesting("127.0.0.1:9"); // nothing is fetched from a real one
+        key.srcIP = kH2;
+        key.dstIP = kH4;
+        key.srcPort = 40000;
+        key.dstPort = 5001;
+        key.protocol = 17;
+        sflow::FlowInfo info;
+        info.startTime = utils::getCurrentTimeMillisSystemClock();
+        info.endTime = info.startTime;
+        sflow::ObservedPathTestPeer::addRow(collector, key, std::move(info));
+    }
+
+    void start() { collector.start(1, 64); }
+
+    /// Reads the row's `computed_path` and `path_source` as the API serves them.
+    void read()
+    {
+        for (const json& row : collector.getFlowInfoJson())
+        {
+            if (row.at("src_port").get<uint16_t>() == key.srcPort)
+            {
+                computed = row.value("computed_path", json());
+                source = row.value("path_source", std::string{});
+            }
+        }
+    }
+
+    /// Reads every 100 ms for up to @p limit until @p done holds; whether it did.
+    bool pollUntil(std::chrono::milliseconds limit, const std::function<bool()>& done)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + limit;
+        while (true)
+        {
+            read();
+            if (done())
+            {
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
+    /// Reads every 100 ms for @p span; whether chain A was the walk at every read.
+    bool staysOnChainA(std::chrono::milliseconds span)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + span;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            read();
+            if (!onChainA())
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        return true;
+    }
+
+    bool onChainA() const { return computed == asRowPath(pathA()) && source == "computed"; }
+    bool emptied() const { return computed == json::array() && source == "none"; }
+
+    Fabric f = leafSpine();
+    std::shared_ptr<EventBus> bus = std::make_shared<EventBus>();
+    std::shared_ptr<TopologyAndFlowMonitor> monitor = std::make_shared<TopologyAndFlowMonitor>(
+        f.graph, std::make_shared<std::shared_mutex>(), bus, utils::MININET);
+    std::shared_ptr<ndtClassifier::Classifier> classifier =
+        std::make_shared<ndtClassifier::Classifier>();
+    LoopCollector collector{monitor, bus, classifier};
+    sflow::FlowKey key{};
+    json computed;
+    std::string source;
+};
+
+constexpr std::chrono::milliseconds kLoopWait{4000};
+constexpr std::chrono::milliseconds kThreePasses{3500};
+
+} // namespace
+
+// s4 is powered off while the loop runs, and its links still read up and enabled, as they do
+// until the derived liveness takes them down: the walk through it ends, so `computed_path` is
+// empty and `path_source` is "none".
+TEST_F(ObservedPathLoop, AWalkThroughASwitchPoweredOffWhileRunningEmpties)
+{
+    ChainALoop rig;
+    rig.start();
+    ASSERT_TRUE(rig.pollUntil(kLoopWait, [&rig] { return rig.onChainA(); }))
+        << "setup: the walk never gave chain A; computed_path " << rig.computed.dump()
+        << ", path_source " << rig.source;
+
+    rig.monitor->setVertexPoweredOffByCommand(rig.f.at.at("s4"));
+    rig.pollUntil(kLoopWait, [&rig] { return rig.emptied(); });
+    rig.collector.stop();
+
+    EXPECT_EQ(rig.computed, json::array())
+        << "the walk still runs through a powered-off switch: " << rig.computed.dump();
+    EXPECT_EQ(rig.source, "none");
+}
+
+// s1 -> s4 is declared down (one direction) while the loop runs: the walk across it ends.
+TEST_F(ObservedPathLoop, AWalkAcrossALinkDeclaredDownWhileRunningEmpties)
+{
+    ChainALoop rig;
+    const auto [s1ToS4, found] = boost::edge(rig.f.at.at("s1"), rig.f.at.at("s4"), *rig.f.graph);
+    ASSERT_TRUE(found) << "setup: no edge s1 -> s4";
+    rig.start();
+    ASSERT_TRUE(rig.pollUntil(kLoopWait, [&rig] { return rig.onChainA(); }))
+        << "setup: the walk never gave chain A; computed_path " << rig.computed.dump()
+        << ", path_source " << rig.source;
+
+    rig.monitor->setEdgeDownByDeclaration(s1ToS4);
+    rig.pollUntil(kLoopWait, [&rig] { return rig.emptied(); });
+    rig.collector.stop();
+
+    EXPECT_EQ(rig.computed, json::array())
+        << "the walk still crosses a link declared down: " << rig.computed.dump();
+    EXPECT_EQ(rig.source, "none");
+}
+
+// Nothing changes: the walk through live switches stays chain A pass after pass.
+TEST_F(ObservedPathLoop, AWalkThroughALiveSwitchIsKept)
+{
+    ChainALoop rig;
+    rig.start();
+    ASSERT_TRUE(rig.pollUntil(kLoopWait, [&rig] { return rig.onChainA(); }))
+        << "setup: the walk never gave chain A; computed_path " << rig.computed.dump()
+        << ", path_source " << rig.source;
+
+    const bool kept = rig.staysOnChainA(kThreePasses);
+    rig.collector.stop();
+
+    EXPECT_TRUE(kept) << "a walk through live switches left chain A: computed_path "
+                      << rig.computed.dump() << ", path_source " << rig.source;
+}
+
+// s4 stops answering probes (reachable false) without a power-off: the walk is kept. A missed
+// probe must not empty a live path.
+TEST_F(ObservedPathLoop, AnUnreachableSwitchNotPoweredOffKeepsTheWalk)
+{
+    ChainALoop rig;
+    rig.start();
+    ASSERT_TRUE(rig.pollUntil(kLoopWait, [&rig] { return rig.onChainA(); }))
+        << "setup: the walk never gave chain A; computed_path " << rig.computed.dump()
+        << ", path_source " << rig.source;
+
+    rig.monitor->setVertexDown(rig.f.at.at("s4"));
+    const bool kept = rig.staysOnChainA(kThreePasses);
+    rig.collector.stop();
+
+    EXPECT_TRUE(kept) << "an unreachable switch that was not powered off emptied the walk: "
+                         "computed_path "
+                      << rig.computed.dump() << ", path_source " << rig.source;
 }

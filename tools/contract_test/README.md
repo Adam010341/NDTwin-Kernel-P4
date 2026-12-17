@@ -96,8 +96,10 @@ topology and the P4 10-switch/4-host topology:
 switch(es) not enabled (not connected to a controller): s3(dpid=3)
   -- in P4 mode this usually means the proxy never called /ndt/inform_switch_entered
 
-3 flow(s) with an empty path: 10.0.0.1->10.0.0.4
-  -- the Classifier has no flow-table data (check /stats/flow/<dpid>)
+1 of 3 routable flow(s) with an empty path: 10.0.0.1->10.0.0.4
+  -- the Classifier has no flow-table data (check /stats/flow/<dpid>), or the route runs through
+     a switch that is powered off or a link known to be down (check /ndt/get_graph_data and
+     kernel.log)
 ```
 
 **3. Error paths.** Feed bad input and require a sensible 4xx: not a 500, and not a pretend

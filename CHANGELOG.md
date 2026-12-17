@@ -252,6 +252,19 @@ repository.
   that is neither enabled nor up, for a held chain ended any other way than by a declared failure
   (by a link that reads down without one, for example), or for a P4 program driven by its own
   controller. (#209)
+- A flow's `computed_path` in `/ndt/get_detected_flow_data` and `/ndt/get_detected_top_k_flow_data`
+  no longer runs through a switch that is powered off or across a link known to be down. The walk
+  of the forwarding tables ends at a switch whose `admin_state` is `"off"` and at a link that reads
+  `admin_disabled`, `down_reason` `"declared"`, or enabled and not up, so `computed_path` is empty
+  and `path_source` reads `none` unless an observed or held chain is shown. The walk used to read
+  neither power nor link state, and ran on through a powered-off switch for as long as the
+  forwarding tables it reads sent the flow there. A held chain through a powered-off switch now
+  ends too. `kernel.log` names the switch or link once at INFO, 15 s after the first pass in which
+  any tracked flow's walk reached it (gaps shorter than 30 s do not restart that count); the general
+  `path-walk failure '<key>' cleared` line follows once no walk has reached it for 30 s. A switch's
+  own reachability is not read, so a missed probe alone does not end the walk; after two topology
+  polls in which the switch reads unusable, those of its links that discovery had brought up read
+  down and the walk ends there. Not yet verified on a live fabric. (#225)
 
 #### P4 proxy
 
