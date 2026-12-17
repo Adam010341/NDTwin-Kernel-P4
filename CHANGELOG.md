@@ -33,7 +33,7 @@ repository.
   another key it leaves out is not set, and of the helper's verbs the one that needs it
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
-  before you reinstall the helper. (#N)
+  before you reinstall the helper. (#224)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
   for commands you type inside a Mininet host yourself. (#127)
