@@ -150,13 +150,16 @@ ndt_ntg_dir() {   # same arguments, ndt's copy of the rule with the trust gate p
 }
 
 # ==============================================================================================
-section "1. the default is the helper's, and it is the path ndt always edited"
+section "1. the default is the helper's, and it names no checkout"
+# [Co-developed with claude code -- Adam] Since 2026-12-14 neither side has a built-in path (they
+# used to name one developer's home directory); the config file names the real one.
 HELPER_DEFAULT="$(sed -n 's/^LAB_DEFAULT_NTG_DIR=//p' "$LAB" | head -1)"
 NDT_DEFAULT="$(sed -n 's/^LAB_DEFAULT_NTG_DIR=//p' "$NDT" | head -1)"
 check "🔴 ndt's default NTG_DIR is the helper's default"        "$HELPER_DEFAULT" "$NDT_DEFAULT"
-check "  and it is not empty"                                    "yes" "$([[ -n "$HELPER_DEFAULT" ]] && echo yes || echo no)"
-check "  default NTG_DIR = the checkout ndt used before (unchanged where nothing is configured)" \
-      "/home/adam/Network-Traffic-Generator" "$NDT_DEFAULT"
+check "  and both files define it"                               "1 1" \
+      "$(grep -c '^LAB_DEFAULT_NTG_DIR=' "$LAB") $(grep -c '^LAB_DEFAULT_NTG_DIR=' "$NDT")"
+check "  default NTG_DIR = no path at all (the config file names the checkout)" \
+      "" "$NDT_DEFAULT"
 
 # ==============================================================================================
 section "2. ndt ntg reads and edits the YAML under the NTG_DIR in force"
@@ -189,6 +192,20 @@ out="$(FX_DEFAULT_NTG_DIR="$FIX/nowhere" inner 'cmd_ntg; echo RC=$?')"
 has   "🔴 the missing file is named"                 "$FIX/nowhere/NTG.yaml" "$out"
 has   "  NTG_DIR and its source: the built-in default" "NTG_DIR=$FIX/nowhere (built-in default" "$out"
 check "  rc 1"                                       "RC=1" "$(grep -m1 '^RC=' <<<"$out")"
+
+# [Co-developed with claude code -- Adam] No built-in NTG_DIR (2026-12-14) and no config file: the
+# key is not set, and ndt ntg says so and how to set it -- no empty path, no "built-in default".
+out="$(inner 'LAB_DEFAULT_NTG_DIR=; cmd_ntg; echo RC=$?')"
+has   "🔴 no NTG_DIR anywhere: ndt ntg says NTG_DIR is not set" "NTG_DIR not set (no " "$out"
+has   "  and says how to set it"                    "Set NTG_DIR=<your NTG checkout> in " "$out"
+has   "  and names the installer option that sets it" "sudo tools/test_workflow/ndtwin-lab-install --ntg-dir <dir>" "$out"
+has   "  and says the installer's grant options are not remembered" "its grant options are not remembered, so give --ovs-power or --link-faults again if you use them" "$out"
+hasnt "  and has not 'built-in default'"            "built-in default" "$out"
+check "  rc 1, nothing read or edited"              "RC=1" "$(grep -m1 '^RC=' <<<"$out")"
+# [Co-developed with claude code -- Adam] A refused config (this user owns it): the reason comes first.
+printf 'NTG_DIR=%s\n' "$FIX/ntg" > "$FIX/conf/refused.conf"; chmod 644 "$FIX/conf/refused.conf"
+out="$(FX_CONF="$FIX/conf/refused.conf" inner 'LAB_DEFAULT_NTG_DIR=; cmd_ntg; echo RC=$?')"
+has   "🔴 a refused config: ndt ntg says 'sudo ndtwin-lab config' says why" "was REFUSED: 'sudo ndtwin-lab config' says why)" "$out"
 
 printf 'NTG_DIR=%s\n' "$FIX/ntg-gone" > "$FIX/conf/gone.conf"
 out="$(FX_TRUST=1 FX_CONF="$FIX/conf/gone.conf" inner 'cmd_ntg custom_command; echo RC=$?')"

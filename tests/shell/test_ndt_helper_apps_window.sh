@@ -299,8 +299,12 @@ NDT_DEFAULT="$(sed -n 's/^LAB_DEFAULT_KERNEL_DIR=//p' "$NDT" | head -1)"
 NDT_CONF="$(sed -n 's/^LAB_CONF=//p' "$NDT" | head -1)"
 check "🔴 ndt's default KERNEL_DIR is the helper's default"  "$HELPER_DEFAULT" "$NDT_DEFAULT"
 check "🔴 ndt's config path is the helper's config path"     "$HELPER_CONF"    "$NDT_CONF"
-check "  and neither is empty"                               "yes" \
-      "$(if [[ -n "$HELPER_DEFAULT" && -n "$HELPER_CONF" ]]; then echo yes; else echo no; fi)"
+# [Co-developed with claude code -- Adam] The default itself is empty since 2026-12-14 (no
+# built-in tree); both files must still define it, and the config path must not be empty.
+check "  and both files define the default"                  "1 1" \
+      "$(grep -c '^LAB_DEFAULT_KERNEL_DIR=' "$HELPER") $(grep -c '^LAB_DEFAULT_KERNEL_DIR=' "$NDT")"
+check "  and the config path is not empty"                   "yes" \
+      "$(if [[ -n "$HELPER_CONF" ]]; then echo yes; else echo no; fi)"
 # sim's log path is the helper's too, and this is the line that was read from the wrong tree.
 check "🔴 the helper writes sim's log under its own KERNEL_DIR" \
       'SIM_LOG=$KERNEL_DIR/.test_run/logs/app_sim.log' \
@@ -316,7 +320,34 @@ else
 fi
 
 check "no config file at all -> the built-in default" "$NDT_DEFAULT" "$(inner 'lab_kernel_dir')"
-has   "  and it says so"  "built-in default" "$(inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+# [Co-developed with claude code -- Adam] The default is empty since 2026-12-14, so the source
+# says the key is not set; with a fixture default (tests elsewhere) it still says "built-in default".
+has   "  and it says KERNEL_DIR is not set"  "KERNEL_DIR not set (no " "$(inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+hasnt "  and does not call nothing a built-in default" "built-in default" "$(inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+has   "  control: a fixture default is still called the built-in default" "built-in default (no " \
+      "$(FX_DEFAULT_KERNEL_DIR="$FIX/othertree" inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
+# The bring-up guard with no tree at all: it names the key and how to set it, and prints neither an
+# empty path nor a built-in default.
+G0="$(inner 'LAB=/usr/local/sbin/ndtwin-lab; guard_lab_acts_in_this_tree; echo RC=$?')"
+check "🔴 no tree: the bring-up guard refuses"            "1" "$(rc_of "$G0")"
+has   "🔴 no tree: the guard says KERNEL_DIR is not set"   "KERNEL_DIR not set (no " "$G0"
+has   "  and says how to set it"                          "Set KERNEL_DIR=$FIX in " "$G0"
+has   "  and names the installer, run from this checkout" "or from $FIX run:  sudo tools/test_workflow/ndtwin-lab-install" "$G0"
+hasnt "  and has not 'built-in default'"                  "built-in default" "$G0"
+hasnt "  and prints no empty path"                        "come from      " "$G0"
+# [Co-developed with claude code -- Adam] Two trees: moving KERNEL_DIR keeps the file's other lines.
+# A one-line install over the file would drop them, and there is no built-in value behind them.
+G2="$(FX_DEFAULT_KERNEL_DIR="$FIX/othertree" inner 'LAB=/usr/local/sbin/ndtwin-lab; guard_lab_acts_in_this_tree; echo RC=$?')"
+check "🔴 two trees: the guard refuses"                     "1" "$(rc_of "$G2")"
+has   "🔴 two trees: it says to change the KERNEL_DIR= line and keep the others" "change the KERNEL_DIR= line of " "$G2"
+hasnt "  and prints no command that overwrites the config file" "/dev/stdin" "$G2"
+hasnt "  and does not say the helper's header gives the command" "header gives the command" "$G2"
+has   "  and names the installer, which keeps the other keys" "sudo tools/test_workflow/ndtwin-lab-install  (it keeps the other keys of a file it can read and trust)" "$G2"
+# A refused config: the not-set source sends the user to the reason first.
+printf 'KERNEL_DIR=%s\n' "$FIX/othertree" > "$FIX/conf/refused.conf"; chmod 644 "$FIX/conf/refused.conf"
+has   "🔴 a refused config: the source says 'sudo ndtwin-lab config' says why" \
+      "KERNEL_DIR not set ($FIX/conf/refused.conf was REFUSED: 'sudo ndtwin-lab config' says why)" \
+      "$(FX_CONF="$FIX/conf/refused.conf" inner 'lab_kernel_dir >/dev/null; echo "$LAB_KERNEL_DIR_SOURCE"')"
 
 # 🔴 A config OWNED BY US is refused -- the direction that matters. There is no fixture for the
 # accepted path off a root shell (no non-root-writable directory is root-owned), which is why

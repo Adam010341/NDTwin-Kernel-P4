@@ -141,10 +141,10 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    Then name `/home/<user>/ntg-venv/bin/python` as `NTG_PY` in `/etc/ndtwin-lab.conf` (3.3). An
    interpreter without `nornir` stops the P4 bring-up with `this interpreter has no 'nornir'`.
 
-Then do 3.1 (install the helper), 3.2 (the two sudo grants) and 3.3 (the config file naming this
-checkout) before the first `ndt up`. Without 3.3 it refuses on both planes; without the helper or
-its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What the `ovs-vsctl` grant guards
-is in the table of 3.2.
+Then run the installer of 3.1 before the first `ndt up`: one command installs the helper (3.1), its
+sudo grants (3.2) and the config file naming this checkout (3.3). Without 3.3 it refuses on both
+planes; without the helper or its grant, `ndt up p4` refuses and `ndt up ovs` fails at `[2/4]`. What
+the `ovs-vsctl` grant guards is in the table of 3.2.
 
 ### Building bmv2 for realistic throughput
 
@@ -211,6 +211,55 @@ namespace and nothing else of the host (not its mount namespace, no `mnexec`), s
 `mnexec` grant; one call is at most 600 s of ping. Install it from the checkout, once, and again after you update the checkout:
 
 ```bash
+sudo tools/test_workflow/ndtwin-lab-install
+```
+
+That one command installs the helper as `/usr/local/sbin/ndtwin-lab`, writes the sudo grants of 3.2
+to `/etc/sudoers.d/ndtwin-lab` for the account that ran `sudo` (`--user <name>` names another), and
+writes the config file of 3.3. When the bmv2 binary that `p4_proxy/mininet/bmv2_binary_override`
+names is an executable, it also installs the P4 power helper and its grant ("P4 power control" in
+3.2); `--no-p4-power` leaves them out, and when the binary is not there yet it says so, with the
+path the override names (or that it names none): run it again after you build bmv2 ("Building bmv2
+for realistic throughput" above). `--ovs-power` and `--link-faults` add the optional lines of 3.2.
+These options are not remembered: each run writes the grants its own options ask for, and names any
+optional grant of the earlier file it drops. When the earlier grants file was not written by the
+installer, or was written for another account, it says only how many of its rule lines the new file
+does not have, and where they are kept. It refuses to start when `visudo -c` finds the sudo
+configuration already broken, checks the grants with `visudo -cf` before it installs them, never
+edits the file in place, and if `visudo -c` then finds the whole configuration broken it puts the
+previous file back, or removes the new one when there was none; if the previous file cannot be put
+back, it removes the grants file, says so, and the previous one stays in its keep file. A grants or
+config file it replaces is kept beside it as `<file>.keep.1`, `.keep.2`, ... (a copy already kept is
+not made twice); it says which. It never overwrites or removes these files. It refuses, before
+writing anything, a path that is a symbolic link or not a regular file, and a grant names each
+program at the path `type -P` finds on the installer's PATH (the PATH `sudo` gives it, under `sudo`),
+as found, when that path is absolute and made only of the characters `A-Z a-z 0-9 . _ + / -`, and
+only when root alone can change what it leads to: every directory on the way, the directory of every
+symbolic link on the way, and the file are root-owned and not group- or other-writable. Otherwise it
+names the path this guide shows, checked the same way, and says why; such a grant lets the plain
+`sudo <program>` call through only when that file is the one sudo runs, as the note says. When the
+guide's path fails the check too it refuses and writes nothing. It applies the same check to
+`/usr/local/sbin`. A directory on the helper's path that group or others can write
+(`/usr/local/sbin` itself, or one above it such as `/usr/local`) gets a warning, and the install
+goes on: a member of that group (any user, when others can write it) can replace the helper that the
+grants run as root, so fix it with `chown root <dir>; chmod go-w <dir>` for the directory the
+warning names. A directory on that path owned by an account other than root, or a path that cannot
+be read, refuses, and it names which. Run it with `sudo`, so that it looks programs up on the PATH
+sudo uses. It warns when `/etc/sudoers` has no `@includedir /etc/sudoers.d` line, without which sudo
+does not read the grants. It prints each file with `installed` or `unchanged`, and run again with
+nothing changed it changes nothing. Check the result with `sudo ndtwin-lab config` and `ndt status`
+(its `sudo grants` row). `tools/test_workflow/ndtwin-lab-install --print-sudoers` prints the grants
+it would write, without root; run without `sudo` it looks programs up on your own PATH, so its paths
+can differ from what a run under `sudo` writes. `sudo tools/test_workflow/ndtwin-lab-install
+--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and
+`/etc/sudoers.d/ndtwin-lab` (it refuses, and removes nothing, when the grants file was not written
+by the installer); `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it. It
+never removes the `.keep` files and says where they are. A grants or config file whose first line is
+the installer's is removed whole, lines added by hand included.
+
+To install the helper alone, by hand:
+
+```bash
 sudo install -o root -g root -m 755 tools/test_workflow/ndtwin-lab /usr/local/sbin/ndtwin-lab
 ```
 
@@ -243,8 +292,13 @@ Grant only what you use. The default file below holds the two `ndt` grants. Add 
 that follow it only for the feature they name; they are scoped to what the kernel actually runs, so
 do not widen them to the bare programs.
 
-Write the rule file somewhere safe, let `visudo` check it, and only then install it, so that a typo
-cannot lock sudo:
+The installer of 3.1 writes this file, with the P4 power line when P4 power control is included and
+the OVS power and link-fault lines when asked (`--ovs-power`, `--link-faults`), naming each program
+at the path the installer finds it at on the PATH `sudo` gives it, when only root can change that
+path, else at the path shown here (3.1). It rewrites `/etc/sudoers.d/ndtwin-lab` whole each time, so put lines of your own in a
+file of your own under `/etc/sudoers.d/`, checked the same way. To write the file by hand instead,
+write it somewhere safe, let `visudo` check it, and only then install it, so that a typo cannot lock
+sudo:
 
 ```bash
 tmp=$(mktemp)
@@ -284,8 +338,10 @@ P4 power control. Every power-off of a bmv2 switch, and every power-on of one th
 through the API (§8 of the [API document](2026-01-02_ndt_api.md)) or the Python client's
 `power_off` and `power_on`, makes the kernel run
 `sudo -n /usr/local/sbin/ndtwin-p4-power off|on <switch>`. That program is a root-owned
-copy of `tools/p4_power_helper.py`; nothing installs it for you. Install it once, and again when
-that file changes in a checkout you update:
+copy of `tools/p4_power_helper.py`. The installer of 3.1 installs it and its grant when the bmv2
+binary that `p4_proxy/mininet/bmv2_binary_override` names is an executable (it says which path it
+looked at). The installer's P4-power part has not yet been run on a live machine. Run the installer again after you build bmv2 or change that override, and when
+`tools/p4_power_helper.py` changes in a checkout you update. By hand, install it with
 
 ```bash
 sudo install -o root -g root -m 755 tools/p4_power_helper.py /usr/local/sbin/ndtwin-p4-power
@@ -328,8 +384,23 @@ also described; the line above it is what you need):
                     taught in:  ...
 ```
 
-With `--check`, a refused or untestable grant counts as a problem. Only the two `ndt` grants are
-tested; the kernel's own grants are not.
+When both grants are live the row reads `all 2 granted` and the lines of the two grants, the
+helper's and `ovs-vsctl`'s, follow it all the same. The helper's line says what that grant amounts
+to: `sudo: lab        granted -- root-equivalent: its verbs run the topology scripts and the two apps
+as root (user guide 3.2)`. The verbs it means are `topo-start`, `ovs-topo-start` and
+`ovs-topo-4host` (the topology scripts), `energy-start` and `sim-start` (the two apps), and
+`topo-cmd`, which types into the topology's console, a root shell at a `mininet>` prompt (see the
+paragraph after the default file above). When at least one of the two grants is live, `ndt status`
+also reads sudo's list of your rules (`sudo -n -l`); if that list holds a rule that runs `mnexec` as
+root without a password and names no arguments (the bare line at the end of this section), it adds a
+line, `sudo: mnexec     granted with no limit on its arguments:
+root-equivalent, and ndt does not need it -- ...`, which says to remove that rule unless you run the
+maintainers' tools that need it. That line is yellow on a terminal; through a pipe, or with
+`NO_COLOR` set to a non-empty value, it has no colour. The helper's line and the `mnexec` line are
+not yet verified on a live fabric.
+
+With `--check`, a refused or untestable grant counts as a problem; the `mnexec` line does not.
+Only the two `ndt` grants are tested; the kernel's own grants are not.
 
 Pings between hosts need no grant beyond the helper's. `ndt ping h1:h3 --for 60s` (4.12) starts them in
 the background and reads each stream's loss afterwards, and `ndt ping h1:10.0.0.2 --for 2s --wait` is
@@ -369,16 +440,28 @@ The maintainers' tools that run other commands inside a host (`tools/p4_health/`
 and the `FAULTS_TC` and `FAULTS_KILL` forms in `tools/test_workflow/faults.sh`) need forms these lines
 do not cover. For them the line is the bare one, `$USER ALL=(root) NOPASSWD: /usr/bin/mnexec`, and it
 is root-equivalent: `mnexec -a <pid> <any command>` runs any command as root. Give it only on a lab
-machine, to a user who may be root there.
+machine, to a user who may be root there. To take it away again, delete that line from the file
+under `/etc/sudoers.d/` you added it to, editing the file with `sudo visudo -f <that file>`; `ndt`
+does not need it.
 
 ### 3.3 The helper's config file `/etc/ndtwin-lab.conf`
 
-Write this file before the first `ndt up`. The helper's built-in defaults point at paths under one
-developer's home directory, so on your machine `ndt up` refuses until the file names your checkout
-(`KERNEL_DIR`), and the topology does not start until it names NTG's interpreter (`NTG_PY`, both
-planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`). The helper reads it as root and uses it
-only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR` from it too, as your user, under the
-same trust rules, so keep it mode 644:
+This file must exist before the first `ndt up`. The helper has no built-in paths, so `ndt up`
+refuses until the file names your checkout (`KERNEL_DIR`), and the topology does not start until it
+names NTG's interpreter (`NTG_PY`, both planes) and, for the P4 plane, NTG's checkout (`NTG_DIR`).
+The helper reads it as root and uses it only if root owns it; `ndt` reads `KERNEL_DIR` and `NTG_DIR`
+from it too, as your user, under the same trust rules, so keep it mode 644.
+
+The installer of 3.1 writes it: `KERNEL_DIR` is the checkout you ran it from, and each other key
+comes from its option (`--ntg-py`, `--ntg-dir`, `--energy-dir`, `--sim-dir`), else from the file
+already installed when the helper would use that file, else from the directory that holds the
+checkout (call it D): `NTG_PY` is `D/ntg-venv/bin/python` when that is an executable, `NTG_DIR` is
+`D/Network-Traffic-Generator` when it holds `network_traffic_generator.py`, `ENERGY_DIR` is
+`D/Energy-Saving-App` when it holds an executable `energy_saving_app`, and `SIM_DIR` is
+`D/Simulation-Platform-Manager` when it holds an executable `simulation_platform_manager`. With the
+checkout cloned in your home directory, D is your home, where section 2 puts NTG and its venv;
+anywhere else, give the options. It prints each key with where it came from, and a key it could not
+fill as `not set`, with the option that sets it. To write the file by hand:
 
 ```bash
 sudo install -o root -g root -m 644 /dev/stdin /etc/ndtwin-lab.conf <<'EOF'
@@ -397,22 +480,26 @@ sudo ndtwin-lab config      # shows what took effect
 | `ENERGY_DIR` | where `energy-start` runs the Energy-Saving-App |
 | `SIM_DIR` | where `sim-start` runs the Simulation-Platform-Manager |
 
-`ENERGY_DIR` and `SIM_DIR` may be omitted; an omitted key keeps its built-in default. `NTG_DIR` may
-be omitted too on a machine that only runs the OVS plane (and does not use `ndt ntg`):
-`ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE` per line, `#`
-comments, values must be absolute paths without `..`, and any other key is an error. Reinstall the
-helper (3.1) before you write `NTG_DIR=`: an older helper does not know the key and refuses the
-whole file.
+`ENERGY_DIR` and `SIM_DIR` may be omitted; an omitted key is not set, and the verb that needs it
+(`energy-start`, `sim-start`, which `ndt apps energy` and `ndt apps sim` use) refuses at once and
+names the key. `NTG_DIR` may be omitted too on a machine that only runs the OVS plane (and does not
+use `ndt ntg`): `ovs-topo-start` never reads it. The file is parsed, not executed: one `KEY=VALUE`
+per line, `#` comments, values must be absolute paths without `..`, and any other key is an error.
+Reinstall the helper (3.1) before you write `NTG_DIR=`: an older helper does not know the key and
+refuses the whole file.
 
 The helper refuses to use the file, and says why in red together with `sudo rm /etc/ndtwin-lab.conf`,
 when the directory or the file is not owned by root or can be written by group or others (use mode
 644), when the file is a symlink, when a key is unknown or a value is not an absolute path, or when
 `KERNEL_DIR` is not a directory holding the bridge script. A refused file is never half applied. The
-read-only verbs `status` and `config` then still run, on the built-in defaults; every verb that acts
-(`topo-start`, `cleanup`, `*-start`, `*-stop`, ...) refuses to run; `heartbeat stop` and
-`heartbeat status` also still run. Without the file the defaults
-apply. If `NTG_DIR` is not an NTG checkout, `topo-start` stops at once and names the key instead of
-starting a pane that dies.
+read-only verbs `status` and `config` then still run, on the built-in defaults, which set no path;
+every verb that acts (`topo-start`, `cleanup`, `*-start`, `*-stop`, ...) refuses to run;
+`heartbeat stop` and `heartbeat status` also still run. Without the file no path is set: every verb
+that would start something from one (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`,
+`energy-start`, `sim-start`) stops at once with `refusing <verb>: <KEY> is not set` (with several
+keys, `refusing <verb>: <KEY> <KEY> are not set`; `sim-start` also needs `KERNEL_DIR`), and
+`sudo ndtwin-lab config` shows `(not set)` for it. If `NTG_DIR` is not an NTG checkout, `topo-start`
+stops at once and names the key instead of starting a pane that dies.
 
 Why a file and not an environment variable: the helper runs as root and starts a script from
 `KERNEL_DIR`, so the choice of tree must belong to whoever administers the machine, not to whatever
@@ -1468,7 +1555,7 @@ Logs are in `.test_run/logs/` of the checkout: `kernel.log`, `p4_proxy.log`, `ry
 | a power command on a bmv2 switch answers `500` | read the line above the kernel's `command failed` line in `kernel.log`; "P4 power control" in 3.2 says what each line means (program missing, grant missing, or the helper's own reason) |
 | `[2/4]` or the topology never converges, and no log mentions a port | Ryu was not listening when Mininet started: start through `ndt up`, which starts Ryu first and waits for it. `ndt up` starts Ryu with its default listeners, 6653 and 6633. If you run your own Ryu, let it listen on both 6653 and 6633 (Ryu's default when `--ofp-tcp-listen-port` is not given): the 4-host layout connects to 6653 explicitly, only the 128-host layout probes 6653 then 6633, and OVS power-on reattaches a rebuilt bridge to `tcp:127.0.0.1:6633` |
 | hosts cannot reach each other although everything looks right | Ryu loaded a model of another size (4.4); use `ndt up ovs4` (or `ndt up ovs`), which sets Ryu's model, instead of starting Ryu yourself |
-| flows have no paths, or fewer destination paths than hosts imply | the kernel keeps reading the controller after it starts, so a switch, host, link or destination path the controller reports late shows up by itself; its longest read interval is 60 s, so allow about a minute. What is still missing after that is missing at its source. The kernel shows only the switches, hosts and links of its topology file, and `kernel.log` names a switch whose flow table it never got or a link the file lacks. For anything else the controller has not learned, read `ryu.log` or `p4_proxy.log` (for hosts on OVS see 4.5). `ndt up` waits for the controller to converge before it starts the kernel. If that wait runs out, `ndt up` says so (`did not converge within <N>s`, or `control plane never answered` when nothing answered) and starts the kernel anyway; allow about a minute as above, and if the `verify` step still fails, read the lines it prints. Run on a live fabric on 2026-12-06 (bmv2, `ndt up p4 4`, with the wait cut to 0 s): `ndt up` printed `did not converge within 0s` and `starting the kernel anyway`, went on to `[3/3] verify` and ended `up. ready`. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, with the wait cut to 10 s and its probes pointed at a closed port while the P4 proxy itself was up): `ndt up` printed `control plane never answered; slept 10s without confirming`, went on to `[3/3] verify` and ended `up. ready`. The OVS plane was not run on a live fabric. |
+| flows have no paths, or fewer destination paths than hosts imply | the kernel keeps reading the controller after it starts, so a switch, host, link or destination path the controller reports late shows up by itself; its longest read interval is 60 s, so allow about a minute. What is still missing after that is missing at its source. The kernel shows only the switches, hosts and links of its topology file, and `kernel.log` names a switch whose flow table it never got or a link the file lacks. A flow whose route runs through a switch that is powered off (`admin_state` `"off"` in `/ndt/get_graph_data`) or across a link known to be down has an empty `computed_path` by design. `kernel.log` names it once at INFO (`dpid <n> is powered off (admin_state off), so paths through it stay empty`, or `the link from dpid <n> port <p> is known to be down ...`), 15 s after the first pass in which any tracked flow's walk reached that switch or link, not 15 s after the power-off; gaps shorter than 30 s do not restart that count. That case has not yet been verified on a live fabric. For anything else the controller has not learned, read `ryu.log` or `p4_proxy.log` (for hosts on OVS see 4.5). `ndt up` waits for the controller to converge before it starts the kernel. If that wait runs out, `ndt up` says so (`did not converge within <N>s`, or `control plane never answered` when nothing answered) and starts the kernel anyway; allow about a minute as above, and if the `verify` step still fails, read the lines it prints. Run on a live fabric on 2026-12-06 (bmv2, `ndt up p4 4`, with the wait cut to 0 s): `ndt up` printed `did not converge within 0s` and `starting the kernel anyway`, went on to `[3/3] verify` and ended `up. ready`. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, with the wait cut to 10 s and its probes pointed at a closed port while the P4 proxy itself was up): `ndt up` printed `control plane never answered; slept 10s without confirming`, went on to `[3/3] verify` and ended `up. ready`. The OVS plane was not run on a live fabric. |
 | `no lab sessions` although the fabric is running | `tmux` needs `TERM` to be set; `ndt` sets `TERM=dumb` itself. Set it when you call `sudo ndtwin-lab status` by hand |
 | `an OVS fabric is running (N bridges) under the topo session` | `ndt up p4` will not tear an OVS fabric down for you: `ndt down` first |
 | `pgrep -c simple_switch_grpc` returns 0 though switches run | the process name is cut to 15 characters in `/proc`; use `pgrep -cx simple_switch_g` or `ps -eo comm= \| grep -c '^simple_switch'` |

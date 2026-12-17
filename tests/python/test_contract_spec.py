@@ -363,6 +363,17 @@ class FlowPathInvariantTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertIn("empty path", out[0])
 
+    # [Co-developed with claude code -- Adam]
+    # The kernel also leaves `computed_path` empty when the walk reaches a switch that is powered
+    # off or a link known to be down. A run that powered a switch off before this read would
+    # otherwise be told only to look at the flow tables.
+    def test_the_failure_also_names_a_switch_powered_off_or_a_link_known_down(self):
+        out = spec.inv_flow_paths_non_empty([flow(ip(10, 0, 0, 4))], Ctx())
+        self.assertEqual(len(out), 1)
+        self.assertIn("the Classifier has no flow-table data", out[0])
+        self.assertIn("powered off", out[0])
+        self.assertIn("known to be down", out[0])
+
     def test_a_computed_path_passes_whatever_path_shows(self):
         record = flow(ip(10, 0, 0, 4), path=())
         record["computed_path"] = A_PATH

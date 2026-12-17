@@ -25,6 +25,16 @@ repository.
   The forwarding check at the end of `ndt up` and the new `ndt ping` use its `host-ping` verb; an
   older helper makes them print `forwarding NOT tested` or `NOT MEASURED`. `ndt` warns when the
   installed copy differs from the one in the checkout. (#71, #115, #127)
+- **The root helper has no built-in paths** (not yet verified on a live machine). Its defaults named
+  the directories of one machine. Now `ndt up` without `/etc/ndtwin-lab.conf` refuses with
+  `KERNEL_DIR not set` and how to set it, `ndt ntg` says `NTG_DIR not set`, `ndt apps energy` and
+  `ndt apps sim` pass on the refusal of the helper verb they use. A file without `KERNEL_DIR` is
+  refused whole (the helper says why, and every verb that acts refuses); in a file that sets it,
+  another key it leaves out is not set, and of the helper's verbs the one that needs it
+  (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
+  with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
+  before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
+  which installs the helper and writes the file in one run. (#224, #226)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
   for commands you type inside a Mininet host yourself. (#127)
@@ -80,7 +90,7 @@ repository.
   that removed it reads `auto`; after one that printed `kept the telemetry knob` it still reads the
   old word. To start one with another source, write `p4_proxy/mininet/telemetry_override` after the
   teardown: `none`, `cooperative` or `link` alone on a line. `ndt up p4` is unchanged: it sets the
-  file again every time (removing it for `auto`). Not yet verified on a live fabric. (#N)
+  file again every time (removing it for `auto`). Not yet verified on a live fabric. (#227)
 - **A standalone `ndt clean` over a running fabric no longer clears the selected `--app` package.**
   It clears it only once it finds the fabric gone. No command drops only the package while its
   fabric runs, since the package names what that fabric was built from: `ndt down` clears it in its
@@ -177,6 +187,18 @@ repository.
   `orphans_verdict.sh` reads that as `NOT CLEAN`); `ndt down` and `ndt up` warn about it without
   stopping it, and `ndt status` shows it in a `hand-run` row. (#118, #130)
 - `stack.sh stop <name>...` stops only the named components (`kernel`, `p4_proxy`, `ryu`). (#119)
+- `sudo tools/test_workflow/ndtwin-lab-install` installs the root helper, its sudo grants and
+  `/etc/ndtwin-lab.conf` in one command, with the P4 power helper and its grant when the bmv2 binary
+  is there (`--no-p4-power` leaves them out). The grants are checked with `visudo` before they are
+  installed, and a second run changes nothing. A grants or config file it replaces is kept beside
+  it as `<file>.keep.N` and never overwritten or removed. A grant names a program where the PATH
+  sudo gives the installer finds it, only when root alone can change that path. For a directory on
+  the helper's path (`/usr/local/sbin` or one above it) that root owns and group or others can
+  write, it warns and installs anyway, since they can replace the helper the grants run as root
+  (fix: `chown root <dir>; chmod go-w <dir>`); for one owned by another account it refuses.
+  `--uninstall` removes `/usr/local/sbin/ndtwin-lab`, `/usr/local/sbin/ndtwin-p4-power` and the
+  grants file it wrote; `--purge` also removes `/etc/ndtwin-lab.conf` when the installer wrote it.
+  (#226)
 
 #### Python SDK (`sdk/python`, now 1.3.0)
 
@@ -255,6 +277,19 @@ repository.
   that is neither enabled nor up, for a held chain ended any other way than by a declared failure
   (by a link that reads down without one, for example), or for a P4 program driven by its own
   controller. (#209)
+- A flow's `computed_path` in `/ndt/get_detected_flow_data` and `/ndt/get_detected_top_k_flow_data`
+  no longer runs through a switch that is powered off or across a link known to be down. The walk
+  of the forwarding tables ends at a switch whose `admin_state` is `"off"` and at a link that reads
+  `admin_disabled`, `down_reason` `"declared"`, or enabled and not up, so `computed_path` is empty
+  and `path_source` reads `none` unless an observed or held chain is shown. The walk used to read
+  neither power nor link state, and ran on through a powered-off switch for as long as the
+  forwarding tables it reads sent the flow there. A held chain through a powered-off switch now
+  ends too. `kernel.log` names the switch or link once at INFO, 15 s after the first pass in which
+  any tracked flow's walk reached it (gaps shorter than 30 s do not restart that count); the general
+  `path-walk failure '<key>' cleared` line follows once no walk has reached it for 30 s. A switch's
+  own reachability is not read, so a missed probe alone does not end the walk; after two topology
+  polls in which the switch reads unusable, those of its links that discovery had brought up read
+  down and the walk ends there. Not yet verified on a live fabric. (#225)
 
 #### P4 proxy
 
@@ -384,6 +419,13 @@ repository.
   with this fabric's pipeline and is not applied here. The ratio, the verdict, the exit codes and the
   output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified
   on a live fabric. (#221)
+- `ndt status` prints the line of each sudo grant under `sudo grants` also when both are granted,
+  and the helper's line says that grant is root-equivalent: its verbs run the topology scripts and
+  the two apps as root (the verbs are named in the user guide, section 3.2). When at least one of
+  the two grants answers, `ndt status` also reads sudo's list of the account's rules; a rule there
+  that runs `mnexec` as root without a password and names no arguments gets a line, yellow on a
+  terminal, saying it is root-equivalent and not needed by `ndt`, with what to do about it (user
+  guide, section 3.2); it is not a problem for `--check`. Not yet verified on a live fabric. (#223)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line
@@ -442,7 +484,7 @@ repository.
   left. A command refused by a guard (rc 5)
   leaves it as it is. A file that cannot be removed is said and does not change the exit code.
   Before, both left the word in place, so `ndt status` went on printing it after a restore
-  (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#N)
+  (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#227)
 - A standalone `ndt clean` clears the selected `--app` package (`p4_proxy/mininet/app_package_override`)
   only when it finds no bmv2 switch, no Mininet host or switch and no topo session, the readings it
   already uses for the telemetry knob. While any of them is there, or a topo session could not be

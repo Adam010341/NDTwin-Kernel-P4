@@ -18,8 +18,13 @@
 # the checks below are the substance of this change and not paperwork around it.
 #
 # 🔑 The escalation that already exists is not closed here and this suite does not pretend it is:
-#    the DEFAULT KERNEL_DIR is user-writable, so root has been executing a user-writable .py all
-#    along. What is under test is that the CHOICE of tree cannot be made by a non-root user.
+#    the configured KERNEL_DIR is user-writable, so root executes a user-writable .py. What is
+#    under test is that the CHOICE of tree cannot be made by a non-root user.
+#
+# [Co-developed with claude code -- Adam]
+# Since 2026-12-14 the helper has no built-in paths (they used to name one developer's home
+# directory), so section 0 pins that every default is empty and section 4 that every verb which
+# would start something from an unset path refuses at once and names the key.
 #
 # The two halves are tested differently, on purpose:
 #
@@ -71,17 +76,30 @@ trap cleanup EXIT INT TERM
 rc_of()  { ( "$@" >/dev/null 2>&1 ); echo $?; }
 err_of() { ( "$@" >/dev/null 2>&1; printf '%s' "$LAB_CONF_ERROR" ); }
 
-# --- 0. the default: a machine with no config file behaves as it always did -------------
-echo "no config file (the behaviour that must not change)"
+# --- 0. the defaults: there are none ----------------------------------------------------
+#
+# The LAB_DEFAULT_* values, not the live ones: sourcing applies this machine's real
+# /etc/ndtwin-lab.conf when it is trusted, so the live values say something about the machine.
+echo "no built-in paths"
 
 check "sourcing as a non-root user works"        1 "$NDTWIN_LAB_SOURCED"
-check "KERNEL_DIR is the pre-G-7 default"        /home/adam/Desktop/NDTwin-Kernel "$KERNEL_DIR"
-check "NTG_PY is the pre-G-7 default"            /home/adam/miniconda3/envs/ntg-env/bin/python "$NTG_PY"
-check "ENERGY_DIR is the pre-G-7 default"        /home/adam/Energy-Saving-App "$ENERGY_DIR"
-check "SIM_DIR is the pre-G-7 default"           /home/adam/Simulation-Platform-Manager "$SIM_DIR"
+check "KERNEL_DIR has no built-in value"         "" "$LAB_DEFAULT_KERNEL_DIR"
+check "NTG_PY has no built-in value"             "" "$LAB_DEFAULT_NTG_PY"
+check "ENERGY_DIR has no built-in value"         "" "$LAB_DEFAULT_ENERGY_DIR"
+check "SIM_DIR has no built-in value"            "" "$LAB_DEFAULT_SIM_DIR"
+check "NTG_DIR has no built-in value"            "" "$LAB_DEFAULT_NTG_DIR"
+check "  and no LAB_DEFAULT_ line in the source carries a value" 0 \
+      "$(grep -cE '^LAB_DEFAULT_[A-Z_]+=.' "$LAB" || true)"
 check "BRIDGE is built from KERNEL_DIR"          "$KERNEL_DIR/p4_proxy/mininet/ntg_bmv2_topo.py" "$BRIDGE"
 check "a missing config file is not an error"    0 "$(rc_of lab_config_load "$TMPROOT/does-not-exist.conf")"
-check "  and it says the defaults are in use"    yes "$(has "built-in defaults" "$LAB_CONF_SOURCE")"
+# [Co-developed with claude code -- Adam] Where this machine's real /etc/ndtwin-lab.conf was
+# accepted when the helper was sourced, the source names that file, and that is right; the
+# assertion holds wherever no config file is in force (CI).
+if [[ "$LAB_CONF_SOURCE" == /etc/ndtwin-lab.conf ]]; then
+    echo "  note     /etc/ndtwin-lab.conf is in force here; 'it says the defaults are in use' is not asserted"
+else
+    check "  and it says the defaults are in use"    yes "$(has "built-in defaults" "$LAB_CONF_SOURCE")"
+fi
 check "the fixed path is /etc/ndtwin-lab.conf"   /etc/ndtwin-lab.conf "$LAB_CONF"
 
 # --- 1. trust: who is allowed to choose which .py root executes -------------------------
@@ -164,7 +182,7 @@ KERNEL_DIR=$FAKETREE
    SIM_DIR = /opt/sim
 CONF
 out="$( set -e; lab_config_parse "$good" >/dev/null 2>&1; echo "$KERNEL_DIR|$SIM_DIR|$NTG_PY|$LAB_CONF_SOURCE" )"
-check "a good file sets what it names"           "$FAKETREE|/opt/sim|/home/adam/miniconda3/envs/ntg-env/bin/python|$good" "$out"
+check "a good file sets what it names"           "$FAKETREE|/opt/sim|$NTG_PY|$good" "$out"
 
 for case_name in unknown-key relative-path dotdot no-equals; do
     f="$TMPROOT/$case_name.conf"
@@ -282,10 +300,134 @@ check "  and does not block anything"            0 "$(rc_of lab_conf_gate topo-s
 
 echo "the environment still does not get a vote"
 
+# [Co-developed with claude code -- Adam] Read from a copy of the helper whose LAB_CONF names a file
+# that does not exist: a trusted /etc/ndtwin-lab.conf that sets KERNEL_DIR would otherwise overwrite
+# the exported value and keep this green whatever the helper did with the environment. With no
+# config file and no built-in tree, the only right answer is an empty KERNEL_DIR.
+NOCONF_LAB="$TMPROOT/ndtwin-lab.noconf"
+sed 's|^LAB_CONF=/etc/ndtwin-lab.conf$|LAB_CONF=/nonexistent/NDT-TEST-FIXTURE/ndtwin-lab.conf|' "$LAB" > "$NOCONF_LAB"
+check "  (the copy reads a config path that does not exist)" 1 "$(grep -c '^LAB_CONF=/nonexistent/NDT-TEST-FIXTURE/ndtwin-lab.conf$' "$NOCONF_LAB")"
+envout_copy="$(KERNEL_DIR=/tmp/attacker bash -c 'source "$1" >/dev/null 2>&1; echo "$KERNEL_DIR"' _ "$NOCONF_LAB")"
+check "an exported KERNEL_DIR is ignored"        "" "$envout_copy"
 envout="$(KERNEL_DIR=/tmp/attacker LAB_CONF=/tmp/attacker.conf bash -c 'source "$1" >/dev/null 2>&1; echo "$KERNEL_DIR|$LAB_CONF"' _ "$LAB")"
-check "an exported KERNEL_DIR is ignored"        "/home/adam/Desktop/NDTwin-Kernel|/etc/ndtwin-lab.conf" "$envout"
+check "  and the config path stays the fixed one" "/etc/ndtwin-lab.conf" "${envout#*|}"
 
 check "no 'source' of the config anywhere"       0 "$(grep -cE '^\s*(source|\.)\s+"?\$(conf|LAB_CONF)' "$LAB" || true)"
+
+# --- 4. an unset path: every verb that would start something from it refuses, naming the key ---
+#
+# [Co-developed with claude code -- Adam]
+# There is no built-in path behind an unset key, so the refusal is the only right answer, and it
+# has to come before tmux is touched: an empty KERNEL_DIR makes the bridge
+# "/p4_proxy/mininet/ntg_bmv2_topo.py", an empty ENERGY_DIR starts the app in root's working
+# directory. $TMUX is a recorder here, so "nothing was launched" is read, not assumed. The
+# dispatch arms are unreachable from a sourced file, so their bodies are cut out of the source and
+# run (the way tests/shell/test_ndtwin_lab_ntg_dir.sh runs the topo-start arm).
+echo "an unset path is refused by the verb that needs it, naming the key"
+
+REC="$TMPROOT/rec.log"
+cat > "$TMPROOT/rectmux" <<RECORDER
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >> "$REC"
+printf -- '--\n' >> "$REC"
+RECORDER
+chmod +x "$TMPROOT/rectmux"
+rec_calls() { [[ -f "$REC" ]] && grep -c '^--$' "$REC" || echo 0; }
+NTGDIR_OK="$TMPROOT/ntg"; mkdir -p "$NTGDIR_OK"; : > "$NTGDIR_OK/network_traffic_generator.py"
+mkdir -p "$TMPROOT/apps/energy" "$TMPROOT/apps/sim" "$FAKETREE/tools/test_workflow"
+# The two OVS topology files, so a refusal below cannot be ovs_topo_start's "no readable topology".
+: > "$FAKETREE/testbed_topo.py"; : > "$FAKETREE/tools/test_workflow/ovs_4host_topo.py"
+
+# set_all -- every key set to something usable, so each case below unsets exactly one thing.
+set_all() { KERNEL_DIR="$FAKETREE"; NTG_PY=/usr/bin/python3; NTG_DIR="$NTGDIR_OK"
+            ENERGY_DIR="$TMPROOT/apps/energy"; SIM_DIR="$TMPROOT/apps/sim"
+            BRIDGE="$KERNEL_DIR/p4_proxy/mininet/ntg_bmv2_topo.py"; SIM_LOG="$TMPROOT/sim.log"
+            LAB_CONF_SOURCE="built-in defaults (no $LAB_CONF)"
+            TMUX="$TMPROOT/rectmux"; rm -f "$REC"; }
+
+branch_body() {   # <verb> -- the lines of that case arm, without its label and its ;;
+    awk -v v="    $1)" '$0 == v {inb=1; next} inb && $0 == "        ;;" {exit} inb {print}' "$LAB"
+}
+# arm <verb> <assignments> -- run that arm with every key set, then <assignments>; prints
+# "<rc>|<launches>|<stderr>".
+arm() {
+    local body; body="$(branch_body "$1")"
+    [[ -n "$body" ]] || { echo "no-arm|0|"; return; }
+    local err rc
+    err="$( ( set_all; eval "$2"; session_running() { return 1; }; eval "$body" ) 2>&1 >/dev/null )"; rc=$?
+    printf '%s|%s|%s' "$rc" "$(rec_calls)" "$err"
+}
+# fn <function> <assignments> -- the same for a launch that is a function.
+fn() {
+    local err rc
+    err="$( ( set_all; eval "$2"; "$1" ) 2>&1 >/dev/null )"; rc=$?
+    printf '%s|%s|%s' "$rc" "$(rec_calls)" "$err"
+}
+rc_launch() { cut -d'|' -f1-2 <<<"$1" | head -1; }
+
+echo "  lab_need itself"
+check "all keys set -> lab_need passes, silently" "0|" \
+      "$( ( set_all; lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR ) 2>&1; echo "$?|" )"
+out="$( ( set_all; NTG_PY=; lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR ) 2>&1 )"
+check "one key unset -> refused"                 yes "$(has "refusing topo-start: NTG_PY is not set" "$out")"
+check "  and it names the config file"           yes "$(has "/etc/ndtwin-lab.conf" "$out")"
+check "  and says there is no built-in path"     yes "$(has "no built-in paths" "$out")"
+check "  and names the installer that writes the file" yes "$(has "the installer write it (from the kernel checkout: sudo tools/test_workflow/ndtwin-lab-install)" "$out")"
+check "  and gives the config line for the missing key" yes "$(has "NTG_PY=<the Python that runs the topology>" "$out")"
+check "  and names the installer option that sets it" yes "$(has "installer: --ntg-py <path>" "$out")"
+out="$( ( set_all; KERNEL_DIR=; NTG_DIR=; lab_need topo-start KERNEL_DIR NTG_PY NTG_DIR ) 2>&1 )"
+check "two keys unset -> both named"             yes "$(has "KERNEL_DIR NTG_DIR are not set" "$out")"
+
+echo "  the launches"
+r="$(fn p4_topo_start 'KERNEL_DIR=')"
+check "topo-start with no KERNEL_DIR is refused, nothing launched" "1|0" "$(rc_launch "$r")"
+check "  and it names the key"                   yes "$(has "KERNEL_DIR is not set" "$r")"
+r="$(fn p4_topo_start 'NTG_PY=')"
+check "topo-start with no NTG_PY is refused, nothing launched" "1|0" "$(rc_launch "$r")"
+r="$(fn p4_topo_start 'NTG_DIR=')"
+check "topo-start with no NTG_DIR names the key, not a path" yes "$(has "NTG_DIR is not set" "$r")"
+r="$(fn ovs_topo_start 'NTG_PY=')"
+check "ovs-topo-start with no NTG_PY is refused, nothing launched" "1|0" "$(rc_launch "$r")"
+check "  and it names the key"                   yes "$(has "refusing ovs-topo-start: NTG_PY is not set" "$r")"
+r="$(fn ovs_topo_start 'KERNEL_DIR=')"
+check "ovs-topo-start with no KERNEL_DIR names the key" yes "$(has "KERNEL_DIR is not set" "$r")"
+r="$(fn ovs_topo_start ':')"
+check "control: ovs-topo-start with both set launches once" "0|1" "$(rc_launch "$r")"
+r="$(fn p4_topo_start ':')"
+check "control: topo-start with all three set launches once" "0|1" "$(rc_launch "$r")"
+
+echo "  the dispatch arms"
+r="$(arm ovs-topo-4host 'KERNEL_DIR=')"
+check "ovs-topo-4host with no KERNEL_DIR is refused, nothing launched" "1|0" "$(rc_launch "$r")"
+check "  and it names the key"                   yes "$(has "refusing ovs-topo-4host: KERNEL_DIR is not set" "$r")"
+r="$(arm ovs-topo-4host 'NTG_PY=')"
+check "ovs-topo-4host with no NTG_PY is refused" "1|0" "$(rc_launch "$r")"
+r="$(arm energy-start 'ENERGY_DIR=')"
+check "energy-start with no ENERGY_DIR is refused, nothing launched" "1|0" "$(rc_launch "$r")"
+check "  and it names the key"                   yes "$(has "refusing energy-start: ENERGY_DIR is not set" "$r")"
+r="$(arm sim-start 'SIM_DIR=')"
+check "sim-start with no SIM_DIR is refused, nothing launched" "1|0" "$(rc_launch "$r")"
+r="$(arm sim-start 'KERNEL_DIR=; SIM_LOG=')"
+check "sim-start with no KERNEL_DIR is refused (its log goes there)" "1|0" "$(rc_launch "$r")"
+check "  and it names the key"                   yes "$(has "refusing sim-start: KERNEL_DIR is not set" "$r")"
+# The controls: with everything set, the same arms do launch, so the refusals above are not a
+# refuse-everything.
+r="$(arm energy-start ':')"
+check "control: energy-start with ENERGY_DIR set launches once" "0|1" "$(rc_launch "$r")"
+check "  in ENERGY_DIR"                          yes "$(grep -qxF "$TMPROOT/apps/energy" "$REC" && echo yes || echo no)"
+r="$(arm ovs-topo-4host ':')"
+check "control: ovs-topo-4host with both set launches once" "0|1" "$(rc_launch "$r")"
+
+echo "  config says what is not set"
+cfg="$( set_all; KERNEL_DIR=; NTG_PY=; ENERGY_DIR=; SIM_DIR=; NTG_DIR=; eval "$(branch_body config)" 2>&1 )"
+check "config says KERNEL_DIR is not set"        yes "$(has "KERNEL_DIR: (not set)" "$cfg")"
+check "config says BRIDGE is not set"            yes "$(has "BRIDGE:     (not set)" "$cfg")"
+check "config says NTG_PY is not set"            yes "$(has "NTG_PY:     (not set)" "$cfg")"
+check "config says ENERGY_DIR is not set"        yes "$(has "ENERGY_DIR: (not set)" "$cfg")"
+check "config says SIM_DIR is not set"           yes "$(has "SIM_DIR:    (not set)" "$cfg")"
+check "config says NTG_DIR is not set"           yes "$(has "NTG_DIR:    (not set)" "$cfg")"
+cfg="$( set_all; eval "$(branch_body config)" 2>&1 )"
+check "control: config prints a set NTG_PY as it is" yes "$(has "NTG_PY:     /usr/bin/python3" "$cfg")"
 
 echo
 if (( FAIL > 0 )); then echo "Ran $((PASS+FAIL)) checks, $FAIL failed"; exit 1; fi

@@ -31,6 +31,7 @@ Everything exits 0 only on success, so it can be wired into CI.
 | `live_cells/` | - | Regression cells: one re-runnable cell for each defect that failed on a live lab and was then fixed (see below) |
 | `ndt` | - | One-line bring-up and tear-down of the lab (`ndt up`, `ndt down`, `ndt status`, ...); see `ndt help` and `doc/2026-11-05_user-guide.md` |
 | `ndtwin-lab` | - | The root-side lab operations `ndt` relies on (topology start/stop, NTG CLI, app binaries), run through one `sudo` rule. Install instructions are in its header |
+| `ndtwin-lab-install` | - | `sudo tools/test_workflow/ndtwin-lab-install` installs `ndtwin-lab`, its sudo grants and `/etc/ndtwin-lab.conf` in one command (user guide section 3.1) |
 | `sudo_surface.sh` | - | The root privileges `ndt` needs, declared once as a table (`ndt status` prints which are available) |
 | `ports.sh` | - | The ports that block a bring-up, with owner and consequence for each |
 | `faults.sh`, `faults.txt` | L5 | Inject one named fault, prove what it did, and put everything back |
@@ -289,9 +290,9 @@ NDT_ROOT=/path/to/NDTwin-Kernel live_cells/run_cells.sh --tag ndt
   one cell's leftovers are not charged to the next.
 - `NDT_ROOT` selects the checkout whose `ndt` is driven. The cells are the instrument; the tree
   under test is the one `NDT_ROOT` points at. The root-side operations (`ndtwin-lab`) do not follow
-  `NDT_ROOT`: they act on the kernel tree named in the root-owned `/etc/ndtwin-lab.conf` (or its
-  built-in default when that file is absent), and `sudo ndtwin-lab config` prints which tree is in
-  effect.
+  `NDT_ROOT`: they act on the kernel tree named in the root-owned `/etc/ndtwin-lab.conf` (without
+  that file no tree is set and the verbs that start something refuse), and `sudo ndtwin-lab config`
+  prints which tree is in effect.
 - Raw data goes to `$NDT_ROOT/.test_run/live_cells/<date>/<cell>/`.
 
 The list of cells, where each came from, the commit that fixed it, and **what the cells do not

@@ -632,8 +632,10 @@ check "  and so is an ordinary app's log"                "$FIX/.test_run/logs/ap
 # with no stub in place (the config's KERNEL_DIR, else ndt's built-in default), read here rather
 # than spelled out, so the needle is the tree an unstubbed reading reaches on the machine the suite
 # runs on. Were that reading empty, the needle would be "/.test_run", which the fixture's own
-# paths contain, so the check goes red rather than empty.
-MAIN_READING="$(bash -c "source '$NDT' >/dev/null 2>&1; lab_kernel_dir" 2>/dev/null)"
+# paths contain, so the check goes red rather than empty. Since 2026-12-14 ndt has no built-in tree,
+# so with no config file in force the unstubbed reading IS empty; it is then taken with a fixture
+# path standing in for the built-in default, which the stub below must not answer either.
+MAIN_READING="$(bash -c "source '$NDT' >/dev/null 2>&1; LAB_DEFAULT_KERNEL_DIR=/nonexistent/NDT-TEST-FIXTURE/main-checkout; lab_kernel_dir" 2>/dev/null)"
 hasnt "  🔴 and no reading of it names the main checkout" "$MAIN_READING/.test_run" \
       "$(_f9 'app_evidence_log sim; echo; app_logfile nsr; echo; lab_kernel_dir')"
 # energy has no channel at all, and that has to stay a different answer from "a path".
