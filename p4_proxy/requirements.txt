@@ -11,7 +11,7 @@
 # modules from the descriptors they embed and replaces them only when every descriptor comes out
 # byte-for-byte the same. It is idempotent, and it has to be run again after any reinstall of
 # p4runtime. It also writes p4/tmp/p4config_pb2.py, which the P4 tutorials' controllers import
-# and the p4runtime wheel lacks, so that this venv can run one (not yet verified on a live fabric);
+# and the p4runtime wheel lacks, so that this venv can run one (run on a live fabric on 2026-12-18);
 # no pin here changes for it.
 #
 # An EXISTING venv made from this file before protobuf moved to 5.29.6 (it has 3.20.3) is NOT

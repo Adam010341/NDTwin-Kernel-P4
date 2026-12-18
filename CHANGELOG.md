@@ -25,7 +25,7 @@ repository.
   The forwarding check at the end of `ndt up` and the new `ndt ping` use its `host-ping` verb; an
   older helper makes them print `forwarding NOT tested` or `NOT MEASURED`. `ndt` warns when the
   installed copy differs from the one in the checkout. (#71, #115, #127)
-- **The root helper has no built-in paths** (not yet verified on a live machine). Its defaults named
+- **The root helper has no built-in paths.** Its defaults named
   the directories of one machine. Now `ndt up` without `/etc/ndtwin-lab.conf` refuses with
   `KERNEL_DIR not set` and how to set it, `ndt ntg` says `NTG_DIR not set`, `ndt apps energy` and
   `ndt apps sim` pass on the refusal of the helper verb they use. A file without `KERNEL_DIR` is
@@ -34,7 +34,12 @@ repository.
   (`topo-start`, `ovs-topo-start`, `ovs-topo-4host`, `energy-start`, `sim-start`) refuses at once
   with `refusing <verb>: <KEY> is not set`. Name every path you use in that file (user guide 3.3)
   before you reinstall the helper by hand, or run `sudo tools/test_workflow/ndtwin-lab-install`,
-  which installs the helper and writes the file in one run. (#224, #226)
+  which installs the helper and writes the file in one run. Run on 2026-12-18 on a VM set up from
+  the user guide (once): without the file, `ndt up p4 4` refused with `KERNEL_DIR not set (no
+  /etc/ndtwin-lab.conf)` and `ndt ntg` with `NTG_DIR not set`, and each of those five verbs refused
+  naming its keys and started nothing; with a file that set `KERNEL_DIR` only, each named the keys
+  still missing. A file without `KERNEL_DIR`, `ndt apps energy` and `ndt apps sim` were not run.
+  (#224, #226)
 - **sudo grants.** The default rule file in the user guide (section 3.2) now holds two lines: the
   helper and `/usr/bin/ovs-vsctl`. `ndt` no longer calls `mnexec`; a `mnexec` line is needed only
   for commands you type inside a Mininet host yourself. (#127)
@@ -90,12 +95,14 @@ repository.
   that removed it reads `auto`; after one that printed `kept the telemetry knob` it still reads the
   old word. To start one with another source, write `p4_proxy/mininet/telemetry_override` after the
   teardown: `none`, `cooperative` or `link` alone on a line. `ndt up p4` is unchanged: it sets the
-  file again every time (removing it for `auto`). Not yet verified on a live fabric. (#227)
+  file again every time (removing it for `auto`). Run on a live fabric on 2026-12-18 (bmv2, once):
+  see the entry for #227 under "Changed". (#227)
 - **A standalone `ndt clean` over a running fabric no longer clears the selected `--app` package.**
   It clears it only once it finds the fabric gone. No command drops only the package while its
   fabric runs, since the package names what that fabric was built from: `ndt down` clears it in its
   `verify clean` step, also when its sweep could not remove all of the fabric, and an `ndt up`
-  without `--app` replaces it. Not yet verified on a live fabric. (#228)
+  without `--app` replaces it. Run on a live fabric on 2026-12-18 (bmv2, once): see the entry for
+  #228 under "Changed". (#228)
 
 ### Added
 
@@ -289,7 +296,14 @@ repository.
   `path-walk failure '<key>' cleared` line follows once no walk has reached it for 30 s. A switch's
   own reachability is not read, so a missed probe alone does not end the walk; after two topology
   polls in which the switch reads unusable, those of its links that discovery had brought up read
-  down and the walk ends there. Not yet verified on a live fabric. (#225)
+  down and the walk ends there. On a live fabric on 2026-12-18 (bmv2, the tutorials' `basic`
+  exercise, once each), with a flow crossing s3, `kernel.log` printed the INFO line 15.6 s after s3
+  was powered off and 15.3 s after a failure was declared on its link to s1, and the `cleared` line
+  29.6 s after the power-on and 29.3 s after the recovery were asked. Not yet verified on a live
+  fabric: `computed_path` empty, with `path_source` `none`, for a flow through the switch or the link
+  while a flow that does not cross it keeps its own; a held chain through it ending; gaps shorter
+  than 30 s not restarting the count; and the walk ending at a switch read unusable on two polls.
+  (#225)
 
 #### P4 proxy
 
@@ -304,7 +318,12 @@ repository.
 - `p4_proxy/venv` can now run a P4 tutorials controller through
   `tools/p4_exercise/run_external_controller.py`: `p4_proxy/regen_p4runtime_pb2.py` also writes the
   `p4.tmp` module the tutorials' `p4runtime_lib` imports; which existing venv needs it run again is in
-  the P4 application guide, section 6. Not yet verified on a live fabric. (#222)
+  the P4 application guide, section 6. Run on a live fabric on 2026-12-18 (bmv2, the tutorials'
+  `p4runtime` exercise with its solution controller, brought up in external mode, once): the guide's
+  import check with `p4_proxy/venv/bin/python` printed nothing and exited 0; the controller, run
+  through the script from that venv, printed `Installed P4 Program using
+  SetForwardingPipelineConfig` for s1 and s2 and no traceback; and `ndt ping h1:h2` then received
+  25 of 25. (#222)
 
 #### `ndt` commands
 
@@ -417,15 +436,21 @@ repository.
   `sample rate` line reads `n/a (package pipeline)`, as in `ndt status`, with one line under it
   saying that the calibration expectation (measured on an OVS fabric, 2026-09-06) was not measured
   with this fabric's pipeline and is not applied here. The ratio, the verdict, the exit codes and the
-  output on NDTwin's own pipeline are unchanged. The output on a package fabric is not yet verified
-  on a live fabric. (#221)
+  output on NDTwin's own pipeline are unchanged. Run on a live fabric on 2026-12-18 (bmv2, the
+  tutorials' `basic` exercise, two flows of 20 Mbit/s, once): the `sample rate` line read
+  `n/a (package pipeline)` with the line under it, no `source` line and no 0.902 were printed, the
+  ratio was 1.143 and the exit code 0. (#221)
 - `ndt status` prints the line of each sudo grant under `sudo grants` also when both are granted,
   and the helper's line says that grant is root-equivalent: its verbs run the topology scripts and
   the two apps as root (the verbs are named in the user guide, section 3.2). When at least one of
   the two grants answers, `ndt status` also reads sudo's list of the account's rules; a rule there
   that runs `mnexec` as root without a password and names no arguments gets a line, yellow on a
   terminal, saying it is root-equivalent and not needed by `ndt`, with what to do about it (user
-  guide, section 3.2); it is not a problem for `--check`. Not yet verified on a live fabric. (#223)
+  guide, section 3.2); it is not a problem for `--check`. Run on 2026-12-18 on a VM set up from the
+  user guide, with no fabric up (once): with the guide's grants `ndt status` printed the helper's line
+  and no `mnexec` line; with a bare `mnexec` rule added it printed the `mnexec` line, with no colour
+  through a pipe and yellow on a terminal, and `--check` exited with the same code and the same
+  `check:` line as without it. One grant answering and the other refused was not run. (#223)
 - A rule that `ndt` found and could not date (listed `age=UNKNOWN`) is now a problem for
   `ndt status --check`, on every data plane: rc 1 while the record of the last `ndt up` exists, rc 3
   without it, with the line
@@ -484,14 +509,27 @@ repository.
   left. A command refused by a guard (rc 5)
   leaves it as it is. A file that cannot be removed is said and does not change the exit code.
   Before, both left the word in place, so `ndt status` went on printing it after a restore
-  (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#227)
+  (`doc/FIXED-ISSUES.md`, G-66). Run on a live fabric on 2026-12-18 (bmv2,
+  `ndt up p4 4 --telemetry cooperative`, once): a standalone `ndt clean` over the running fabric
+  printed `kept the telemetry knob (p4_proxy/mininet/telemetry_override, cooperative): this check
+  did not show the fabric gone (...)` and kept the file; `ndt down` with the helper's grant taken
+  out, which left the fabric up, kept it the same way; with the grant back, `ndt down` printed
+  `telemetry knob cleared: cooperative ...` and removed it, and `ndt status` then read `auto`. That
+  day an `ndt down` also removed a file written by hand (`link`), once, in a check that set no expected
+  result for it. A standalone `ndt clean` removing it, a file that cannot be removed, a command
+  refused by a guard, a verify of `ndt down` that was itself refused, an `ndt down` interrupted before
+  its verify, a fabric gone without a teardown and a file that was absent were not run. (#227)
 - A standalone `ndt clean` clears the selected `--app` package (`p4_proxy/mininet/app_package_override`)
   only when it finds no bmv2 switch, no Mininet host or switch and no topo session, the readings it
   already uses for the telemetry knob. While any of them is there, or a topo session could not be
   read, it keeps the package and prints one line that begins `kept the app package knob` and names
   what is there. Before, it removed the package at its start, before it had looked, so a check of a
   running `--app` fabric left `ndt status` and a restarted proxy describing the baseline fabric.
-  `ndt down` and a rolled-back bring-up are unchanged. Not yet verified on a live fabric. (#228)
+  `ndt down` and a rolled-back bring-up are unchanged. Run on a live fabric on 2026-12-18 (bmv2,
+  the tutorials' `basic` exercise, once): a standalone `ndt clean` over the running fabric printed
+  `kept the app package knob (p4_proxy/mininet/app_package_override, ...)` and kept the file,
+  `ndt status` still named the package, and the `ndt down` after it printed
+  `app package cleared: ...`. A topo session that could not be read was not run. (#228)
 
 #### Examples
 
@@ -631,6 +669,19 @@ repository.
   `basic` exercise; with a lock held beside one such rule, the red row's `also NOT CHECKED:` line was
   printed; and `less` on the file of `nsr` was neither counted nor stopped. What the runs did not
   cover is still said to be not run. (#218)
+- The entries for #221 to #225, #227 and #228, the user guide, the P4 app guide, the API
+  reference's section on `path`, `path_source` and `computed_path`, `doc/FIXED-ISSUES.md` G-7 and
+  G-66, `p4_proxy/requirements.txt` and `tools/p4_exercise/run_external_controller.py` now state
+  what runs on 2026-12-18 showed, in place of the notes that they had not been run: on bmv2 for
+  #221, #222, #225, #226, #227 and #228, and with no fabric up for #223 and #224. What the runs did
+  not cover is still said to be not run, among it the walk of #225 ending at a switch that is off
+  or a link known to be down, and #220's case. The READMEs of the energy example and the Python SDK
+  no longer carry their note on the installer's P4-power part, which the user guide now records;
+  `ndt help` no longer carries its note on `ndt check` over a package pipeline, and its notes on the
+  telemetry knob and the app package knob now point at the user guide, section 4.9. The P4 app guide
+  gives the lag of a flow's `computed_path` behind the switch as three live measurements, about 10 s
+  to 11.4 s, in place of "up to about 10 seconds", and the `ndt serve` README gives the cost of one
+  refresh round as measured on 2026-12-18, after `ndt status` began to read sudo's list. (#230)
 
 ### Fixed
 

@@ -859,10 +859,46 @@ m=$(mutant ml6 "$NDT" \
                   status'"'"') the sample rate line reads n/a (package pipeline),
                   and one line under it says the calibration expectation was
                   not measured with this fabric'"'"'s pipeline and is not applied
-                  there. Not yet verified on a live fabric.' \
+                  there.' \
     '                  red on that side would fire on the EXPECTED reading.')
 report 'ML6: the check help stops saying a package pipeline gets no calibration expectation' "$m" \
        '🔴 the check entry says a package pipeline gets no calibration expectation'
+
+# [Co-developed with claude code -- Adam]
+# ML7, ML8 and ML9 put back the note each help passage carried before a live run on 2026-12-18:
+# the package-pipeline lines of `check` (note removed), the telemetry knob of `down` and the
+# `kept the app package knob` line of a standalone `clean` (each note replaced by a pointer to the
+# user guide, section 4.9). Each must turn the cell that joins that passage to what follows it red.
+m=$(mutant ml7 "$NDT" \
+    '                  not measured with this fabric'"'"'s pipeline and is not applied
+                  there.
+                  🔴 rc 0 ALSO MEANS' \
+    '                  not measured with this fabric'"'"'s pipeline and is not applied
+                  there. Not yet verified on a live fabric.
+                  🔴 rc 0 ALSO MEANS')
+report 'ML7: the check help says its package-pipeline lines were not run live again' "$m" \
+       '🔴 check: the help no longer says its package-pipeline lines were not seen live'
+
+m=$(mutant ml8 "$NDT" \
+    '                  knob it cannot remove is said, and does not change the exit code. The
+                  user guide, section 4.9, says what was run on a live fabric.
+  status [--check | --measuring]' \
+    '                  knob it cannot remove is said, and does not change the exit code. Not
+                  yet verified on a live fabric.
+  status [--check | --measuring]')
+report 'ML8: the down help says the telemetry knob removal was not run live again' "$m" \
+       '🔴 down: the telemetry knob passage points at section 4.9 for what was run live'
+
+m=$(mutant ml9 "$NDT" \
+    '                  one line that begins '"'"'kept the app package knob'"'"'. The user guide,
+                  section 4.9, says what was run on a live fabric. A rolled-back
+                  bring-up puts it back to what it held before only while it still
+                  holds what that run wrote (user guide' \
+    '                  one line that begins '"'"'kept the app package knob'"'"' (not yet verified on
+                  a live fabric). A rolled-back bring-up puts it back to what it held
+                  before only while it still holds what that run wrote (user guide')
+report 'ML9: the up --app help says the kept app package knob was not run live again' "$m" \
+       '🔴 up --app: the kept app package knob passage points at section 4.9 for what was run live'
 
 echo
 NOW_NDT=$(sha256sum "$NDT" | cut -d' ' -f1)

@@ -1634,8 +1634,8 @@ crl() { bash -c "source '$NDT' >/dev/null 2>&1; check_rate_lines $1 ovs" 2>&1; }
 has   "  at 1/256 the rate lines give the shortfall"     "at 1/256 the twin under-reports by" "$(crl 256)"
 has   "  at a rate nobody measured they give none"       "no reference measurement for this rate" "$(crl 100)"
 # [Co-developed with claude code -- Adam] On a fabric whose switches run an app package's own
-# pipeline the expectation above is not applied; the help says so, and says it was not seen live.
-has   "🔴 the check entry says a package pipeline gets no calibration expectation" "On a fabric brought up from an app package that runs its own pipeline on at least one switch ('package pipeline' in 'ndt status') the sample rate line reads n/a (package pipeline), and one line under it says the calibration expectation was not measured with this fabric's pipeline and is not applied there. Not yet verified on a live fabric." "$HELP_FLAT"
+# pipeline the expectation above is not applied; the help says so.
+has   "🔴 the check entry says a package pipeline gets no calibration expectation" "On a fabric brought up from an app package that runs its own pipeline on at least one switch ('package pipeline' in 'ndt status') the sample rate line reads n/a (package pipeline), and one line under it says the calibration expectation was not measured with this fabric's pipeline and is not applied there." "$HELP_FLAT"
 has   "  check [--force] and NDT_CHECK_SECS"             "check [--force]" "$HELP"
 has   "  --force runs it over a declared measurement"    "--force runs it over a measurement the claim declares (measuring=), which it otherwise refuses (1)." "$HELP_FLAT"
 has   "  NDT_CHECK_SECS changes the window"              "NDT_CHECK_SECS=<s> changes how long it samples (default 8 s)" "$HELP_FLAT"
@@ -1717,6 +1717,22 @@ hasnt "🔴 up --app: the help no longer says the twin will show no flow paths" 
       "none or several the package has no role, and the twin will show no flow paths" "$HELP_FLAT"
 has   "🔴 up --app: it says the twin will compute no flow paths (computed_path)" \
       "none or several the package has no role, and the twin will compute no flow paths (computed_path) for this fabric unless its forwarding table uses NDTwin's own names or you name a route" "$HELP_FLAT"
+
+section "9G. the help follows a live run on 2026-12-18"
+# [Co-developed with claude code -- Adam] Three help passages ended with a note that what they
+# describe was not verified on a live fabric: the package-pipeline lines of 'ndt check', the
+# telemetry knob that 'ndt down' removes, and the 'kept the app package knob' line of a standalone
+# 'ndt clean'. A run on 2026-12-18 showed all of the first, so its note is gone. It showed only some
+# cases of the other two, so their notes point at the user guide, section 4.9, which says what was
+# run and what was not (as 9D/9E). Each cell joins the last words of its passage to what now follows
+# them, so it passes only for that passage, whatever the rest of the help says; the pointer is the
+# same for both, so a bare match on it could pass for the wrong passage.
+has   "🔴 check: the help no longer says its package-pipeline lines were not seen live" \
+      "the calibration expectation was not measured with this fabric's pipeline and is not applied there. 🔴 rc 0 ALSO MEANS" "$HELP_FLAT"
+has   "🔴 down: the telemetry knob passage points at section 4.9 for what was run live" \
+      "A knob it cannot remove is said, and does not change the exit code. The user guide, section 4.9, says what was run on a live fabric." "$HELP_FLAT"
+has   "🔴 up --app: the kept app package knob passage points at section 4.9 for what was run live" \
+      "prints one line that begins 'kept the app package knob'. The user guide, section 4.9, says what was run on a live fabric. A rolled-back" "$HELP_FLAT"
 
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"

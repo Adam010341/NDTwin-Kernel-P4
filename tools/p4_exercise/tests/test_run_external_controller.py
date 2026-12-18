@@ -161,10 +161,13 @@ class Usage(unittest.TestCase):
         self.assertNotIn("not p4_proxy/venv", doc)
         self.assertNotIn("p4dev", doc)
 
-    def test_the_usage_says_a_live_run_from_the_venv_is_not_yet_verified(self):
+    # [Co-developed with claude code -- Adam] A live run on 2026-12-18 replaced the note that the
+    # venv had not yet run a tutorials controller against a live switch.
+    def test_the_usage_says_when_a_live_run_from_the_venv_was_made(self):
         doc = " ".join(adapter.__doc__.split())
-        self.assertIn("Not yet verified on a live fabric: a tutorials controller has not yet been run "
-                      "from `p4_proxy/venv` against a live switch.", doc)
+        self.assertIn("A tutorials controller was run this way from `p4_proxy/venv` against a live "
+                      "switch on 2026-12-18", doc)
+        self.assertNotIn("Not yet verified on a live fabric", doc)
 
     def test_the_usage_points_to_the_guide_for_which_venv_needs_what(self):
         doc = " ".join(adapter.__doc__.split())

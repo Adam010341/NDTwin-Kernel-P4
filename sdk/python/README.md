@@ -248,7 +248,7 @@ root helper `/usr/local/sbin/ndtwin-p4-power` is installed and the account that 
 (under `ndt up`, the one that ran it) may run it through `sudo` without a password. The installer of
 section 3.1 of this repository's user guide (`doc/2026-11-05_user-guide.md`),
 `sudo tools/test_workflow/ndtwin-lab-install`, installs both when the bmv2 binary the fabric runs is
-there (its P4-power part has not yet been run on a live machine, see section 3.2); the install command and the grant line by hand are under "P4 power control" in section 3.2. Without them the kernel answers `500`
+there; the install command and the grant line by hand are under "P4 power control" in section 3.2. Without them the kernel answers `500`
 and the call raises `PowerError`, with `nothing_written` `None`. In that case the switch is not
 touched, but the same `500` also comes back when the helper signalled the switch and it had not
 stopped 10 s later, so the SDK cannot tell the two apart: read the state back, and read the line

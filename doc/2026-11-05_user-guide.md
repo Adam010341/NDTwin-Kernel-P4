@@ -116,7 +116,7 @@ Its claim, records and logs go under `.test_run/` in the checkout. It also write
    "Building bmv2 for realistic throughput").
 
    The third command also writes the `p4.tmp` module that the P4 tutorials' controllers import, so
-   that the same venv can run one (not yet verified on a live fabric; the P4 application guide,
+   that the same venv can run one (run on a live fabric on 2026-12-18; the P4 application guide,
    section 6). A venv you built from `p4_proxy/requirements.txt` (protobuf 5.x) before the script
    wrote `p4.tmp` needs the third command once more, with no `pip`; a venv that still has protobuf 3.x
    must be rebuilt first (`p4_proxy/requirements.txt`, "UPGRADING AN EXISTING VENV"), and on it the
@@ -340,7 +340,10 @@ through the API (§8 of the [API document](2026-01-02_ndt_api.md)) or the Python
 `sudo -n /usr/local/sbin/ndtwin-p4-power off|on <switch>`. That program is a root-owned
 copy of `tools/p4_power_helper.py`. The installer of 3.1 installs it and its grant when the bmv2
 binary that `p4_proxy/mininet/bmv2_binary_override` names is an executable (it says which path it
-looked at). The installer's P4-power part has not yet been run on a live machine. Run the installer again after you build bmv2 or change that override, and when
+looked at). The installer's P4-power part was run on 2026-12-18 on a VM set up from this guide, with the stock bmv2 at
+that override path (once): it installed the program root-owned, mode 755, the same bytes as the checkout's copy, and its
+grant; `sudo -n` ran it for the account with no password; with `/usr/local/sbin` group-writable it went on and warned
+twice; and on `ndt up p4 4` the Python client's `power_off` and `power_on` of s4 worked through them. Run the installer again after you build bmv2 or change that override, and when
 `tools/p4_power_helper.py` changes in a checkout you update. By hand, install it with
 
 ```bash
@@ -396,8 +399,9 @@ root without a password and names no arguments (the bare line at the end of this
 line, `sudo: mnexec     granted with no limit on its arguments:
 root-equivalent, and ndt does not need it -- ...`, which says to remove that rule unless you run the
 maintainers' tools that need it. That line is yellow on a terminal; through a pipe, or with
-`NO_COLOR` set to a non-empty value, it has no colour. The helper's line and the `mnexec` line are
-not yet verified on a live fabric.
+`NO_COLOR` set to a non-empty value, it has no colour. Both lines were seen on 2026-12-18 on a VM set
+up from this guide, with no fabric up: the helper's line with the grants of this section, and the
+`mnexec` line, with no colour through a pipe and yellow on a terminal, once the bare line was added.
 
 With `--check`, a refused or untestable grant counts as a problem; the `mnexec` line does not.
 Only the two `ndt` grants are tested; the kernel's own grants are not.
@@ -1014,7 +1018,8 @@ it. The exception is a fabric brought up from an app package that runs its own p
 one switch: there the line reads `n/a (package pipeline)`, as in `ndt status`, and one line under it
 says that the calibration expectation (the ratio `ndt check` otherwise gives as the expected reading
 for the rate in force, measured on an OVS fabric on 2026-09-06) was not measured with this fabric's
-pipeline and is not applied here. That output has not been verified on a live fabric.
+pipeline and is not applied here. That output was seen on a live fabric on 2026-12-18 (bmv2, the
+tutorials' `basic` exercise, once).
 N is printed with one decimal; in the `too few packets` line it is cut, not rounded, so it never
 reads 5.0 there.
 
@@ -1304,7 +1309,16 @@ the next `ndt down` or `ndt clean` here. A knob that was absent stays
 absent and nothing is printed about it. A knob that cannot be removed is said
 (`could NOT remove p4_proxy/mininet/telemetry_override ...`) and does not change the exit code. Before
 this, both commands left the file in place, and `ndt status` went on printing the last bring-up's word.
-This has not yet been verified on a live fabric.
+On a live fabric on 2026-12-18 (bmv2, `ndt up p4 4 --telemetry cooperative`, once), a standalone
+`ndt clean` over the running fabric printed `kept the telemetry knob (p4_proxy/mininet/telemetry_override,
+cooperative): this check did not show the fabric gone (...)` and kept the file; `ndt down` with the
+helper's grant taken out, which left the fabric up, kept it the same way; and with the grant back,
+`ndt down` printed `telemetry knob cleared: cooperative ...` and removed it, after which `ndt status` read
+`auto`. That day an `ndt down` also removed a knob written by hand (`link`) and printed its cleared line,
+once, in a check that set no expected result for it. A standalone `ndt clean` removing it, a knob that
+cannot be removed, a command refused by a guard, a `verify clean` that was itself refused, an `ndt down`
+interrupted before `verify clean`, a fabric gone without a teardown and a knob that was absent were not
+run on a live fabric.
 
 An app can end and leave processes it started running: the visualiser is a launcher script and the Java
 programs under it, and killing only the launcher leaves those. For `nsr`, `viz` and `te`, `ndt down`
@@ -1333,7 +1347,9 @@ port of the table, including processes you did not start; use it only on a machi
 `ndt clean` stops nothing and deletes no logs. When it finds no bmv2 switch, Mininet host or switch, or
 topo session, it clears a selected `--app` package (`app package cleared: <dir> ...`) and the telemetry
 knob (above); while any of them is there, or a topo session could not be read, it keeps the package and
-says so in one line that begins `kept the app package knob` (not yet verified on a live fabric).
+says so in one line that begins `kept the app package knob` (seen on a live fabric on 2026-12-18, with the
+tutorials' `basic` exercise; the `ndt down` after it cleared the package; a topo session that could not be
+read was not run on a live fabric).
 `ndt clean` does not check veths, OVS bridges or namespaces, and nothing in `ndt`
 removes `.test_run/`. `ndt status` counts leftover netem qdiscs in its `tc netem` row
 (`N qdisc(s) still shaping -- leftover fault injection?`); `ndt down` removes them along with the
@@ -1555,7 +1571,7 @@ Logs are in `.test_run/logs/` of the checkout: `kernel.log`, `p4_proxy.log`, `ry
 | a power command on a bmv2 switch answers `500` | read the line above the kernel's `command failed` line in `kernel.log`; "P4 power control" in 3.2 says what each line means (program missing, grant missing, or the helper's own reason) |
 | `[2/4]` or the topology never converges, and no log mentions a port | Ryu was not listening when Mininet started: start through `ndt up`, which starts Ryu first and waits for it. `ndt up` starts Ryu with its default listeners, 6653 and 6633. If you run your own Ryu, let it listen on both 6653 and 6633 (Ryu's default when `--ofp-tcp-listen-port` is not given): the 4-host layout connects to 6653 explicitly, only the 128-host layout probes 6653 then 6633, and OVS power-on reattaches a rebuilt bridge to `tcp:127.0.0.1:6633` |
 | hosts cannot reach each other although everything looks right | Ryu loaded a model of another size (4.4); use `ndt up ovs4` (or `ndt up ovs`), which sets Ryu's model, instead of starting Ryu yourself |
-| flows have no paths, or fewer destination paths than hosts imply | the kernel keeps reading the controller after it starts, so a switch, host, link or destination path the controller reports late shows up by itself; its longest read interval is 60 s, so allow about a minute. What is still missing after that is missing at its source. The kernel shows only the switches, hosts and links of its topology file, and `kernel.log` names a switch whose flow table it never got or a link the file lacks. A flow whose route runs through a switch that is powered off (`admin_state` `"off"` in `/ndt/get_graph_data`) or across a link known to be down has an empty `computed_path` by design. `kernel.log` names it once at INFO (`dpid <n> is powered off (admin_state off), so paths through it stay empty`, or `the link from dpid <n> port <p> is known to be down ...`), 15 s after the first pass in which any tracked flow's walk reached that switch or link, not 15 s after the power-off; gaps shorter than 30 s do not restart that count. That case has not yet been verified on a live fabric. For anything else the controller has not learned, read `ryu.log` or `p4_proxy.log` (for hosts on OVS see 4.5). `ndt up` waits for the controller to converge before it starts the kernel. If that wait runs out, `ndt up` says so (`did not converge within <N>s`, or `control plane never answered` when nothing answered) and starts the kernel anyway; allow about a minute as above, and if the `verify` step still fails, read the lines it prints. Run on a live fabric on 2026-12-06 (bmv2, `ndt up p4 4`, with the wait cut to 0 s): `ndt up` printed `did not converge within 0s` and `starting the kernel anyway`, went on to `[3/3] verify` and ended `up. ready`. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, with the wait cut to 10 s and its probes pointed at a closed port while the P4 proxy itself was up): `ndt up` printed `control plane never answered; slept 10s without confirming`, went on to `[3/3] verify` and ended `up. ready`. The OVS plane was not run on a live fabric. |
+| flows have no paths, or fewer destination paths than hosts imply | the kernel keeps reading the controller after it starts, so a switch, host, link or destination path the controller reports late shows up by itself; its longest read interval is 60 s, so allow about a minute. What is still missing after that is missing at its source. The kernel shows only the switches, hosts and links of its topology file, and `kernel.log` names a switch whose flow table it never got or a link the file lacks. A flow whose route runs through a switch that is powered off (`admin_state` `"off"` in `/ndt/get_graph_data`) or across a link known to be down has an empty `computed_path` by design. `kernel.log` names it once at INFO (`dpid <n> is powered off (admin_state off), so paths through it stay empty`, or `the link from dpid <n> port <p> is known to be down ...`), 15 s after the first pass in which any tracked flow's walk reached that switch or link, not 15 s after the power-off; gaps shorter than 30 s do not restart that count. That line was seen on a live fabric on 2026-12-18 (bmv2, a flow crossing the switch or link: 15.6 s after a power-off, 15.3 s after a declared link failure); the empty `computed_path`, and that gaps shorter than 30 s do not restart that count, are not yet verified on a live fabric. For anything else the controller has not learned, read `ryu.log` or `p4_proxy.log` (for hosts on OVS see 4.5). `ndt up` waits for the controller to converge before it starts the kernel. If that wait runs out, `ndt up` says so (`did not converge within <N>s`, or `control plane never answered` when nothing answered) and starts the kernel anyway; allow about a minute as above, and if the `verify` step still fails, read the lines it prints. Run on a live fabric on 2026-12-06 (bmv2, `ndt up p4 4`, with the wait cut to 0 s): `ndt up` printed `did not converge within 0s` and `starting the kernel anyway`, went on to `[3/3] verify` and ended `up. ready`. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, with the wait cut to 10 s and its probes pointed at a closed port while the P4 proxy itself was up): `ndt up` printed `control plane never answered; slept 10s without confirming`, went on to `[3/3] verify` and ended `up. ready`. The OVS plane was not run on a live fabric. |
 | `no lab sessions` although the fabric is running | `tmux` needs `TERM` to be set; `ndt` sets `TERM=dumb` itself. Set it when you call `sudo ndtwin-lab status` by hand |
 | `an OVS fabric is running (N bridges) under the topo session` | `ndt up p4` will not tear an OVS fabric down for you: `ndt down` first |
 | `pgrep -c simple_switch_grpc` returns 0 though switches run | the process name is cut to 15 characters in `/proc`; use `pgrep -cx simple_switch_g` or `ps -eo comm= \| grep -c '^simple_switch'` |
