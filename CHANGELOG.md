@@ -851,6 +851,9 @@ repository.
 
 #### `ndt`
 
+- `ndt up p4 --app` of an external-mode package names `p4_proxy/venv/bin/python` in the line that
+  says how to start the exercise's controller. Before, it named the script alone, and on a machine
+  set up from the user guide the system python3 that ran it has neither grpc nor `p4.tmp`. (#229)
 - `ndt status` no longer excuses a host-count knob written by hand because it equals a number an
   earlier `ndt up p4 <n>` wrote in the round, once the file is no longer the one that command
   wrote, nor a number written by hand after `ndt down` has put back the count an

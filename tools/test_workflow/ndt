@@ -5987,7 +5987,8 @@ verify_p4() {
         warn "  reading: the forwarding is the exercise's controller's, and the proxy reports no"
         warn "  path rather than guess one over the declared links. The exercise's own controller"
         warn "  is what puts rules on these switches:"
-        warn "  tools/p4_exercise/run_external_controller.py <pkg> <controller.py>"
+        # [Co-developed with claude code -- Adam]
+        warn "  p4_proxy/venv/bin/python tools/p4_exercise/run_external_controller.py <pkg> <controller.py>"
         # 🔴 AND THE CHECK THAT REPLACES "N UP" ON THIS PLANE. The bring-up
         # is not left with nothing assertable about the switches just because the liveness
         # numbers are a race here: every switch the model declares has to be in the proxy's
