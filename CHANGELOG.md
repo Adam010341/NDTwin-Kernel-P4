@@ -95,7 +95,7 @@ repository.
   It clears it only once it finds the fabric gone. No command drops only the package while its
   fabric runs, since the package names what that fabric was built from: `ndt down` clears it in its
   `verify clean` step, also when its sweep could not remove all of the fabric, and an `ndt up`
-  without `--app` replaces it. Not yet verified on a live fabric. (#N)
+  without `--app` replaces it. Not yet verified on a live fabric. (#228)
 
 ### Added
 
@@ -491,7 +491,7 @@ repository.
   read, it keeps the package and prints one line that begins `kept the app package knob` and names
   what is there. Before, it removed the package at its start, before it had looked, so a check of a
   running `--app` fabric left `ndt status` and a restarted proxy describing the baseline fabric.
-  `ndt down` and a rolled-back bring-up are unchanged. Not yet verified on a live fabric. (#N)
+  `ndt down` and a rolled-back bring-up are unchanged. Not yet verified on a live fabric. (#228)
 
 #### Examples
 
