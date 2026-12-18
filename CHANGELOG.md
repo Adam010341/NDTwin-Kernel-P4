@@ -299,9 +299,11 @@ repository.
   down and the walk ends there. On a live fabric on 2026-12-18 (bmv2, the tutorials' `basic`
   exercise, once each), with a flow crossing s3, `kernel.log` printed the INFO line 15.6 s after s3
   was powered off and 15.3 s after a failure was declared on its link to s1, and the `cleared` line
-  29.6 s after the power-on and 29.3 s after the recovery were asked. The walk ending at the switch or
-  the link, so that `computed_path` is empty while a flow that does not cross it keeps its own, is
-  not yet verified on a live fabric. (#225)
+  29.6 s after the power-on and 29.3 s after the recovery were asked. Not yet verified on a live
+  fabric: `computed_path` empty, with `path_source` `none`, for a flow through the switch or the link
+  while a flow that does not cross it keeps its own; a held chain through it ending; gaps shorter
+  than 30 s not restarting the count; and the walk ending at a switch read unusable on two polls.
+  (#225)
 
 #### P4 proxy
 
@@ -665,15 +667,19 @@ repository.
   `basic` exercise; with a lock held beside one such rule, the red row's `also NOT CHECKED:` line was
   printed; and `less` on the file of `nsr` was neither counted nor stopped. What the runs did not
   cover is still said to be not run. (#218)
-- The entries for #221 to #225, #227 and #228, the user guide, the P4 app guide,
-  the API reference's section on `path`, `path_source` and `computed_path`, `doc/FIXED-ISSUES.md`
-  G-7 and G-66, the READMEs of the energy example and the Python SDK, `p4_proxy/requirements.txt`,
-  `tools/p4_exercise/run_external_controller.py` and `ndt help` now state what a run on 2026-12-18
-  on bmv2 showed, in place of the notes that it had not been run. The walk of #225 ending at a
-  switch that is off or a link known to be down, and #220's case, are still said to be not verified.
-  The P4 app guide now says that a flow's `computed_path` lags the switch by a little over 10
-  seconds at most, as measured, not by up to about 10, and the `ndt serve` README gives the cost of
-  one refresh round as measured on 2026-12-18, after `ndt status` began to read sudo's list. (#N)
+- The entries for #221 to #225, #227 and #228, the user guide, the P4 app guide, the API
+  reference's section on `path`, `path_source` and `computed_path`, `doc/FIXED-ISSUES.md` G-7 and
+  G-66, `p4_proxy/requirements.txt` and `tools/p4_exercise/run_external_controller.py` now state
+  what runs on 2026-12-18 showed, in place of the notes that they had not been run: on bmv2 for
+  #221, #222, #225, #226, #227 and #228, and with no fabric up for #223 and #224. What the runs did
+  not cover is still said to be not run, among it the walk of #225 ending at a switch that is off
+  or a link known to be down, and #220's case. The READMEs of the energy example and the Python SDK
+  no longer carry their note on the installer's P4-power part, which the user guide now records;
+  `ndt help` no longer carries its note on `ndt check` over a package pipeline, and its notes on the
+  telemetry knob and the app package knob now point at the user guide, section 4.9. The P4 app guide
+  gives the lag of a flow's `computed_path` behind the switch as three live measurements, 10.53 s to
+  11.4 s, in place of "up to about 10 seconds", and the `ndt serve` README gives the cost of one
+  refresh round as measured on 2026-12-18, after `ndt status` began to read sudo's list. (#N)
 
 ### Fixed
 

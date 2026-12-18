@@ -1718,19 +1718,21 @@ hasnt "🔴 up --app: the help no longer says the twin will show no flow paths" 
 has   "🔴 up --app: it says the twin will compute no flow paths (computed_path)" \
       "none or several the package has no role, and the twin will compute no flow paths (computed_path) for this fabric unless its forwarding table uses NDTwin's own names or you name a route" "$HELP_FLAT"
 
-section "9G. the help drops the notes that a live run on 2026-12-18 settled"
+section "9G. the help follows a live run on 2026-12-18"
 # [Co-developed with claude code -- Adam] Three help passages ended with a note that what they
 # describe was not verified on a live fabric: the package-pipeline lines of 'ndt check', the
 # telemetry knob that 'ndt down' removes, and the 'kept the app package knob' line of a standalone
-# 'ndt clean'. A run on 2026-12-18 showed each, and the user guide records it; the notes are gone.
-# Each cell joins the last words of its passage to the words that now follow it, so it passes only
-# when that passage's own note is gone, whatever the rest of the help says.
+# 'ndt clean'. A run on 2026-12-18 showed all of the first, so its note is gone. It showed only some
+# cases of the other two, so their notes point at the user guide, section 4.9, which says what was
+# run and what was not (as 9D/9E). Each cell joins the last words of its passage to what now follows
+# them, so it passes only for that passage, whatever the rest of the help says; the pointer is the
+# same for both, so a bare match on it could pass for the wrong passage.
 has   "🔴 check: the help no longer says its package-pipeline lines were not seen live" \
       "the calibration expectation was not measured with this fabric's pipeline and is not applied there. 🔴 rc 0 ALSO MEANS" "$HELP_FLAT"
-has   "🔴 down: the help no longer says the telemetry knob's removal was not seen live" \
-      "A knob it cannot remove is said, and does not change the exit code. status [--check | --measuring]" "$HELP_FLAT"
-has   "🔴 up --app: the help no longer says the kept app package knob was not seen live" \
-      "prints one line that begins 'kept the app package knob'. A rolled-back bring-up puts it back" "$HELP_FLAT"
+has   "🔴 down: the telemetry knob passage points at section 4.9 for what was run live" \
+      "A knob it cannot remove is said, and does not change the exit code. The user guide, section 4.9, says what was run on a live fabric." "$HELP_FLAT"
+has   "🔴 up --app: the kept app package knob passage points at section 4.9 for what was run live" \
+      "prints one line that begins 'kept the app package knob'. The user guide, section 4.9, says what was run on a live fabric. A rolled-back" "$HELP_FLAT"
 
 # [Co-developed with claude code -- Adam] the stub's closing check (lib_probe_stub.sh)
 check "🔴 every sudo went to this suite's stub and was an allow-listed read-only probe" "" "$(probe_stub_outside 2>&1 | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)"
