@@ -1314,8 +1314,11 @@ On a live fabric on 2026-12-18 (bmv2, `ndt up p4 4 --telemetry cooperative`, onc
 cooperative): this check did not show the fabric gone (...)` and kept the file; `ndt down` with the
 helper's grant taken out, which left the fabric up, kept it the same way; and with the grant back,
 `ndt down` printed `telemetry knob cleared: cooperative ...` and removed it, after which `ndt status` read
-`auto`. A standalone `ndt clean` removing it, a knob that cannot be removed and a command refused by a
-guard were not run on a live fabric.
+`auto`. That day an `ndt down` also removed a knob written by hand (`link`) and printed its cleared line,
+once, in a check that set no expected result for it. A standalone `ndt clean` removing it, a knob that
+cannot be removed, a command refused by a guard, a `verify clean` that was itself refused, an `ndt down`
+interrupted before `verify clean`, a fabric gone without a teardown and a knob that was absent were not
+run on a live fabric.
 
 An app can end and leave processes it started running: the visualiser is a launcher script and the Java
 programs under it, and killing only the launcher leaves those. For `nsr`, `viz` and `te`, `ndt down`

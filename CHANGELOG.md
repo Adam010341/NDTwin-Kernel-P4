@@ -514,9 +514,11 @@ repository.
   printed `kept the telemetry knob (p4_proxy/mininet/telemetry_override, cooperative): this check
   did not show the fabric gone (...)` and kept the file; `ndt down` with the helper's grant taken
   out, which left the fabric up, kept it the same way; with the grant back, `ndt down` printed
-  `telemetry knob cleared: cooperative ...` and removed it, and `ndt status` then read `auto`. A
-  standalone `ndt clean` removing it, a file that cannot be removed and a command refused by a guard
-  were not run. (#227)
+  `telemetry knob cleared: cooperative ...` and removed it, and `ndt status` then read `auto`. That
+  day an `ndt down` also removed a file written by hand (`link`), once, in a check that set no expected
+  result for it. A standalone `ndt clean` removing it, a file that cannot be removed, a command
+  refused by a guard, a verify of `ndt down` that was itself refused, an `ndt down` interrupted before
+  its verify, a fabric gone without a teardown and a file that was absent were not run. (#227)
 - A standalone `ndt clean` clears the selected `--app` package (`p4_proxy/mininet/app_package_override`)
   only when it finds no bmv2 switch, no Mininet host or switch and no topo session, the readings it
   already uses for the telemetry knob. While any of them is there, or a topo session could not be
@@ -677,8 +679,8 @@ repository.
   no longer carry their note on the installer's P4-power part, which the user guide now records;
   `ndt help` no longer carries its note on `ndt check` over a package pipeline, and its notes on the
   telemetry knob and the app package knob now point at the user guide, section 4.9. The P4 app guide
-  gives the lag of a flow's `computed_path` behind the switch as three live measurements, 10.53 s to
-  11.4 s, in place of "up to about 10 seconds", and the `ndt serve` README gives the cost of one
+  gives the lag of a flow's `computed_path` behind the switch as three live measurements, about 10 s
+  to 11.4 s, in place of "up to about 10 seconds", and the `ndt serve` README gives the cost of one
   refresh round as measured on 2026-12-18, after `ndt status` began to read sudo's list. (#N)
 
 ### Fixed
