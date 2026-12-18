@@ -433,6 +433,9 @@ has   "  the banner says the fabric is the baseline one"  "app package  none (ba
 
 reset_fix; plant_knob
 OUT="$(NDT_OWNER=t drive 'cmd_down')"
+# [Co-developed with claude code -- Adam] This suite stubs mark_teardown_start, so this cmd_down runs its verify step
+# as a standalone clean would: the clear it reaches is app_knob_settle's, after the readings. The clear a real
+# teardown makes first is held by tests/shell/test_ndt_up_down_robust.sh section 38 (rows M410 and D31).
 check "🔴 'ndt down' clears it"                           "absent" "$(knob_state)"
 has   "  and names what it removed"                       "app package cleared: $PKG_OK" "$OUT"
 

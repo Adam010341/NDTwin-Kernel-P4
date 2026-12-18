@@ -1330,11 +1330,17 @@ that record nor the switch manifest knows are called strangers.
 listening, held by ...`; `ndt clean` adds `this stack did not start it; to kill it too:  ndt down --deep`)
 and left alone. `ndt down --deep` kills whatever holds any
 port of the table, including processes you did not start; use it only on a machine that is yours.
-`ndt clean` stops nothing and deletes no logs, but it does clear a selected `--app` package (it prints
-`app package cleared: <dir>`) and, when it finds no bmv2 switch, Mininet host or switch, or topo session, the telemetry knob (above). It does not check veths, OVS bridges or namespaces, and nothing in `ndt`
+`ndt clean` stops nothing and deletes no logs. When it finds no bmv2 switch, Mininet host or switch, or
+topo session, it clears a selected `--app` package (`app package cleared: <dir> ...`) and the telemetry
+knob (above); while any of them is there, or a topo session could not be read, it keeps the package and
+says so in one line that begins `kept the app package knob` (not yet verified on a live fabric).
+`ndt clean` does not check veths, OVS bridges or namespaces, and nothing in `ndt`
 removes `.test_run/`. `ndt status` counts leftover netem qdiscs in its `tc netem` row
 (`N qdisc(s) still shaping -- leftover fault injection?`); `ndt down` removes them along with the
-interfaces.
+interfaces. `ndt down` clears the `--app` package in its `verify clean` step, whatever that step finds,
+unless that step is itself refused because another `ndt down` is running (the teardown then ends with
+rc 1 and prints nothing about the package); an `ndt down` refused by a guard (rc 5), or interrupted
+before `verify clean`, leaves the package as it is, as it does the telemetry knob.
 
 Links shaped with a bandwidth, which are every link of the OVS 128-host fabric and the links of an app
 package that sets `bandwidth_bps`, are built with Mininet's TCLink and have an htb carrying the limit as

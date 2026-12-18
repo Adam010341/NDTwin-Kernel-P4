@@ -91,6 +91,11 @@ repository.
   old word. To start one with another source, write `p4_proxy/mininet/telemetry_override` after the
   teardown: `none`, `cooperative` or `link` alone on a line. `ndt up p4` is unchanged: it sets the
   file again every time (removing it for `auto`). Not yet verified on a live fabric. (#227)
+- **A standalone `ndt clean` over a running fabric no longer clears the selected `--app` package.**
+  It clears it only once it finds the fabric gone. No command drops only the package while its
+  fabric runs, since the package names what that fabric was built from: `ndt down` clears it in its
+  `verify clean` step, also when its sweep could not remove all of the fabric, and an `ndt up`
+  without `--app` replaces it. Not yet verified on a live fabric. (#228)
 
 ### Added
 
@@ -480,6 +485,13 @@ repository.
   leaves it as it is. A file that cannot be removed is said and does not change the exit code.
   Before, both left the word in place, so `ndt status` went on printing it after a restore
   (`doc/FIXED-ISSUES.md`, G-66). Not yet verified on a live fabric. (#227)
+- A standalone `ndt clean` clears the selected `--app` package (`p4_proxy/mininet/app_package_override`)
+  only when it finds no bmv2 switch, no Mininet host or switch and no topo session, the readings it
+  already uses for the telemetry knob. While any of them is there, or a topo session could not be
+  read, it keeps the package and prints one line that begins `kept the app package knob` and names
+  what is there. Before, it removed the package at its start, before it had looked, so a check of a
+  running `--app` fabric left `ndt status` and a restarted proxy describing the baseline fabric.
+  `ndt down` and a rolled-back bring-up are unchanged. Not yet verified on a live fabric. (#228)
 
 #### Examples
 
