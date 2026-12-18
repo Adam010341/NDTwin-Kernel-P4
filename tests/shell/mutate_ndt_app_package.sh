@@ -2228,6 +2228,18 @@ EOF
 check_fires "M147: 'ndt down' leaves a byte-identical copy of the package's count" m147 \
             "🔴 'ndt down' still puts the 8 back over the byte-identical copy"
 
+# [Co-developed with claude code -- Adam]
+# M148: the external-mode hint names the script alone again, so a user who copies the line runs
+# its shebang's python3, which has neither grpc nor p4.tmp.
+cat > "$A/m148.old" <<'EOF'
+        warn "  p4_proxy/venv/bin/python tools/p4_exercise/run_external_controller.py <pkg> <controller.py>"
+EOF
+cat > "$A/m148.new" <<'EOF'
+        warn "  tools/p4_exercise/run_external_controller.py <pkg> <controller.py>"
+EOF
+check_fires "M148: the external-mode hint names no interpreter" m148 \
+            "🔴 and names the interpreter that can run it"
+
 echo
 NOW_SUM="$(sha256sum "$NDT" | cut -d' ' -f1)"
 if [[ "$NOW_SUM" != "$BASE_SUM" ]]; then

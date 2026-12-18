@@ -305,6 +305,9 @@ repository.
   `tools/p4_exercise/run_external_controller.py`: `p4_proxy/regen_p4runtime_pb2.py` also writes the
   `p4.tmp` module the tutorials' `p4runtime_lib` imports; which existing venv needs it run again is in
   the P4 application guide, section 6. Not yet verified on a live fabric. (#222)
+- `ndt up p4 --app` of an external-mode package now names `p4_proxy/venv/bin/python` in the line that
+  says how to start the exercise's controller; before, it named the script alone, and its shebang's
+  python3 cannot run it. (#N)
 
 #### `ndt` commands
 

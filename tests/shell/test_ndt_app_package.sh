@@ -719,6 +719,7 @@ check "🔴 external mode still ends green"                 "0" "$(rc_of "$OUT")
 has   "🔴 and NAMES the path count as not checked"        "proxy: destination paths NOT CHECKED" "$OUT"
 has   "🔴 and forwarding as not tested"                   "data plane: forwarding NOT TESTED for the same reason" "$OUT"
 has   "  saying what would have to run first"            "run_external_controller.py" "$OUT"
+has   "🔴 and names the interpreter that can run it"      "p4_proxy/venv/bin/python tools/p4_exercise/run_external_controller.py" "$OUT"
 has   "🔴 and that the fabric is EMPTY, under an unchanged verdict word" "this fabric is up and EMPTY" "$OUT"
 hasnt "🔴 it does NOT ping and call the silence a pass"   "PINGED" "$OUT"
 has   "  but the graph, model and fabric ARE checked"     "GRAPH CHECKED" "$OUT"
