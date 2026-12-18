@@ -16738,9 +16738,9 @@ usage: ndt <command>
                   cleared: <dir>', and a standalone 'ndt clean' only when it finds no
                   bmv2 switch, no Mininet host or switch and no topo session; while any
                   is there, or a topo session cannot be read, it keeps it and prints
-                  one line that begins 'kept the app package knob' (not yet verified on
-                  a live fabric). A rolled-back bring-up puts it back to what it held
-                  before only while it still holds what that run wrote (user guide
+                  one line that begins 'kept the app package knob'. A rolled-back
+                  bring-up puts it back to what it held before only while it still
+                  holds what that run wrote (user guide
                   4.3). 'ndt' never writes it present-but-empty, and each of the
                   commands above that clears it removes such a file too (a standalone
                   'ndt clean' only once the fabric is gone): that state makes the proxy
@@ -16940,8 +16940,7 @@ usage: ndt <command>
                   ('kept the telemetry knob') when it finds any of them or 'verify clean'
                   is itself refused. A down refused by a guard (5, above) or interrupted
                   before 'verify clean' leaves it as it is and says nothing about it. A
-                  knob it cannot remove is said, and does not change the exit code. Not
-                  yet verified on a live fabric.
+                  knob it cannot remove is said, and does not change the exit code.
   status [--check | --measuring]
                 what is running, who has the lab, and the state that
                 decides every number. --check also exits non-zero on anything
@@ -17078,7 +17077,7 @@ usage: ndt <command>
                   status') the sample rate line reads n/a (package pipeline),
                   and one line under it says the calibration expectation was
                   not measured with this fabric's pipeline and is not applied
-                  there. Not yet verified on a live fabric.
+                  there.
                   🔴 rc 0 ALSO MEANS "nothing was compared". With
                   under 1 Mbit/s of ground truth crossing the fabric this command
                   prints no ratio and no verdict at all -- it says so -- and exits

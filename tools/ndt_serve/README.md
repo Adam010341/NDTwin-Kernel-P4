@@ -181,13 +181,15 @@ with a live log while one you opened runs -- re-read every 2 s from its file, ne
 ndt, and stopped when the job ends, when you close the view, and while the page is hidden; E. the
 cells, old/ and new/, runs and walks.
 **It refreshes itself every 10 s**: one read of `/lab`, `/apps`, `/health` and `/jobs` -- two
-ndt calls (plain `ndt status`, `ndt apps status`). Measured on this laptop without ptrace (the
-`/proc/stat` process count around a read minus an equal idle window, sudo through a logging shim,
-7 runs; the raw counts are not kept in this repository): with the lab idle a round is about 596
-tasks and 10 `sudo` (8 + 2); with a P4 fabric up and iperf3 running, about 719 tasks, 8 `sudo`
-(6 + 2) and one `GET /ndt/get_graph_data` to the kernel under test (curl, 5 s cap, about 6 ms).
-Every `sudo` is a list or status call. The next read is armed only when the last one has finished,
-so it is at most six rounds a minute (about five, with a 1-1.9 s round).
+ndt calls (plain `ndt status`, `ndt apps status`). Measured on 2026-12-18 on a VM set up from the
+user guide, without ptrace (the `/proc/stat` process count around a round minus an equal idle
+window, sudo through a logging shim, 7 rounds each; the raw counts are not kept in this
+repository): with the lab idle a round is about 599 tasks and 9 `sudo` (7 + 2, one of them
+`sudo -n -l`) in about 1.5 s; with `ndt up p4 4` up and a ping stream running, about 719 tasks and
+8 `sudo` (6 + 2, one of them `sudo -n -l`) in about 1.2 s. With the kernel up, plain `ndt status`
+also sends it one `GET /ndt/get_graph_data` (curl, 5 s cap). Every `sudo` is a list or status call.
+The next read is armed only when the last one has finished, so it is at most six rounds a minute
+(about five, with those rounds).
 
 While the last read said measuring is not `nothing` or a measurement is declared, it pauses, and a
 probe reads `/measuring` alone once every 60 s (since 2026-09-28; since 2026-10-01 the probe asks only

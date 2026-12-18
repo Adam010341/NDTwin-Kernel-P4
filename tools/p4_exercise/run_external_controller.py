@@ -9,8 +9,8 @@ Run it with the proxy's own interpreter: the controller imports the tutorials' u
 which needs `p4.tmp` (p4config_pb2) besides grpc, and p4_proxy/regen_p4runtime_pb2.py writes that
 module into the venv (which existing venv needs the script run again: the P4 application guide,
 section 6). The controller runs until it is stopped; when its output is piped, run it with `-u` to
-see the lines as they come. Not yet verified on a live fabric: a tutorials controller has not yet
-been run from `p4_proxy/venv` against a live switch.
+see the lines as they come. A tutorials controller was run this way from `p4_proxy/venv` against a
+live switch on 2026-12-18 (bmv2, the tutorials' `p4runtime` exercise with its solution controller).
 
 The problem this solves is two hard-coded numbers. `exercises/p4runtime/mycontroller.py:142-151`
 opens `127.0.0.1:50051` with `device_id=0` for s1 and `127.0.0.1:50052` with `device_id=1` for
