@@ -6,7 +6,7 @@ Refer to the git log for more details if you wish.
 
 ---
 
-## Unreleased
+## v4.4.0
 
 Adds the ability to drive a P4/bmv2 data plane under Mininet alongside the existing
 Open vSwitch/Ryu support. NDTwin applications and the Intent Translator are unchanged:
