@@ -12,7 +12,7 @@ Some entries end with a failure direction, which says how the symptom misleads:
 - **pessimistic**: it says broken, absent or idle when it is not;
 - **silent**: nothing in the reply, the logs or the status output shows that anything went wrong.
 
-Code locations (`path:line`) are given for `main` at commit `bf7971370`; lines move as the code
+Code locations (`path:line`) are given for `main` at commit `7b1d604b6`; lines move as the code
 changes, so search for the quoted names if a line has drifted. An entry whose title starts with "if"
 applies only when that condition holds; the others occur in ordinary use. Things that look like
 defects but are limits of the environment or of the measurement are at the end, under "Limitations".
@@ -105,9 +105,9 @@ that follows only a listed harmless warning (such as `unable to resolve host`); 
 the `sudo:` prefix. The last case could be the Rust `sudo-rs`; its actual wording has not been checked.
 
 **Why.** The probe treats a non-zero exit with no `sudo:` line as "the program ran and failed on its own",
-which means the grant is live (`tools/test_workflow/sudo_surface.sh:240-256`). A refusal of that shape
+which means the grant is live (`tools/test_workflow/sudo_surface.sh:242-256`). A refusal of that shape
 is indistinguishable from stderr alone. The behaviour is pinned as a known limit in
-`tests/shell/test_ndt_sudo_surface.sh:521-559`.
+`tests/shell/test_ndt_sudo_surface.sh:529-567`.
 
 **What to do.** If `ndt` later fails with a sudo error although `ndt status` showed the grant, test the
 grant by hand (the user guide's section 3.2 lists each rule and the command it covers). Steps that tear
@@ -320,12 +320,12 @@ overwritten with 0.
 
 **When.** Only in TESTBED mode (real switches), and only for a switch that sends interface speed 0.
 In MININET mode, which is how `ndt up` always starts the kernel, counter samples are discarded before the
-division (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1303-1308`), so no `ndt up` lab can hit it.
+division (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1304-1309`), so no `ndt up` lab can hit it.
 This was found by reading the code and has not been reproduced.
 
 **Why.** The counter-sample handler divides by the reported speed and stores it as the link bandwidth
 without a zero check (`src/ndt_core/collection/TopologyAndFlowMonitor.cpp:3254-3267`; the sample is
-passed through unchecked at `src/ndt_core/collection/FlowLinkUsageCollector.cpp:1318-1365`). A topology
+passed through unchecked at `src/ndt_core/collection/FlowLinkUsageCollector.cpp:1319-1366`). A topology
 file that declares a zero bandwidth is refused at load, but a switch can still report one
 (`src/ndt_core/collection/TopologyAndFlowMonitor.cpp:277-279`).
 
@@ -371,14 +371,14 @@ has the same convention.
 starts or on an edge nobody samples.
 
 **Why.** Deliberate sentinel: `-1.0` means "never", not "a long time ago"
-(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2001-2005`, serialised as is by
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2016-2020`, serialised as is by
 `HttpSession::handleGetGraphData` as `last_sample_age_seconds`). The contract does not bound the value
 from below.
 
 **What to do.** Treat a negative value as "never sampled" before doing arithmetic on it. Do not use
 `telemetry_status` instead: it is decided per switch, so an edge that was never sampled on a switch that
 is sampling other ports reads `idle` with -1.0, and `unknown` means only that the whole switch has never
-reported (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2005`, `:2008-2014`, `:2023-2030`).
+reported (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2020`, `:2023-2029`, `:2038-2045`).
 
 ### C-9 A link whose telemetry went silent reports usage 0, the same as an idle link
 
@@ -387,16 +387,16 @@ reported (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2005`, `:2008-2014
 no traffic. `telemetry_status` is `silent` then, but `silent` is not a fault test: it means that no
 sample has arrived from that switch on any port within the window, and a switch that is idle on every
 port looks the same. Agents report only for the flows they sample, and MININET mode discards counter
-samples (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1592-1594`, `:1303-1308`); the code
-documents the false positive as deliberate (`include/ndt_core/collection/FlowLinkUsageCollector.hpp:288-291`).
+samples (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1593-1595`, `:1304-1309`); the code
+documents the false positive as deliberate (`include/ndt_core/collection/FlowLinkUsageCollector.hpp:291-294`).
 
 **When.** After traffic stops and the sampling agent goes quiet (the window is 5 seconds,
-`include/ndt_core/collection/FlowLinkUsageCollector.hpp:309`), for as long as the edge stays in the
+`include/ndt_core/collection/FlowLinkUsageCollector.hpp:312`), for as long as the edge stays in the
 graph.
 
 **Why.** The usage fields are always numeric (`HttpSession::handleGetGraphData`, `link_bandwidth_usage_bps`
 and `link_bandwidth_utilization_percent`); the silence is carried only by `telemetry_status` (same function;
-`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2007-2027`).
+`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2022-2042`).
 
 **What to do.** Read `silent` as "cannot tell": it covers a broken telemetry path and a switch with
 nothing to report alike. A consumer that acts on low usage (a power-saving decision, a top-k list, a
@@ -761,7 +761,7 @@ switch's old client, which a fresh bmv2 does not need to report
 (`TopologyManager.readopt_switch` in `p4_proxy/proxy_agent/topology_manager.py`, where it builds the `wiped` tuple; described in the docstring of `TopologyManager.close_ryu_generation`); on bmv2 1.15.5
 (2026-11-11 UTC) two power-ons through the kernel each recorded the one rule installed through
 `/ndt/install_flow_entry`. A proxy restart has no old client: a fresh bmv2 holds no cookie and reports
-nothing, so the record says 0 (`p4_proxy/proxy_agent/main.py:2339-2341`). That 0 is right only when the
+nothing, so the record says 0 (`p4_proxy/proxy_agent/main.py:2343-2345`). That 0 is right only when the
 kernel and the apps were restarted together with bmv2. Nothing re-adopts a bmv2 that restarted by itself:
 a readopt by hand (`POST /p4/readopt/{dpid}`, the only other caller of the readopt) counts and lists the
 rules as a power-on does, while a proxy restart says 0 although the apps' rules are gone. Rules written
@@ -825,7 +825,7 @@ limitation as B-18; that has not been checked.
 bring the fabric up with the `external` control plane for it, where the proxy only reads
 (`doc/2026-10-31_p4-app-guide.md`, section 6). Do not take mastership of a fabric switch away from the
 proxy on a fabric the proxy drives: the proxy's own writes to that switch then fail
-(`p4_proxy/proxy_agent/p4_client.py:290-334`, `:537-554`). `POST /p4/table_entry` cannot write entries whose action
+(`p4_proxy/proxy_agent/p4_client.py:334-378`, `:581-598`). `POST /p4/table_entry` cannot write entries whose action
 is a profile member or group, and `convert.py --thrift-commands` translates only `table_add` and
 `table_set_default`, so there is no NDTwin path for these tables yet.
 
@@ -922,12 +922,12 @@ mistake for defects.
 
 Link usage comes from 1-in-256 packet sampling, and each sampled packet is credited with
 its length times the sampling rate (256 by default; it can be changed, see the user guide's section 4.6)
-(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1539`, `:1556`, `:1567`, `:1576`, `:1588`). A link with
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1540`, `:1557`, `:1568`, `:1577`, `:1589`). A link with
 little traffic (roughly under 3 Mbit/s with 1,400-byte frames) therefore shows a reading that is a whole
 multiple of one sample's worth rather than a smooth value. Under Mininet the figure is recomputed
 about once a second from the samples credited since the previous pass and is not averaged across
 passes, so a link that was credited no sample in that second reads 0 although it carries traffic
-(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2174`, `:2289`, `:2051`;
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2189`, `:2304`, `:2066`;
 `src/ndt_core/collection/TopologyAndFlowMonitor.cpp:3297`, `:3327`; `doc/2026-01-02_ndt_api.md`,
 section 3). At the default rate, one sample a second on average is 256 packets a second, about
 2.9 Mbit/s with 1,400-byte frames; a link carrying fewer packets than that reads 0 in some seconds,

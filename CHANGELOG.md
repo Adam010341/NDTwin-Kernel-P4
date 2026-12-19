@@ -682,6 +682,8 @@ repository.
   gives the lag of a flow's `computed_path` behind the switch as three live measurements, about 10 s
   to 11.4 s, in place of "up to about 10 seconds", and the `ndt serve` README gives the cost of one
   refresh round as measured on 2026-12-18, after `ndt status` began to read sudo's list. (#230)
+- The code locations in `doc/KNOWN-ISSUES.md` refer to the current `main` again; 24 line numbers
+  that had moved are updated. (#231)
 
 ### Fixed
 
