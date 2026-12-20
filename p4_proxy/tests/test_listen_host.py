@@ -234,42 +234,51 @@ class SecondProxyOnAnotherAddress(unittest.TestCase):
         # The loopback probe cannot see 127.0.0.2, so this one is stopped by bind() itself:
         # the EADDRINUSE branch, which has to give the already-running text and not the
         # generic "cannot listen on" one.
+        port = free_on_every_loopback()
         blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            blocker.bind(("127.0.0.2", 0))
+            blocker.bind(("127.0.0.2", port))
             blocker.listen(1)
-            port = blocker.getsockname()[1]
             code, err = refused("127.0.0.2", port=port)
             self.assertNotEqual(0, code)
             self.assertIn("already in use", err)
-            self.assertIn("Another proxy agent", err)
+            self.assertIn("Another proxy agent is almost certainly running", err)
+            self.assertNotIn("may be running", err)
             self.assertNotIn("cannot listen on", err)
         finally:
             blocker.close()
 
 
 @contextlib.contextmanager
-def ipv6_loopback_dropped(port):
-    """Connects to [::1]:port get no answer, as on a host whose firewall drops IPv6 loopback
-    packets: connect_ex() returns EAGAIN, the way a timed-out connect does, and connect()
-    raises a timeout. bind() is left alone, because such a filter does not touch it either."""
+def loopback_connect_dropped(address, port, code=errno.EAGAIN):
+    """Connects to (address, port) fail with `code` whatever listens there, as on a host whose
+    firewall drops loopback packets (EAGAIN, the way a timed-out connect ends) or refuses them
+    (ECONNREFUSED): connect_ex() returns the code and connect() raises it. bind() is left
+    alone, because such a filter does not touch it either."""
     real_connect_ex, real_connect = socket.socket.connect_ex, socket.socket.connect
 
     def dropped(addr):
         return (isinstance(addr, tuple) and len(addr) > 1 and addr[1] == port
-                and addr[0].split("%", 1)[0] == "::1")
+                and addr[0].split("%", 1)[0] == address)
 
     def connect_ex(self, addr):
-        return errno.EAGAIN if dropped(addr) else real_connect_ex(self, addr)
+        return code if dropped(addr) else real_connect_ex(self, addr)
 
     def connect(self, addr):
         if dropped(addr):
-            raise TimeoutError("timed out")
+            if code == errno.EAGAIN:
+                raise TimeoutError("timed out")
+            raise OSError(code, os.strerror(code))
         return real_connect(self, addr)
 
     with mock.patch.object(socket.socket, "connect_ex", connect_ex), \
             mock.patch.object(socket.socket, "connect", connect):
         yield
+
+
+def ipv6_loopback_dropped(port):
+    """Connects to [::1]:port get no answer (see loopback_connect_dropped)."""
+    return loopback_connect_dropped("::1", port)
 
 
 def ipv6_loopback_listener():
@@ -279,6 +288,23 @@ def ipv6_loopback_listener():
     sock.bind(("::1", 0))
     sock.listen(1)
     return sock, sock.getsockname()[1]
+
+
+def ipv6_loopback_listener_free_on_ipv4():
+    """A V6ONLY listener on [::1], on a port that nothing holds on 127.0.0.1 at the moment of
+    asking, so that no unrelated 127.0.0.1 listener can answer before the proxy's bind check.
+    Returns (socket, port); the listener stays open."""
+    for _ in range(50):
+        sock, port = ipv6_loopback_listener()
+        v4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            v4.bind(("127.0.0.1", port))
+            return sock, port
+        except OSError:
+            sock.close()
+        finally:
+            v4.close()
+    raise AssertionError("no port that [::1] and 127.0.0.1 can both take after 50 tries")
 
 
 def free_on_both_loopbacks():
@@ -295,6 +321,13 @@ def free_on_both_loopbacks():
         finally:
             v4.close()
     raise AssertionError("no port free on both loopback addresses")
+
+
+def free_on_every_loopback():
+    """A port nothing holds on 127.0.0.1 or, where ::1 can be bound, on [::1] at the moment of
+    asking. A test that holds the port on one address binds it explicitly after this, so no
+    unrelated listener on the other address can change what the agent does. Needs no IPv6."""
+    return free_on_both_loopbacks() if have_ipv6_loopback() else free_port()
 
 
 def claim_on(host, port):
@@ -329,11 +362,12 @@ def assert_plain_refusal(test, text, address, port):
         test.assertNotIn(false_here, text)
 
 
-def assert_drop_in_place(test, port):
-    probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+def assert_drop_in_place(test, port, address="::1", code=errno.EAGAIN):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    probe = socket.socket(family, socket.SOCK_STREAM)
     try:
         probe.settimeout(0.5)
-        test.assertEqual(errno.EAGAIN, probe.connect_ex(("::1", port)),
+        test.assertEqual(code, probe.connect_ex((address, port)),
                          "the simulated drop is not in place")
     finally:
         probe.close()
@@ -349,7 +383,7 @@ class ListenerBehindADroppingFirewall(unittest.TestCase):
             self.skipTest("no IPv6 loopback on this machine")
 
     def _refused_behind_drop(self, env_value):
-        blocker, port = ipv6_loopback_listener()
+        blocker, port = ipv6_loopback_listener_free_on_ipv4()
         try:
             with ipv6_loopback_dropped(port):
                 assert_drop_in_place(self, port)
@@ -387,6 +421,28 @@ class ListenerBehindADroppingFirewall(unittest.TestCase):
                 self.assertEqual((want, port), bound)
 
 
+class ListenerOnIPv4LoopbackThatDoesNotAnswer(unittest.TestCase):
+    """The same check for a listener on 127.0.0.1 whose connects get no good answer: the throwaway
+    bind has to look on 127.0.0.1 as well as on ::1. This needs no IPv6 on the machine."""
+
+    def test_an_agent_asked_for_127_0_0_2_is_refused(self):
+        for code in (errno.EAGAIN, errno.ECONNREFUSED):
+            with self.subTest(code=errno.errorcode[code]):
+                port = free_on_every_loopback()
+                blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                try:
+                    blocker.bind(("127.0.0.1", port))
+                    blocker.listen(1)
+                    with loopback_connect_dropped("127.0.0.1", port, code):
+                        assert_drop_in_place(self, port, "127.0.0.1", code)
+                        exit_code, err = refused("127.0.0.2", port=port)
+                finally:
+                    blocker.close()
+                self.assertNotEqual(0, exit_code)
+                self.assertIn(unbindable("127.0.0.1", port), err)
+                assert_plain_refusal(self, err, "127.0.0.1", port)
+
+
 class RecentlyClosedListener(unittest.TestCase):
     def test_connections_left_in_time_wait_do_not_stop_an_agent_asked_for_127_0_0_2(self):
         # A listener set up the way the proxy's own socket is (SO_REUSEADDR) accepts a
@@ -394,9 +450,9 @@ class RecentlyClosedListener(unittest.TestCase):
         # stops: what a just-stopped agent leaves behind.
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", 0))
+        port = free_on_every_loopback()
+        listener.bind(("127.0.0.1", port))
         listener.listen(1)
-        port = listener.getsockname()[1]
         client = socket.create_connection(("127.0.0.1", port), timeout=5)
         accepted, _peer = listener.accept()
         accepted.close()
@@ -420,9 +476,9 @@ class RecentlyClosedListener(unittest.TestCase):
         # free, and the state ends when the kernel lets the port go. What the test holds the
         # proxy to is the text: it must not claim that something listens or answers there.
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server.bind(("127.0.0.1", 0))
+        port = free_on_every_loopback()
+        server.bind(("127.0.0.1", port))
         server.listen(1)
-        port = server.getsockname()[1]
         client = socket.create_connection(("127.0.0.1", port), timeout=5)
         accepted, _peer = server.accept()
         accepted.close()
@@ -453,9 +509,9 @@ class RecentlyClosedListener(unittest.TestCase):
         listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-        listener.bind(("::1", 0))
+        port = free_on_both_loopbacks()
+        listener.bind(("::1", port))
         listener.listen(1)
-        port = listener.getsockname()[1]
         try:
             client = socket.create_connection(("::1", port), timeout=2)
         except OSError as exc:
@@ -481,6 +537,8 @@ class SimultaneousStart(unittest.TestCase):
     def test_sockets_bound_with_reuseaddr_but_not_listening_do_not_stop_an_agent(self):
         # Two agents starting at once: each one's throwaway socket, or its real socket before
         # listen(), sits bound with SO_REUSEADDR and not listening. That is no running agent.
+        if not have_ipv6_loopback():
+            self.skipTest("no IPv6 loopback on this machine")
         port = free_on_both_loopbacks()
         held = []
         try:
@@ -504,17 +562,24 @@ class OnlyAddressInUseCounts(unittest.TestCase):
     no ::1 address, a port this user may not bind) leaves loopback free."""
 
     def _binds_with_ipv6_bind_failing(self, code):
+        if not have_ipv6_loopback():
+            self.skipTest("no IPv6 loopback on this machine")
         port = free_on_both_loopbacks()
         real_bind = socket.socket.bind
+        failed = []  # one entry per bind to [::1]:port that was made to fail
 
         def bind(sock, addr):
             if (isinstance(addr, tuple) and len(addr) > 1 and addr[1] == port
                     and addr[0].split("%", 1)[0] == "::1"):
+                failed.append(addr)
                 raise OSError(code, os.strerror(code))
             return real_bind(sock, addr)
 
         with mock.patch.object(socket.socket, "bind", bind):
-            return port, claim_on(None, port)
+            bound = claim_on(None, port)
+        self.assertGreaterEqual(len(failed), 1, "the proxy never tried to bind [::1]:%d, so "
+                                                "the failure set up here was not used" % port)
+        return port, bound
 
     def test_no_ipv6_loopback_address(self):
         port, bound = self._binds_with_ipv6_bind_failing(errno.EADDRNOTAVAIL)
@@ -528,13 +593,20 @@ class OnlyAddressInUseCounts(unittest.TestCase):
         port = free_on_both_loopbacks() if have_ipv6_loopback() else free_port()
         real_socket = socket.socket
 
+        refused_ipv6 = []  # one entry per IPv6 socket the proxy asked for and was refused
+
         def no_ipv6(family=socket.AF_INET, *args, **kwargs):
             if family == socket.AF_INET6:
+                refused_ipv6.append(family)
                 raise OSError(errno.EAFNOSUPPORT, os.strerror(errno.EAFNOSUPPORT))
             return real_socket(family, *args, **kwargs)
 
         with mock.patch.object(socket, "socket", no_ipv6):
             bound = claim_on(None, port)
+        # Two, because the connect check and the bind check each ask for one IPv6 socket.
+        self.assertGreaterEqual(len(refused_ipv6), 2,
+                                "the proxy asked for fewer IPv6 sockets than its connect check and "
+                                "its bind check need, so the failure set up here was not used by both")
         self.assertEqual(("127.0.0.1", port), bound)
 
 
@@ -586,7 +658,7 @@ class MainBlockBindsTheConfiguredAddress(unittest.TestCase):
             cwd=PROXY_DIR, env=env, capture_output=True, text=True, timeout=120)
 
     def _run(self, value):
-        proc = self._spawn(value, free_port())
+        proc = self._spawn(value, free_on_every_loopback())
         m = re.search(r"^BOUND (\S+)$", proc.stdout, re.M)
         self.assertTrue(m, "no BOUND line:\n" + proc.stdout[-1500:] + proc.stderr[-1500:])
         c = re.search(r"^CONFIG (\S+) (\S+)$", proc.stdout, re.M)
