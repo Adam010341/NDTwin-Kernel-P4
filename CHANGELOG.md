@@ -6,6 +6,22 @@ Refer to the git log for more details if you wish.
 
 ---
 
+## Unreleased
+
+### Fixed
+
+#### P4 proxy
+
+- On a host that drops IPv6 loopback packets, a connect to `[::1]` gets no answer, so an agent
+  listening on `::1` went unseen and a second agent started on 127.0.0.1 (the default) or another
+  address. Before it binds an address other than `0.0.0.0` or `::`, the proxy now also tries a
+  throwaway bind of the port on 127.0.0.1 and `::1`, and when that address is in use refuses to
+  start with `port <port> is already in use (<address>:<port> cannot be bound, though nothing
+  answered a connection there)`. A connect that only times out still does not stop a start. A
+  port that another program's socket still holds without SO_REUSEADDR reads as in use too, and
+  the proxy then refuses the same way. Tested with the drop simulated and on one such host; not
+  yet run with two agents on a live fabric. (#N)
+
 ## v4.4.0
 
 Adds the ability to drive a P4/bmv2 data plane under Mininet alongside the existing
