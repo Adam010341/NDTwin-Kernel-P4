@@ -45,8 +45,9 @@ jobs:
   build-and-test:
     name: Build and unit tests (GCC)
     runs-on: ubuntu-24.04
-    # A normal run takes 25-28 minutes (28m24s on one PR), so 30 left no margin; 45 allows for a slow runner.
-    timeout-minutes: 45
+    # A run took 25-28 minutes at first (28m24s on one PR) and 37-44 by 2026-12, the Python unit tests alone up to
+    # 31; one run was cancelled at 45, so 60 allows for a slow runner.
+    timeout-minutes: 60
     steps:
       # Full history, not the default depth 1: tests/shell/test_manual_no_stale_in_progress.sh asks
       # git whether a merge is an ancestor of HEAD, and a depth-1 clone has no merges at all -- six of
@@ -224,7 +225,7 @@ jobs:
     name: Build and unit tests (GCC Release)
     runs-on: ubuntu-24.04
     # The full Release build took 20m36s at one job on the development machine (2026-10-28).
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
