@@ -407,6 +407,40 @@ to tell an idle switch from a broken one.
 
 Failure direction: optimistic.
 
+### C-11 (P4, if a switch receives more packets than it can read) A link into it reads far less than what arrives
+
+**What you see.** In `get_graph_data`, the `link_bandwidth_usage_bps` of an edge into a bmv2 switch that
+is at its packet-rate limit reads far below what arrives on the link. `left_link_bandwidth_bps` and
+`link_bandwidth_utilization_percent` are derived from it, so they are off with it. The edge's
+`telemetry_status` stays `live` and its `last_sample_age_seconds` small. Measured on 2026-11-15 on an
+edge from a host: 4.2 Mbit/s against 82.8 Mbit/s arriving, 64-byte payloads at about 96,000 packets
+per second. `ndt check` does not look at an edge from a host: it compares the twin with the
+interfaces' transmit counters on links between switches only, as one ratio over all of them. It prints
+`under-counting` when that ratio is below 0.5, and still exits 0 (`tools/test_workflow/ndt`, `cmd_check`:
+`twin_rates` and `verdict_lines`).
+
+**When.** With `cooperative` telemetry, on a bmv2 switch that receives packets faster than it reads them
+(see "F-bmv2" under Limitations). `auto`, the default, uses `cooperative` for a switch that runs
+NDTwin's own pipeline and `link` for one running your program; `--telemetry` or a package's own
+declaration can choose `cooperative` for the latter (`p4_proxy/mininet/app_package.py`,
+`telemetry_source`). `link` telemetry counts what arrives.
+
+**Why.** With `cooperative` telemetry the switch samples its own input: it clones a sampled packet at
+the end of its ingress control (`p4_proxy/p4_src/ndtwin_switch.p4:411`, in `MyIngress`; for a program
+that includes the telemetry library, `p4_proxy/p4_src/ndtwin_telemetry.p4:203`), so a packet that bmv2
+never read is never sampled and is missing from the figure. With `link` telemetry a `tc` ingress filter
+on the switch-side port takes the sample before bmv2 reads the packet
+(`p4_proxy/mininet/link_telemetry.py:328-351`, `_commands`). `telemetry_status` says whether samples
+have arrived recently, not what they counted
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2023-2045`).
+
+**What to do.** Bring the fabric up with `ndt up p4 --telemetry link` (with `--app <dir>` for your own
+program), or keep the offered packet rate under the switch's limit, which "F-bmv2" under Limitations
+describes. The measurement above is in the API reference (`doc/2026-01-02_ndt_api.md`, section 3, "What
+`link_bandwidth_usage_bps` counts depends on where the edge is sampled").
+
+Failure direction: optimistic (an overloaded link reads as lightly loaded).
+
 ### F-17 `get_average_link_usage` averages only the busy links
 
 **What you see.** `/ndt/get_average_link_usage` is the mean over only those switch-to-switch links that
