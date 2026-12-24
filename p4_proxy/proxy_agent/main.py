@@ -2919,7 +2919,22 @@ def _refuse(text: str):
     sys.exit(1)
 
 
-def _refuse_port_taken(port: int, detail: str):
+def _refuse_port_taken(port: int, detail: str, answered: bool = True):
+    """The refusal for a taken port; `detail` says how it was found taken.
+
+    [Co-developed with claude code -- Adam]
+    `answered` is False when nothing answered a connection on the port, so neither "almost
+    certainly running" nor "`curl` would answer" can be said there."""
+    if not answered:
+        _refuse(
+            f"[Proxy Agent] REFUSING to start: port {port} is already in use ({detail}).\n"
+            f"[Proxy Agent] Another proxy agent may be running behind a packet filter on this\n"
+            f"[Proxy Agent] machine's loopback, or another program still holds the port. This\n"
+            f"[Proxy Agent] process has NOT connected to any switch and has NOT installed any\n"
+            f"[Proxy Agent] rules -- two agents writing to the same BMv2 fabric corrupt each\n"
+            f"[Proxy Agent] other's forwarding state.\n"
+            f"[Proxy Agent] Stop the running agent first, or free port {port}.")
+        return
     _refuse(
         f"[Proxy Agent] REFUSING to start: port {port} is already in use ({detail}).\n"
         f"[Proxy Agent] Another proxy agent is almost certainly running. This process has\n"
@@ -2948,6 +2963,38 @@ def _answers_on_loopback(port: int):
                 return addr
         except OSError:
             pass
+        finally:
+            probe.close()
+    return None
+
+
+def _held_on_loopback(port: int):
+    """'127.0.0.1' or '::1' when a socket there already holds `port` against a bind, else None.
+
+    [Co-developed with claude code -- Adam]
+    The connect in _answers_on_loopback cannot see a listener whose packets a packet filter
+    drops: a connect to a filtered ::1 times out with an agent listening behind it, while a
+    bind there still fails with EADDRINUSE. The throwaway socket gets the options the real one
+    would (SO_REUSEADDR and, for ::1, IPV6_V6ONLY) and is closed at once. With SO_REUSEADDR,
+    a socket that is not listening and has SO_REUSEADDR itself does not count: connections an
+    agent left in TIME_WAIT, or another agent's sockets while both start at once. A port that
+    another program's socket still holds without SO_REUSEADDR does count (a TIME_WAIT after it
+    closed a connection, a socket bound but not listening, a connection whose listener closed),
+    so a start is refused while it holds the port. Only EADDRINUSE counts: no IPv6 on this
+    host, an address it does not have, or a port it may not bind leaves loopback free."""
+    for family, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            probe = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:  # no IPv6 here
+            continue
+        try:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if family == socket.AF_INET6:
+                probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            probe.bind((addr, port))
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                return addr
         finally:
             probe.close()
     return None
@@ -2992,6 +3039,11 @@ def claim_listen_socket(host: str = None, port: int = PORT):
         if taken:
             sock.close()
             _refuse_port_taken(port, f"something answers on {_hostport(taken, port)}")
+        held = _held_on_loopback(port)
+        if held:
+            sock.close()
+            _refuse_port_taken(port, f"{_hostport(held, port)} cannot be bound, though nothing "
+                                     f"answered a connection there", answered=False)
     try:
         sock.bind(sockaddr)
     except OSError as exc:
