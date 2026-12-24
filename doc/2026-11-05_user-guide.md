@@ -599,6 +599,11 @@ ndt up p4 128       # bmv2 at 128 hosts
 ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-10-31_p4-app-guide.md)
 ```
 
+**Your own files in `/tmp`:** `ndt down` runs Mininet's clean-up (`mn -c`), and so does an `ndt up` that
+builds a new P4 fabric or rolls back a fabric it started. The clean-up deletes every `/tmp/*.log` and
+`/tmp/*.out` on the machine, yours included, so keep a log you want under another name or in another
+directory.
+
 - A bare `4` or `128` is an OVS size. `ndt up 4` is **not** P4; name the plane for P4.
 - The OVS plane builds only 128 or 4 hosts, because each is a different helper verb. Any other number
   is a usage error (rc 2); `ndt up ovs 16` is refused. The P4 plane takes any multiple of 4 that is at
@@ -1102,9 +1107,13 @@ sudo ndtwin-lab topo-cmd 'h1 ping -c 300 -i 0.2 h3 > /tmp/h1-h3.txt 2>&1 &'
 tail -n 2 /tmp/h1-h3.txt      # after the minute: "300 packets transmitted, ... % packet loss"
 ```
 
-The hosts share the machine's file system, so the file is in the machine's `/tmp`. Without a
-`mininet>` prompt (under NTG's prompt) there is nothing to type at. `ndt ping` (4.12) starts the same
-pings at either prompt, with no grant beyond the helper's, and reads each stream's loss for you.
+The hosts share the machine's file system, so the file is in the machine's `/tmp`. Do not name such a
+file `.log` or `.out`: the next `ndt down`, or an `ndt up` that builds a new P4 fabric, deletes those (4.3).
+Without a `mininet>` prompt (under NTG's prompt) there is nothing to type at. `ndt ping` (4.12) starts the
+same pings at either prompt, with no grant beyond the helper's, and reads each stream's loss for you.
+
+If you generate traffic with `iperf3` instead: one `iperf3` server runs one test at a time, so two flows to
+the same host need two servers on two ports (`-p`).
 
 ### 4.8 Applications: `ndt apps`
 
@@ -1520,6 +1529,11 @@ summary has no loss figure, the stream was killed before it ended, or the run's 
 incomplete (a stream with no plan file). `ndt down` kills every ping on the machine (its `mn -c` does), so a stream it ends says it
 was killed. When the fabric was taken down or rebuilt during the run, the
 report says so under the numbers.
+
+A line can also end with `(ended early: 5707 of 6000 sent)`. A stream stops at its time limit, `--for`
+plus 5 s, and at a short interval `ping` does not keep the pace, so the line can say this although nothing
+went wrong; the loss figure is of the pings that were sent. At `--interval 0.01` (bmv2, 2026-12-24),
+streams that lost next to nothing sent about 5,700 to 5,940 of 6,000.
 
 Exit codes. Starting: 0 every stream started; 2 usage; 3 no topology is running (nothing started);
 4 a stream could not start (each is named, the others run); 5 refused, nothing started: the lab is
