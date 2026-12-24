@@ -20,7 +20,7 @@ Refer to the git log for more details if you wish.
   answered a connection there)`. A connect that only times out still does not stop a start. A
   port that another program's socket still holds without SO_REUSEADDR reads as in use too, and
   the proxy then refuses the same way. Tested with the drop simulated and on one such host; not
-  yet run with two agents on a live fabric. (#N)
+  yet run with two agents on a live fabric. (#235)
 
 ## v4.4.0
 
