@@ -236,8 +236,11 @@ host, up or down). "Usable" means on and reachable. To map ports to switches:
 A `Switch` also has `dpid`, `name`, `mgmt_ip`, `admin_state`, `reachable`, `capabilities`,
 `power_path` and `brand`; a `Host` has `name`, `ip`, `mac`, `switch` and `port` (the switch's port
 towards it); a `Link` has `src`, `src_port`, `dst`, `dst_port`, `up`, `utilization_percent`,
-`usage_bps`, `bandwidth_bps`,
-`telemetry_status` and `down_reason` (`"declared"` while the twin holds the link down because it
+`usage_bps`, `bandwidth_bps` (the link's declared capacity; for an exercise, set it as section 2 of
+the [app guide](../../doc/2026-10-31_p4-app-guide.md#2-lay-your-program-out-as-a-tutorials-exercise)
+says), `telemetry_status` (for what `silent` means, see
+[KNOWN-ISSUES C-9](../../doc/KNOWN-ISSUES.md#c-9-a-link-whose-telemetry-went-silent-reports-usage-0-the-same-as-an-idle-link))
+and `down_reason` (`"declared"` while the twin holds the link down because it
 was told to (an injection, or a failure the control plane reported; the graph does not tell them
 apart), `"switch-unreachable"`, `"none"`; `None` from a kernel that does not send it).
 

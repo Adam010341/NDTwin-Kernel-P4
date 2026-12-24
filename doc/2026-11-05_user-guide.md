@@ -599,6 +599,11 @@ ndt up p4 128       # bmv2 at 128 hosts
 ndt up p4 --app <dir>   # bmv2 on a P4 app package or tutorials exercise (2026-10-31_p4-app-guide.md)
 ```
 
+**Your own files in `/tmp`:** `ndt down` runs Mininet's clean-up (`mn -c`), and so does an `ndt up` that
+builds a new P4 fabric or rolls back a fabric it started. The clean-up deletes every `/tmp/*.log` and
+`/tmp/*.out` on the machine, yours included, so keep a log you want under another name or in another
+directory.
+
 - A bare `4` or `128` is an OVS size. `ndt up 4` is **not** P4; name the plane for P4.
 - The OVS plane builds only 128 or 4 hosts, because each is a different helper verb. Any other number
   is a usage error (rc 2); `ndt up ovs 16` is refused. The P4 plane takes any multiple of 4 that is at
@@ -1102,9 +1107,13 @@ sudo ndtwin-lab topo-cmd 'h1 ping -c 300 -i 0.2 h3 > /tmp/h1-h3.txt 2>&1 &'
 tail -n 2 /tmp/h1-h3.txt      # after the minute: "300 packets transmitted, ... % packet loss"
 ```
 
-The hosts share the machine's file system, so the file is in the machine's `/tmp`. Without a
-`mininet>` prompt (under NTG's prompt) there is nothing to type at. `ndt ping` (4.12) starts the same
-pings at either prompt, with no grant beyond the helper's, and reads each stream's loss for you.
+The hosts share the machine's file system, so the file is in the machine's `/tmp`. Do not name such a
+file `.log` or `.out`: the next `ndt down`, or an `ndt up` that builds a new P4 fabric, deletes those (4.3).
+Without a `mininet>` prompt (under NTG's prompt) there is nothing to type at. `ndt ping` (4.12) starts the
+same pings at either prompt, with no grant beyond the helper's, and reads each stream's loss for you.
+
+If you generate traffic with `iperf3` instead: one `iperf3` server runs one test at a time, so two clients
+sending to the same host need two servers on two ports (`-p`).
 
 ### 4.8 Applications: `ndt apps`
 
@@ -1359,9 +1368,9 @@ rc 1 and prints nothing about the package); an `ndt down` refused by a guard (rc
 before `verify clean`, leaves the package as it is, as it does the telemetry knob.
 
 Links shaped with a bandwidth, which are every link of the OVS 128-host fabric and the links of an app
-package that sets `bandwidth_bps`, are built with Mininet's TCLink and have an htb carrying the limit as
-their root qdisc. On such a link, `tc qdisc add ... root netem` replaces the htb rather than adding a
-layer, and a later `tc qdisc del ... root` restores the kernel's default qdisc, not the htb: the shaping
+package whose `bandwidth_bps` is below 1000000000, are built with Mininet's TCLink and have an htb carrying
+the limit as their root qdisc. On such a link, `tc qdisc add ... root netem` replaces the htb rather than
+adding a layer, and a later `tc qdisc del ... root` restores the kernel's default qdisc, not the htb: the shaping
 stays gone until `ndt down` and `ndt up` rebuild the links. Attach netem under htb's default class
 (`parent <handle>:<default>` from `tc qdisc show`) and delete it at that same parent, as
 `tools/test_workflow/faults.sh` does; on an unshaped link `root` is fine. A package link that sets
@@ -1521,6 +1530,12 @@ incomplete (a stream with no plan file). `ndt down` kills every ping on the mach
 was killed. When the fabric was taken down or rebuilt during the run, the
 report says so under the numbers.
 
+A line can also end with `(ended early: 5707 of 6000 sent)`. A stream stops at its time limit, `--for`
+plus 5 s, and at a short interval `ping` does not keep the pace, so the line can say this although nothing
+went wrong; the loss figure is of the pings that were sent. At `--interval 0.01` (bmv2, 2026-12-24),
+streams that lost next to nothing sent about 5,700 to 5,940 of 6,000, and streams that lost 12 to 19 %
+sent about 4,900.
+
 Exit codes. Starting: 0 every stream started; 2 usage; 3 no topology is running (nothing started);
 4 a stream could not start (each is named, the others run); 5 refused, nothing started: the lab is
 claimed by somebody else, a measurement is running, an `ndt down` is running, or the topo session
@@ -1548,7 +1563,8 @@ code are the app's. It refuses a `python3` older than 3.10, and runs nothing (ex
 Logs are in `.test_run/logs/` of the checkout: `kernel.log`, `p4_proxy.log`, `ryu.log`,
 `topo.log` (the topology session) and `app_<name>.log`. On every start `stack.sh` moves the previous
 `kernel.log`, `p4_proxy.log` and `ryu.log` aside as `<log>.<timestamp>` and keeps the newest
-`NDT_LOG_KEEP` (default 5) of them, deleting older ones. `ndt down` and `ndt clean` never delete a log.
+`NDT_LOG_KEEP` (default 5) of them, deleting older ones. `ndt down` and `ndt clean` never delete a log
+there; your own `/tmp/*.log` files are another matter (4.3).
 `ndt status --check` lists, in one place, every state that makes a measurement untrustworthy.
 
 | What you see | Why, and what to do |
@@ -1571,7 +1587,7 @@ Logs are in `.test_run/logs/` of the checkout: `kernel.log`, `p4_proxy.log`, `ry
 | a power command on a bmv2 switch answers `500` | read the line above the kernel's `command failed` line in `kernel.log`; "P4 power control" in 3.2 says what each line means (program missing, grant missing, or the helper's own reason) |
 | `[2/4]` or the topology never converges, and no log mentions a port | Ryu was not listening when Mininet started: start through `ndt up`, which starts Ryu first and waits for it. `ndt up` starts Ryu with its default listeners, 6653 and 6633. If you run your own Ryu, let it listen on both 6653 and 6633 (Ryu's default when `--ofp-tcp-listen-port` is not given): the 4-host layout connects to 6653 explicitly, only the 128-host layout probes 6653 then 6633, and OVS power-on reattaches a rebuilt bridge to `tcp:127.0.0.1:6633` |
 | hosts cannot reach each other although everything looks right | Ryu loaded a model of another size (4.4); use `ndt up ovs4` (or `ndt up ovs`), which sets Ryu's model, instead of starting Ryu yourself |
-| flows have no paths, or fewer destination paths than hosts imply | the kernel keeps reading the controller after it starts, so a switch, host, link or destination path the controller reports late shows up by itself; its longest read interval is 60 s, so allow about a minute. What is still missing after that is missing at its source. The kernel shows only the switches, hosts and links of its topology file, and `kernel.log` names a switch whose flow table it never got or a link the file lacks. A flow whose route runs through a switch that is powered off (`admin_state` `"off"` in `/ndt/get_graph_data`) or across a link known to be down has an empty `computed_path` by design. `kernel.log` names it once at INFO (`dpid <n> is powered off (admin_state off), so paths through it stay empty`, or `the link from dpid <n> port <p> is known to be down ...`), 15 s after the first pass in which any tracked flow's walk reached that switch or link, not 15 s after the power-off; gaps shorter than 30 s do not restart that count. That line was seen on a live fabric on 2026-12-18 (bmv2, a flow crossing the switch or link: 15.6 s after a power-off, 15.3 s after a declared link failure); the empty `computed_path`, and that gaps shorter than 30 s do not restart that count, are not yet verified on a live fabric. For anything else the controller has not learned, read `ryu.log` or `p4_proxy.log` (for hosts on OVS see 4.5). `ndt up` waits for the controller to converge before it starts the kernel. If that wait runs out, `ndt up` says so (`did not converge within <N>s`, or `control plane never answered` when nothing answered) and starts the kernel anyway; allow about a minute as above, and if the `verify` step still fails, read the lines it prints. Run on a live fabric on 2026-12-06 (bmv2, `ndt up p4 4`, with the wait cut to 0 s): `ndt up` printed `did not converge within 0s` and `starting the kernel anyway`, went on to `[3/3] verify` and ended `up. ready`. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, with the wait cut to 10 s and its probes pointed at a closed port while the P4 proxy itself was up): `ndt up` printed `control plane never answered; slept 10s without confirming`, went on to `[3/3] verify` and ended `up. ready`. The OVS plane was not run on a live fabric. |
+| flows have no paths, or fewer destination paths than hosts imply | the kernel keeps reading the controller after it starts, so a switch, host, link or destination path the controller reports late shows up by itself; its longest read interval is 60 s, so allow about a minute. What is still missing after that is missing at its source. The kernel shows only the switches, hosts and links of its topology file, and `kernel.log` names a switch whose flow table it never got or a link the file lacks. A flow whose route runs through a switch that is powered off (`admin_state` `"off"` in `/ndt/get_graph_data`) or across a link known to be down has an empty `computed_path` by design. `kernel.log` names it once at INFO (`dpid <n> is powered off (admin_state off), so paths through it stay empty`, or `the link from dpid <n> port <p> is known to be down ...`), 15 s after the first pass in which any tracked flow's walk reached that switch or link, not 15 s after the power-off; gaps shorter than 30 s do not restart that count. That line was seen on a live fabric on 2026-12-18 (bmv2, a flow crossing the switch or link: 15.6 s after a power-off, 15.3 s after a declared link failure); the empty `computed_path` was read in one run that day; that gaps shorter than 30 s do not restart that count is not yet verified on a live fabric. For anything else the controller has not learned, read `ryu.log` or `p4_proxy.log` (for hosts on OVS see 4.5). `ndt up` waits for the controller to converge before it starts the kernel. If that wait runs out, `ndt up` says so (`did not converge within <N>s`, or `control plane never answered` when nothing answered) and starts the kernel anyway; allow about a minute as above, and if the `verify` step still fails, read the lines it prints. Run on a live fabric on 2026-12-06 (bmv2, `ndt up p4 4`, with the wait cut to 0 s): `ndt up` printed `did not converge within 0s` and `starting the kernel anyway`, went on to `[3/3] verify` and ended `up. ready`. Run on a live fabric on 2026-12-10 (bmv2, `ndt up p4 4`, with the wait cut to 10 s and its probes pointed at a closed port while the P4 proxy itself was up): `ndt up` printed `control plane never answered; slept 10s without confirming`, went on to `[3/3] verify` and ended `up. ready`. The OVS plane was not run on a live fabric. |
 | `no lab sessions` although the fabric is running | `tmux` needs `TERM` to be set; `ndt` sets `TERM=dumb` itself. Set it when you call `sudo ndtwin-lab status` by hand |
 | `an OVS fabric is running (N bridges) under the topo session` | `ndt up p4` will not tear an OVS fabric down for you: `ndt down` first |
 | `pgrep -c simple_switch_grpc` returns 0 though switches run | the process name is cut to 15 characters in `/proc`; use `pgrep -cx simple_switch_g` or `ps -eo comm= \| grep -c '^simple_switch'` |
