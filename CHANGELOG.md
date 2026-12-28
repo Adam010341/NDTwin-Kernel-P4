@@ -19,7 +19,7 @@ Refer to the git log for more details if you wish.
   rate over the last second (`..._in_the_last_sec`) and the periodic rate
   (`..._in_the_proceeding_1sec_timeslot`), in bits and in packets. A flow sampled at one
   constant rate reads the same as before. Tested with the same flow sampled at two rates in
-  either order; not yet run on a live fabric. (#N)
+  either order; not yet run on a live fabric. (#237)
 
 #### P4 proxy
 
