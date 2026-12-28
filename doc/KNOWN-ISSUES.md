@@ -378,14 +378,14 @@ has the same convention.
 starts or on an edge nobody samples.
 
 **Why.** Deliberate sentinel: `-1.0` means "never", not "a long time ago"
-(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2016-2020`, serialised as is by
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2030-2034`, serialised as is by
 `HttpSession::handleGetGraphData` as `last_sample_age_seconds`). The contract does not bound the value
 from below.
 
 **What to do.** Treat a negative value as "never sampled" before doing arithmetic on it. Do not use
 `telemetry_status` instead: it is decided per switch, so an edge that was never sampled on a switch that
 is sampling other ports reads `idle` with -1.0, and `unknown` means only that the whole switch has never
-reported (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2020`, `:2023-2029`, `:2038-2045`).
+reported (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2034`, `:2037-2043`, `:2052-2059`).
 
 ### C-9 A link whose telemetry went silent reports usage 0, the same as an idle link
 
@@ -403,7 +403,7 @@ graph.
 
 **Why.** The usage fields are always numeric (`HttpSession::handleGetGraphData`, `link_bandwidth_usage_bps`
 and `link_bandwidth_utilization_percent`); the silence is carried only by `telemetry_status` (same function;
-`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2022-2042`).
+`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2036-2056`).
 
 **What to do.** Read `silent` as "cannot tell": it covers a broken telemetry path and a switch with
 nothing to report alike. A consumer that acts on low usage (a power-saving decision, a top-k list, a
@@ -439,7 +439,7 @@ never read is never sampled and is missing from the figure. With `link` telemetr
 on the switch-side port takes the sample before bmv2 reads the packet
 (`p4_proxy/mininet/link_telemetry.py:328-351`, `_commands`). `telemetry_status` says whether samples
 have arrived recently, not what they counted
-(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2023-2045`).
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2037-2059`).
 
 **What to do.** Bring the fabric up with `ndt up p4 --telemetry link` (with `--app <dir>` for your own
 program), or keep the offered packet rate under the switch's limit, which "F-bmv2" under Limitations
@@ -969,7 +969,7 @@ little traffic (roughly under 3 Mbit/s with 1,400-byte frames) therefore shows a
 multiple of one sample's worth rather than a smooth value. Under Mininet the figure is recomputed
 about once a second from the samples credited since the previous pass and is not averaged across
 passes, so a link that was credited no sample in that second reads 0 although it carries traffic
-(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2189`, `:2304`, `:2066`;
+(`src/ndt_core/collection/FlowLinkUsageCollector.cpp:2203`, `:2318`, `:2080`;
 `src/ndt_core/collection/TopologyAndFlowMonitor.cpp:3297`, `:3327`; `doc/2026-01-02_ndt_api.md`,
 section 3). At the default rate, one sample a second on average is 256 packets a second, about
 2.9 Mbit/s with 1,400-byte frames; a link carrying fewer packets than that reads 0 in some seconds,
