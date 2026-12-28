@@ -826,12 +826,29 @@ tryParsePathNode(const nlohmann::json& nodeJson)
 /**
  * @brief Minimal sFlow sample data used for rate calculations.
  *
- * Stores the observed packet length and the sampling timestamp in milliseconds.
+ * Stores what one sample stands for on the wire and when it was taken (milliseconds).
+ *
+ * [Co-developed with claude code -- Adam]
+ * Both counts are already multiplied by the sampling rate of THIS sample: a frame of 1000 bytes
+ * sampled at 1 in 256 is `scaledBytes` = 256000 and `scaledPackets` = 256. Nothing later in
+ * the window multiplies again, so samples of one flow taken at different rates add up correctly.
  */
 struct ExtractedSFlowData
 {
-    uint32_t packetFrameLengthInByte;
+    uint64_t scaledBytes = 0;
+    uint64_t scaledPackets = 0;
     int64_t timestampInMilliseconds = 0;
+};
+
+/**
+ * @brief The two sums of a sliding window, read at one instant.
+ *
+ * [Co-developed with claude code -- Adam]
+ */
+struct WindowSums
+{
+    uint64_t scaledBytes = 0;
+    uint64_t scaledPackets = 0;
 };
 
 /**
@@ -839,7 +856,9 @@ struct ExtractedSFlowData
  *
  * Maintains a deque of ExtractedSFlowData entries and keeps only those
  * within the most recent configured interval, allowing fast access to
- * the total byte count in that window.
+ * the total scaled byte count and scaled packet count in that window.
+ * [Co-developed with claude code -- Adam] The two sums are of what the samples stand for (each
+ * already times its own sampling rate), and a sample leaves both when it expires.
  */
 class AutoRefreshQueue
 {
@@ -853,35 +872,51 @@ class AutoRefreshQueue
     /**
      * @brief Adds a new sample and prunes stale entries.
      *
-     * The sample is appended to the queue, its size is added to the sum,
-     * and any entries older than the interval are removed.
+     * The sample is appended to the queue, its scaled bytes and scaled packets are added to
+     * the two sums, and any entries older than the interval are removed.
      */
     void push(const ExtractedSFlowData& sample)
     {
         m_queue.push_back(sample);
-        m_sum += sample.packetFrameLengthInByte;
-        refresh();
+        m_sum += sample.scaledBytes;
+        m_packetSum += sample.scaledPackets;
+        refresh(steadyNowMs());
     }
 
     /**
-     * @brief Returns the sum of packet lengths in the current window.
+     * @brief Returns the scaled bytes and the scaled packets of the samples in the window.
      *
-     * Before returning, the queue is refreshed so that only samples from
-     * the last interval are counted.
+     * [Co-developed with claude code -- Adam]
+     * The queue is refreshed ONCE and both sums are read after that, so a sample is in both
+     * or in neither. Two separate getters, each refreshing on its own, let a sample that
+     * expired between the two calls stay in the bytes and be gone from the packets. The
+     * packets are what the samples stand for, not how many samples there are (that is size()).
      */
-    uint64_t getSum()
+    WindowSums sums()
     {
-        refresh();
-        return m_sum;
+        return sumsAt(steadyNowMs());
     }
 
     /**
-     * @brief Clears all samples and resets the accumulated sum.
+     * @brief sums() at a given instant (steady clock, milliseconds).
+     *
+     * The seam a test uses to put a sample exactly on the edge of the window; production goes
+     * through sums().
+     */
+    WindowSums sumsAt(int64_t nowMs)
+    {
+        refresh(nowMs);
+        return {m_sum, m_packetSum};
+    }
+
+    /**
+     * @brief Clears all samples and resets both sums.
      */
     void clear()
     {
         m_queue.clear();
         m_sum = 0;
+        m_packetSum = 0;
     }
 
     /**
@@ -893,20 +928,25 @@ class AutoRefreshQueue
     }
 
   private:
+    static int64_t steadyNowMs()
+    {
+        return duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
     /**
      * @brief Removes samples older than the configured interval.
      *
-     * Compares each sample timestamp against the current time and drops
-     * those that fall outside the time window, updating the running sum.
+     * Compares each sample timestamp against `now` and drops those that fall outside the
+     * time window, taking each one's scaled bytes and scaled packets out of the two sums.
      */
-    void refresh()
+    void refresh(int64_t now)
     {
-        int64_t now = duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
         while (!m_queue.empty() && now - m_queue.front().timestampInMilliseconds > m_interval)
         {
-            m_sum -= m_queue.front().packetFrameLengthInByte;
+            m_sum -= m_queue.front().scaledBytes;
+            m_packetSum -= m_queue.front().scaledPackets;
             m_queue.pop_front();
         }
     }
@@ -914,6 +954,7 @@ class AutoRefreshQueue
     std::deque<ExtractedSFlowData> m_queue;
     const int64_t m_interval;
     uint64_t m_sum;
+    uint64_t m_packetSum = 0;
 };
 
 /**
@@ -921,6 +962,12 @@ class AutoRefreshQueue
  *
  * Tracks ingress/egress byte and packet counters over time, along with
  * computed average rates and a sliding window of recent samples.
+ *
+ * [Co-developed with claude code -- Adam]
+ * The `...Current` counters hold what the sampled frames stand for on the wire: each sample
+ * adds its frame length times its own sampling rate to the bytes and its sampling rate to the
+ * packets (a rate of 0 counts as 1), when the ingest banks it. They are not raw sample counts, so
+ * a rate is the counter's change divided by the interval and nothing else multiplies it.
  */
 struct FlowStats
 {
@@ -935,7 +982,6 @@ struct FlowStats
 
     uint64_t avgByteRateInBps = 0;
     uint64_t avgPacketRate = 0;
-    uint32_t samplingRate = 1;
     AutoRefreshQueue packetQueue;
 };
 
@@ -1041,9 +1087,9 @@ class BoundedWords
  *
  * @details These counters are meant to be monotonic, so the rate loop subtracted them directly.
  * They are `uint64_t`, so any reading that goes backwards does not produce a small negative number
- * -- it wraps to about **1.8e19**. That is then multiplied by 8 and by the sampling rate and
- * reported as a flow's bit rate, and it sails past `MICE_FLOW_UNDER_THRESHOLD` (10 Mbps) into the
- * elephant-flow classification.
+ * -- it wraps to about **1.8e19**. That is then multiplied by 8 (the counters already hold
+ * the sampling rate) and reported as a flow's bit rate, and it sails past
+ * `MICE_FLOW_UNDER_THRESHOLD` (10 Mbps) into the elephant-flow classification.
  *
  * A counter going backwards is not hypothetical. It happened whenever two sFlow worker threads
  * raced on a newly created flow: the loser's branch *assigned* the byte count instead of
@@ -1450,8 +1496,13 @@ updateFlowRatesForInterval(FlowInfo& info, double elapsedSeconds, uint64_t eleph
     for (auto& [agentKey, stats] : info.agentFlowStats)
     {
         (void)agentKey;
-        const uint32_t samplingScale = (stats.samplingRate > 0) ? stats.samplingRate : 1;
 
+        // [Co-developed with claude code -- Adam]
+        // The counters already hold what the samples stand for on the wire (each sample was
+        // multiplied by its own sampling rate when the ingest banked it), so nothing here
+        // multiplies. This used to multiply the whole interval by the rate of the LAST sample,
+        // which is wrong when one flow is sampled at two rates inside one interval.
+        //
         // counterDelta, not a bare subtraction: these are uint64_t, so a counter that went
         // backwards wrapped to ~1.8e19 and was reported as the flow's bit rate.
         const uint64_t byteDelta =
@@ -1462,13 +1513,12 @@ updateFlowRatesForInterval(FlowInfo& info, double elapsedSeconds, uint64_t eleph
                          stats.ingresspacketCountPrevious + stats.egresspacketCountPrevious);
 
         // The division the link path already had, and this one lacked. In double, then
-        // truncated once: the delta times a 1024x sampling rate times 8 overflows nothing here,
-        // but doing the divide in integers would quantise every rate to a multiple of the
-        // period and silently zero a slow flow.
-        stats.avgByteRateInBps = static_cast<uint64_t>(
-            static_cast<double>(byteDelta) * 8.0 * samplingScale / elapsedSeconds);
-        stats.avgPacketRate = static_cast<uint64_t>(
-            static_cast<double>(packetDelta) * samplingScale / elapsedSeconds);
+        // truncated once: doing the divide in integers would quantise every rate to a multiple
+        // of the period and silently zero a slow flow.
+        stats.avgByteRateInBps =
+            static_cast<uint64_t>(static_cast<double>(byteDelta) * 8.0 / elapsedSeconds);
+        stats.avgPacketRate =
+            static_cast<uint64_t>(static_cast<double>(packetDelta) / elapsedSeconds);
 
         accumulatedBitRate += stats.avgByteRateInBps;
         accumulatedPacketRate += stats.avgPacketRate;

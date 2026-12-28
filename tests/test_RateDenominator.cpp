@@ -54,11 +54,44 @@
  * F4 is the one that matters most and the one an arithmetic-only test suite cannot have. A fix
  * wired to a constant passes every other test in this suite, and that is not hypothetical --
  * it is precisely the state this file was in between f5e35561 and today.
+ *
+ * [Co-developed with claude code -- Adam]
+ * EACH SAMPLE IS SCALED BY ITS OWN SAMPLING RATE. A flow's counters used to hold raw sampled
+ * bytes and the rate loop multiplied the whole interval by the rate of the LAST sample, which is
+ * wrong by up to 256 times when one link reports a flow at rate 1 and at rate 256 within one
+ * interval. The ingest now credits each sample with frameLength x rate bytes and rate packets,
+ * so oneHopFlow below fills the counters as the ingest does, and the FlowIngest* tests at the
+ * end feed real datagrams through the ingest and read both rate figures a flow publishes.
+ *
+ *   S1a. existing flow, ingress: bytes unscaled   -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S1b. existing flow, egress: bytes unscaled    -> FlowIngestScalesAnEgressOnlySampleToo
+ *   S2a. existing flow, ingress: packets unscaled -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S2b. existing flow, egress: packets unscaled  -> FlowIngestScalesAnEgressOnlySampleToo
+ *   S3.  new flow: counters unscaled              -> FlowIngestScalesEachSampleByItsOwnRateHighThenLow
+ *   S4.  the window sums raw frame lengths        -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S5.  the window counts samples                -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S6.  a rate of 0 is kept as 0                 -> FlowIngestCountsARateOfZeroAsOne
+ *   S7.  expiry leaves the window's packets       -> TheWindowExpiresBytesAndPacketsTogether
+ *   S8.  expiry leaves the window's bytes         -> TheWindowExpiresBytesAndPacketsTogether
+ *   S9.  frame x rate is cut to 32 bits           -> FlowIngestKeepsAProductOfTwoToThe32AndMore
+ *
+ * Two separate refreshes of the window (one per sum) cannot be caught here: the refresh reads
+ * the steady clock inside the queue and the collector's read goes through one call, so a test
+ * would need the collector to take a clock. AutoRefreshQueue::sumsAt() is the seam for the
+ * queue itself (TheWindowEdgeSampleIsInBothSumsOrNeither); the single call in
+ * calAvgFlowSendingRatesImmediately is held by its comment and by there being no other getter.
  */
+#include <arpa/inet.h>
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <shared_mutex>
+#include <string>
 #include <thread>
+#include <unistd.h>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <boost/graph/adjacency_list.hpp>
@@ -69,6 +102,7 @@
 #include "ndt_core/collection/Classifier.hpp"
 #include "ndt_core/collection/FlowLinkUsageCollector.hpp"
 #include "ndt_core/collection/TopologyAndFlowMonitor.hpp"
+#include "utils/Logger.hpp"
 #include "utils/Utils.hpp"
 
 namespace
@@ -220,9 +254,13 @@ namespace
 constexpr uint32_t kSamplingRate = 256;
 
 /// One flow observed at one hop, with `sampledBytes` sampled bytes and `sampledPackets` sampled
-/// packets banked since the last pass. Both counters are on the ingress side; the production
-/// code sums ingress and egress before differencing, and which side carried the bytes is not
-/// what these tests are about.
+/// packets banked since the last pass, all taken at `samplingRate`. Both counters are on the
+/// ingress side; the production code sums ingress and egress before differencing, and which
+/// side carried the bytes is not what these tests are about.
+///
+/// [Co-developed with claude code -- Adam] The counters are filled as the ingest fills them: each
+/// sample is credited with its frame length x its rate in bytes and its rate in packets, so the
+/// counters hold what the samples stand for on the wire and the rate pass multiplies nothing.
 sflow::FlowInfo
 oneHopFlow(uint64_t sampledBytes, uint64_t sampledPackets, uint32_t samplingRate = kSamplingRate)
 {
@@ -231,9 +269,8 @@ oneHopFlow(uint64_t sampledBytes, uint64_t sampledPackets, uint32_t samplingRate
     hop.agentIP = 0x0A000001;
     hop.interfacePort = 3;
     sflow::FlowStats& stats = info.agentFlowStats[hop];
-    stats.samplingRate = samplingRate;
-    stats.ingressByteCountCurrent = sampledBytes;
-    stats.ingresspacketCountCurrent = sampledPackets;
+    stats.ingressByteCountCurrent = sampledBytes * samplingRate;
+    stats.ingresspacketCountCurrent = sampledPackets * samplingRate;
     return info;
 }
 
@@ -390,7 +427,8 @@ TEST(FlowRateDenominator, ZeroIntervalLeavesTheFlowAlone)
 
     EXPECT_EQ(info.estimatedFlowSendingRatePeriodically, before)
         << "a zero interval must not overwrite a real measurement";
-    EXPECT_EQ(info.agentFlowStats.begin()->second.ingressByteCountPrevious, 1'000u)
+    EXPECT_EQ(info.agentFlowStats.begin()->second.ingressByteCountPrevious,
+              1'000u * kSamplingRate)
         << "and it must not drain the counters either -- those bytes are owed to the next pass";
 }
 
@@ -487,6 +525,394 @@ TEST(FlowRateDenominator, TheFlowDivisorStartsAtASentinelNotZero)
     auto collector = makeRatePassCollector();
     EXPECT_LT(collector->lastFlowRateDivisorSeconds(), 0.0)
         << "'no per-flow rate published yet' must not be readable as a legal divisor";
+}
+
+// ===== each sample is scaled by its own sampling rate, through the real ingest ================
+// [Co-developed with claude code -- Adam]
+//
+// One flow, one link, one interval, samples taken at DIFFERENT rates -- the case the rate of the
+// last sample could not get right. The datagrams are built the way test_FlowKeyFamilies.cpp builds
+// them (Brocade flow samples in the two-record shape the MININET parser reads), with the one
+// addition that the sampling rate is a parameter. Both published figures are read: the periodic
+// one through runFlowRatePass and the `_in_the_last_sec` one through the sliding window.
+
+namespace
+{
+
+constexpr uint32_t kIngestAgentIp = 0xC0A87B0B;   // 192.168.123.11
+constexpr uint32_t kIngestInPort = 3;
+constexpr uint32_t kIngestOutPort = 4;
+
+void
+pushWord(std::vector<char>& out, uint32_t hostOrder)
+{
+    const uint32_t net = htonl(hostOrder);
+    const char* p = reinterpret_cast<const char*>(&net);
+    out.insert(out.end(), p, p + 4);
+}
+
+void
+pushBe16(std::vector<uint8_t>& out, uint16_t value)
+{
+    out.push_back(static_cast<uint8_t>(value >> 8));
+    out.push_back(static_cast<uint8_t>(value & 0xFF));
+}
+
+/// Ethernet + IPv4 + UDP header + `payloadBytes` of zeros: a frame of 42 + payloadBytes bytes of
+/// the one UDP flow 10.0.0.1:5001 -> 10.0.0.4:40997.
+std::vector<uint8_t>
+udpFrame(size_t payloadBytes)
+{
+    std::vector<uint8_t> frame(6, 0x02);   // destination MAC
+    frame.insert(frame.end(), 6, 0x01);    // source MAC
+    pushBe16(frame, 0x0800);
+    frame.push_back(0x45);                 // version 4, ihl 5
+    frame.push_back(0x00);
+    pushBe16(frame, static_cast<uint16_t>(28 + payloadBytes));
+    pushBe16(frame, 1);
+    pushBe16(frame, 0);                    // not a fragment
+    frame.push_back(64);                   // ttl
+    frame.push_back(17);                   // UDP
+    pushBe16(frame, 0);
+    const uint32_t src = ::inet_addr("10.0.0.1");
+    const uint32_t dst = ::inet_addr("10.0.0.4");
+    const uint8_t* srcBytes = reinterpret_cast<const uint8_t*>(&src);
+    const uint8_t* dstBytes = reinterpret_cast<const uint8_t*>(&dst);
+    frame.insert(frame.end(), srcBytes, srcBytes + 4);
+    frame.insert(frame.end(), dstBytes, dstBytes + 4);
+    pushBe16(frame, 5001);
+    pushBe16(frame, 40997);
+    pushBe16(frame, static_cast<uint16_t>(8 + payloadBytes));
+    pushBe16(frame, 0);
+    frame.insert(frame.end(), payloadBytes, 0x00);
+    return frame;
+}
+
+/// One sample as the ingest sees it: a frame of `frameLength` bytes (at least 42), sampled at
+/// 1 in `rate`, taken on the ingress side or, with `ingressSide` false, on the egress side only.
+/// Every sample names all three fields.
+struct IngestSample
+{
+    uint32_t frameLength;
+    uint32_t rate;
+    bool ingressSide;
+};
+
+/// A one-sample Brocade datagram, in the layout appendBrocadeSample in test_FlowKeyFamilies.cpp
+/// builds, with the sampling rate taken from the sample.
+std::vector<char>
+datagramOf(const IngestSample& sample)
+{
+    const std::vector<uint8_t> frame = udpFrame(sample.frameLength - 42);
+    const uint32_t ingress = sample.ingressSide ? kIngestInPort : 0;
+    const uint32_t egress = kIngestOutPort;
+    const size_t paddedFrameBytes = ((frame.size() + 3) / 4) * 4;
+    const auto rawRecordBytes = static_cast<uint32_t>(16 + paddedFrameBytes);
+    const uint32_t bodyBytes = 8 * 4 + (2 + 4) * 4 + 2 * 4 + rawRecordBytes;
+
+    std::vector<char> out;
+    pushWord(out, 5);   // version
+    pushWord(out, 1);   // address type: IPv4
+    pushWord(out, kIngestAgentIp);
+    pushWord(out, 1);        // sub-agent id
+    pushWord(out, 1);        // datagram sequence
+    pushWord(out, 125000);   // uptime
+    pushWord(out, 1);        // one sample
+
+    pushWord(out, 1);           // sample type: flow_sample
+    pushWord(out, bodyBytes);   // sample length
+    pushWord(out, 1);           // sample sequence
+    pushWord(out, (2u << 24) | ingress);
+    pushWord(out, sample.rate);
+    pushWord(out, sample.rate);   // sample pool
+    pushWord(out, 0);             // dropped
+    pushWord(out, ingress);
+    pushWord(out, egress);
+    pushWord(out, 2);      // flow record count
+    pushWord(out, 1001);   // record[0]: extended_switch
+    pushWord(out, 16);
+    for (int i = 0; i < 4; ++i)
+    {
+        pushWord(out, 0);
+    }
+    pushWord(out, 1);   // record[1]: raw packet header
+    pushWord(out, rawRecordBytes);
+    pushWord(out, 1);   // header protocol: Ethernet
+    pushWord(out, static_cast<uint32_t>(frame.size()));
+    pushWord(out, 0);   // stripped
+    pushWord(out, static_cast<uint32_t>(frame.size()));
+    for (size_t i = 0; i < frame.size(); i += 4)
+    {
+        uint32_t word = 0;
+        for (size_t b = 0; b < 4; ++b)
+        {
+            word = (word << 8) | ((i + b < frame.size()) ? frame[i + b] : uint8_t(0));
+        }
+        pushWord(out, word);
+    }
+    return out;
+}
+
+/// What a sample list stands for on the wire, from the definition: each frame times its own rate.
+struct WireTotals
+{
+    uint64_t bytes = 0;
+    uint64_t packets = 0;
+};
+
+WireTotals
+wireTotalsOf(const std::vector<IngestSample>& samples)
+{
+    WireTotals totals;
+    for (const auto& sample : samples)
+    {
+        const uint64_t rate = (sample.rate > 0) ? sample.rate : 1;
+        totals.bytes += uint64_t(sample.frameLength) * rate;
+        totals.packets += rate;
+    }
+    return totals;
+}
+
+std::string
+switchNode(uint64_t dpid)
+{
+    return R"({
+      "vertex_type": 0,
+      "mac": 0,
+      "ip": ["192.168.123.)" + std::to_string(10 + dpid) + R"("],
+      "dpid": )" + std::to_string(dpid) + R"(,
+      "device_name": "s)" + std::to_string(dpid) + R"(",
+      "nickname": "",
+      "brand_name": "BMv2",
+      "bridge_name": "s)" + std::to_string(dpid) + R"(",
+      "device_layer": 1,
+      "ecmp_groups": []
+    })";
+}
+
+/// Exposes the protected loader, which is the production writer of the switch-kind index.
+class LoadableMonitor : public TopologyAndFlowMonitor
+{
+  public:
+    LoadableMonitor(std::shared_ptr<Graph> g,
+                    std::shared_ptr<std::shared_mutex> m,
+                    std::shared_ptr<EventBus> bus)
+        : TopologyAndFlowMonitor(std::move(g), std::move(m), std::move(bus), utils::MININET)
+    {
+    }
+
+    using TopologyAndFlowMonitor::loadStaticTopologyFromFile;
+};
+
+class IngestCollector : public sflow::FlowLinkUsageCollector
+{
+  public:
+    IngestCollector(std::shared_ptr<TopologyAndFlowMonitor> monitor,
+                    std::shared_ptr<EventBus> bus,
+                    std::shared_ptr<ndtClassifier::Classifier> classifier)
+        : sflow::FlowLinkUsageCollector(std::move(monitor),
+                                        nullptr,
+                                        std::move(bus),
+                                        utils::DeploymentMode::MININET,
+                                        std::move(classifier))
+    {
+    }
+
+    using sflow::FlowLinkUsageCollector::calAvgFlowSendingRatesImmediately;
+    using sflow::FlowLinkUsageCollector::handlePacket;
+    using sflow::FlowLinkUsageCollector::runFlowRatePass;
+};
+
+/// A collector over an all-bmv2 one-switch topology, so lookupOfport is the identity and a
+/// sample's ports survive into the flow's per-agent key (with the ports mapped to 0 there is no
+/// ingress side left to credit). The topology file is a temporary one.
+class IngestRig
+{
+  public:
+    IngestRig()
+    {
+        static const bool loggerReady = []
+        {
+            LogConfig cfg;
+            cfg.level = spdlog::level::off;
+            Logger::init(cfg);
+            return true;
+        }();
+        (void)loggerReady;
+
+        const auto topoPath = std::filesystem::temp_directory_path() /
+                              ("ndt_rate_ingest_" + std::to_string(::getpid()) + ".json");
+        {
+            std::ofstream ofs(topoPath);
+            ofs << "{\n  \"nodes\": [\n" << switchNode(1) << "\n  ],\n  \"edges\": []\n}\n";
+        }
+        auto graph = std::make_shared<Graph>();
+        auto bus = std::make_shared<EventBus>();
+        auto monitor = std::make_shared<LoadableMonitor>(
+            graph, std::make_shared<std::shared_mutex>(), bus);
+        monitor->loadStaticTopologyFromFile(topoPath.string());
+        std::error_code ec;
+        std::filesystem::remove(topoPath, ec);
+        collector = std::make_unique<IngestCollector>(
+            monitor, bus, std::make_shared<ndtClassifier::Classifier>());
+    }
+
+    void feed(const IngestSample& sample)
+    {
+        std::vector<char> datagram = datagramOf(sample);
+        collector->handlePacket(datagram.data(), datagram.size());
+    }
+
+    void feedAll(const std::vector<IngestSample>& samples)
+    {
+        for (const auto& sample : samples)
+        {
+            feed(sample);
+        }
+    }
+
+    /// The one flow the datagrams carry.
+    sflow::FlowInfo theFlow() const
+    {
+        const auto table = collector->getFlowInfoTable();
+        EXPECT_EQ(table.size(), 1u);
+        return table.empty() ? sflow::FlowInfo{} : table.begin()->second;
+    }
+
+    /// Both figures a flow publishes, after one pass of each rate loop, against the wire totals.
+    /// All samples are on one side. The flow's hop is keyed by the port of that side, which is
+    /// what shows which branch of the ingest took them: the ingress side is keyed by the input
+    /// port and credits the ingress counters, the egress-only side by the output port and the
+    /// egress counters.
+    void expectBothFigures(const std::vector<IngestSample>& samples)
+    {
+        ASSERT_FALSE(samples.empty());
+        const bool ingress = samples.front().ingressSide;
+        const WireTotals wire = wireTotalsOf(samples);
+        feedAll(samples);
+
+        const sflow::FlowInfo banked = theFlow();
+        ASSERT_EQ(banked.agentFlowStats.size(), 1u);
+        const auto& [hopKey, hopStats] = *banked.agentFlowStats.begin();
+        EXPECT_EQ(hopKey.interfacePort, ingress ? kIngestInPort : kIngestOutPort)
+            << "the flow's hop is keyed by the port of the side the samples were taken on";
+        EXPECT_EQ(ingress ? hopStats.ingressByteCountCurrent : hopStats.egressByteCountCurrent,
+                  wire.bytes);
+        EXPECT_EQ(ingress ? hopStats.ingresspacketCountCurrent : hopStats.egresspacketCountCurrent,
+                  wire.packets);
+        EXPECT_EQ(ingress ? hopStats.egressByteCountCurrent : hopStats.ingressByteCountCurrent, 0u)
+            << "nothing may be banked on the other side";
+
+        // `_in_the_last_sec`: the sliding window, summed over the one hop (no division).
+        collector->calAvgFlowSendingRatesImmediately();
+        const sflow::FlowInfo immediate = theFlow();
+        EXPECT_EQ(immediate.estimatedFlowSendingRateImmediately, wire.bytes * 8)
+            << "the window must hold each sample's frame length times that sample's own rate";
+        EXPECT_EQ(immediate.estimatedPacketSendingRateImmediately, wire.packets)
+            << "the window must hold each sample's own rate as its packets";
+
+        // The periodic figure: the same wire totals over the interval the pass measured.
+        collector->runFlowRatePass();
+        const double interval = collector->lastFlowRateDivisorSeconds();
+        ASSERT_GT(interval, 0.0);
+        const sflow::FlowInfo periodic = theFlow();
+        EXPECT_EQ(periodic.estimatedFlowSendingRatePeriodically,
+                  static_cast<uint64_t>(static_cast<double>(wire.bytes) * 8.0 / interval))
+            << "bit rate over " << interval << " s";
+        EXPECT_EQ(periodic.estimatedPacketSendingRatePeriodically,
+                  static_cast<uint64_t>(static_cast<double>(wire.packets) / interval))
+            << "packet rate over " << interval << " s";
+    }
+
+    std::unique_ptr<IngestCollector> collector;
+};
+
+}   // namespace
+
+TEST(FlowRateDenominator, FlowIngestScalesEachSampleByItsOwnRateLowThenHigh)
+{
+    // LOAD-BEARING. One link reports the flow once at rate 1 and then once at rate 256. The rate
+    // of the last sample times everything banked read this as 300 B x 256 = 76 800 B and
+    // 2 x 256 = 512 packets; the wire carried 100 + 200 x 256 = 51 300 B and 1 + 256 = 257
+    // packets. The second sample takes the existing-flow branch of the ingest.
+    IngestRig rig;
+    rig.expectBothFigures({{100, 1, true}, {200, 256, true}});
+}
+
+TEST(FlowRateDenominator, FlowIngestScalesEachSampleByItsOwnRateHighThenLow)
+{
+    // The other order, which the first test cannot stand in for: the rate of the last sample is
+    // now 1, so the old figure was 300 B x 1 = 300 B, 2 packets -- 171 times too small. The
+    // first sample, at rate 256, takes the new-flow branch of the ingest.
+    IngestRig rig;
+    rig.expectBothFigures({{200, 256, true}, {100, 1, true}});
+}
+
+TEST(FlowRateDenominator, FlowIngestAtOneConstantRateIsWhatItWasBefore)
+{
+    // One rate throughout: every figure is frame lengths x 8 x 256 and packets x 256, the same
+    // as when the rate loop multiplied. Passes before the change and after it; it is here so
+    // that the change cannot move a constant-rate flow.
+    IngestRig rig;
+    rig.expectBothFigures({{100, 256, true}, {150, 256, true}, {200, 256, true}});
+}
+
+TEST(FlowRateDenominator, FlowIngestCountsARateOfZeroAsOne)
+{
+    // A datagram whose sampling rate field is 0 is worth one frame each, as it was.
+    IngestRig rig;
+    rig.expectBothFigures({{100, 0, true}, {200, 0, true}});
+}
+
+TEST(FlowRateDenominator, FlowIngestScalesAnEgressOnlySampleToo)
+{
+    // The egress-only shape (no input port) banks into the egress counters; the same scaling
+    // has to hold there. The first sample, at 256, is the new-flow branch; the second, at 1,
+    // and the third, at 256 again, are the existing-flow branch -- and only the third can
+    // tell a scaled credit from an unscaled one there, because at rate 1 the two are equal.
+    IngestRig rig;
+    rig.expectBothFigures({{200, 256, false}, {100, 1, false}, {300, 256, false}});
+}
+
+TEST(FlowRateDenominator, FlowIngestKeepsAProductOfTwoToThe32AndMore)
+{
+    // 1500 bytes at 1 in 4 000 000 stand for 6e9 bytes per sample, past what 32 bits hold. The
+    // second sample takes the existing-flow branch, so the counter itself is past 2^33 as well.
+    IngestRig rig;
+    rig.expectBothFigures({{1500, 4'000'000, true}, {1500, 4'000'000, true}});
+}
+
+TEST(FlowRateDenominator, TheWindowExpiresBytesAndPacketsTogether)
+{
+    // The sliding window keeps the scaled bytes and the scaled packets of each sample and drops
+    // both when the sample expires. Header only: one sample is stamped 5 s ago, so the push that
+    // adds it also expires it.
+    const int64_t now = utils::getCurrentTimeMillisSteadyClock();
+    sflow::AutoRefreshQueue window;
+    window.push({100 * 256, 256, now - 5'000});
+    window.push({200 * 256, 256, now});
+    EXPECT_EQ(window.size(), 1u);
+    const sflow::WindowSums sums = window.sums();
+    EXPECT_EQ(sums.scaledBytes, 200u * 256) << "the expired sample's bytes must leave the sum";
+    EXPECT_EQ(sums.scaledPackets, 256u) << "and its packets must leave the packet sum";
+}
+
+TEST(FlowRateDenominator, TheWindowEdgeSampleIsInBothSumsOrNeither)
+{
+    // A sample exactly one window old is still in (the window drops what is MORE than its
+    // interval old), and one millisecond later it is gone -- from both sums at once. Read at one
+    // instant through the seam sumsAt(), because with the real clock the edge cannot be hit.
+    const int64_t stamp = utils::getCurrentTimeMillisSteadyClock();
+    sflow::AutoRefreshQueue window;
+    window.push({100 * 256, 256, stamp});
+
+    const sflow::WindowSums atTheEdge = window.sumsAt(stamp + TIME_UNIT_INTERVAL);
+    EXPECT_EQ(atTheEdge.scaledBytes, 100u * 256);
+    EXPECT_EQ(atTheEdge.scaledPackets, 256u);
+
+    const sflow::WindowSums pastIt = window.sumsAt(stamp + TIME_UNIT_INTERVAL + 1);
+    EXPECT_EQ(pastIt.scaledBytes, 0u);
+    EXPECT_EQ(pastIt.scaledPackets, 0u);
 }
 
 }   // namespace
