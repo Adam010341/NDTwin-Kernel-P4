@@ -351,8 +351,8 @@ only around 5 pps. `get_num_of_flows_passing_a_switch` was the narrowest: 21 of 
 22 pps.
 
 With link telemetry this applies to a flow only until its first sample, and to the flows it does not
-follow: a followed flow stays in the default view while it sends (`doc/2026-01-02_ndt_api.md`, section 4,
-`path`).
+follow: a followed flow stays in the default view while it sends about one packet a second or more
+(`doc/2026-01-02_ndt_api.md`, section 4, `path`).
 
 LIVE-RESULT-HERE
 

@@ -707,20 +707,55 @@ class RefusalTest(WatchFixture):
         self.sample(10.0)
         self.assertEqual(self.tc.verbs(), ["add", "del"])
         self.assertEqual(self.watch.counters.watch_refused, 1)
-        self.assertEqual(self.watch.refusals_in_a_row, 2, "the add and its take-back")
-        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertEqual(self.watch.failures, [10.0, 10.0], "the add and its take-back")
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
         self.assertNotIn(1, self.watch.free)
 
     def test_a_hung_tc_stops_the_watcher_after_three_runs(self):
+        # The add and its take-back time out at 10.0 (2 s of debt, paid back by second 24); the
+        # next new flow's add is the third failure within 60 s.
         self.tc.timeout = True
         self.sample(10.0)
         self.sample(11.0, frame=ipv4_frame(sport=2))
+        self.assertEqual(len(self.tc.batches), 2, "the debt holds the next run back")
+        self.sample(30.0, frame=ipv4_frame(sport=3))
         self.assertTrue(self.watch.stopped)
         self.assertEqual(len(self.tc.batches), 3)
         self.assertIn("tc did not finish within 1 s", self.said[0])
-        self.sample(12.0, frame=ipv4_frame(sport=3))
-        self.watch.tick(13.0)
+        self.assertIn("3 tc runs within 60 s did not fully work", self.said[0])
+        self.sample(50.0, frame=ipv4_frame(sport=4))
+        self.watch.tick(51.0)
         self.assertEqual(len(self.tc.batches), 3)
+
+    def test_three_failures_far_apart_with_clean_deletes_between_never_stop_it(self):
+        # One refused add every 70 s, each followed by idle deletes that find nothing left.
+        for n in range(5):
+            t = 10.0 + 70 * n
+            self.tc.refuse = lambda line: True
+            self.sample(t, frame=ipv4_frame(sport=100 + n))
+            self.tc.refuse = None
+            self.sample(t + 1, frame=ipv4_frame(sport=200 + n))      # works: OK
+            self.tc.no_clsact = set()
+            self.watch.tick(t + 30)                                 # its idle delete
+        self.assertFalse(self.watch.stopped)
+        self.assertEqual(self.watch.counters.watch_refused, 5)
+
+    def test_three_failures_far_apart_without_an_ok_between_never_stop_it(self):
+        self.tc.refuse = lambda line: True
+        for n in range(4):
+            self.sample(10.0 + 61 * n, frame=ipv4_frame(sport=100 + n))
+        self.assertFalse(self.watch.stopped)
+        self.assertEqual(len(self.watch.failures), 1)
+
+    def test_a_replace_that_times_out_takes_the_rule_off_and_sets_the_handle_aside(self):
+        self.sample(10.5)
+        for t in (11.5, 12.5, 13.5):
+            self.sample(t, rate=160)
+        self.tc.timeout = True
+        self.watch.tick(14.0)
+        self.assertEqual(self.tc.verbs(), ["add", "replace", "del"])
+        self.assertFalse(self.flow().watched)
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
 
     def test_one_interface_that_always_refuses_stops_the_watcher_after_three_flows(self):
         # Every add is refused in part and taken back; without counting partial refusals this
@@ -772,8 +807,8 @@ class TheHandleIsReusedOnlyWhenNothingIsLeftTest(WatchFixture):
     manifest = dict(MANIFEST, flow_watch=2)
 
     def watch_udp_then_let_it_go_idle(self, delete_times_out):
-        """UDP gets handle 1 at 10.0; at 25.0 it is idle and its delete runs (a timed-out run
-        spends the rest of second 25, so the tests go on in second 26)."""
+        """UDP gets handle 1 at 10.0; at 25.0 it is idle and its delete runs. A run that timed out
+        costs 1 s, which the budget pays back by second 32: the tests go on from 33."""
         self.sample(10.0)
         self.tc.timeout = delete_times_out
         self.watch.tick(25.0)
@@ -788,35 +823,62 @@ class TheHandleIsReusedOnlyWhenNothingIsLeftTest(WatchFixture):
 
     def test_a_delete_that_timed_out_keeps_the_handle_from_the_other_preference(self):
         self.watch_udp_then_let_it_go_idle(delete_times_out=True)
-        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
         self.assertEqual(self.tc.handles(27), [1], "the stale rule is still in tc")
         ping = ipv4_frame(protocol=1, sport=0x0800, dport=0)
-        self.sample(26.0, frame=ping)
+        self.sample(33.0, frame=ping)
         self.assertEqual(self.watch.flows[fw.watchable(ping)].slot, 2)
         self.assertEqual(self.tc.handles(28), [2])
 
-    def test_the_old_flow_coming_back_waits_for_the_retry_and_is_then_not_refused(self):
+    def test_the_old_flow_coming_back_takes_its_own_handle_back_with_replace(self):
+        # The review's trace: without this the flow took handle 2, tc answered `File exists` on
+        # every line (its old rule was still under handle 1), and three of those stopped it.
         self.watch_udp_then_let_it_go_idle(delete_times_out=True)
         ping = ipv4_frame(protocol=1, sport=0x0800, dport=0)
-        self.sample(26.0, frame=ping)                       # takes handle 2
-        self.sample(26.1)                                   # the UDP flow again: no place
-        self.assertEqual(self.watch.counters.watch_full, 1)
-        self.assertNotIn(UDP, self.watch.flows)
-        self.watch.tick(27.0)                               # the retry
-        self.assertEqual(self.watch.set_aside, {})
-        self.assertEqual(self.tc.handles(27), [])
-        self.sample(27.1)
+        self.sample(33.0, frame=ping)                       # takes handle 2
+        self.sample(33.1)                                   # the UDP flow again
+        self.assertEqual(self.tc.verbs()[-1], "replace")
         self.assertEqual(self.watch.flows[UDP].slot, 1)
+        self.assertEqual(self.watch.set_aside, {})
+        self.assertEqual(self.tc.handles(27), [1])
+        self.assertEqual(self.watch.counters.watch_full, 0, "it needed no free place")
         self.assertEqual(self.watch.counters.watch_refused, 1, "only the delete that timed out")
+
+    def test_with_every_place_free_it_still_takes_its_own_handle(self):
+        self.manifest = MANIFEST
+        self.setUp()
+        self.watch_udp_then_let_it_go_idle(delete_times_out=True)
+        self.sample(33.0)
+        self.sample(33.1)
+        self.assertEqual(self.tc.verbs()[-1], "replace")
+        self.assertEqual(self.watch.flows[UDP].slot, 1)
+        self.assertNotIn("add", self.tc.verbs()[2:])
+
+    def test_a_replace_on_its_own_handle_that_fails_leaves_it_set_aside(self):
+        self.watch_udp_then_let_it_go_idle(delete_times_out=True)
+        self.tc.refuse = lambda line: line.startswith("filter replace dev s2-eth1")
+        self.sample(33.0)
+        self.assertEqual(self.tc.verbs()[-1], "replace")
+        self.assertNotIn(UDP, self.watch.flows)
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
+
+    def test_a_victim_whose_delete_left_something_keeps_its_handle_and_turns_the_new_flow_away(self):
+        self.sample(10.0)                                   # handle 1
+        self.sample(10.1, frame=ipv4_frame(sport=8))        # handle 2
+        self.tc.timeout = True
+        self.sample(14.0, frame=ipv4_frame(sport=9))        # takes the place of the UDP flow
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
+        self.assertNotIn(fw.watchable(ipv4_frame(sport=9)), self.watch.flows)
+        self.assertEqual(self.watch.counters.watch_full, 1)
 
     def test_a_delete_refused_for_a_real_reason_is_set_aside_and_tried_again(self):
         self.sample(10.0)
         self.tc.refuse = lambda line: line.startswith("filter del dev s2-eth1")
         self.watch.tick(25.0)
-        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
         self.assertEqual(self.watch.counters.watch_refused, 1)
         self.watch.tick(26.0)
-        self.assertEqual(self.watch.set_aside, {1: 27}, "still refused, still set aside")
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)}, "still refused, still set aside")
         self.tc.refuse = None
         self.watch.tick(27.0)
         self.assertEqual(self.watch.set_aside, {})
@@ -832,19 +894,19 @@ class TheHandleIsReusedOnlyWhenNothingIsLeftTest(WatchFixture):
 
     def test_set_aside_handles_shrink_the_places(self):
         self.watch_udp_then_let_it_go_idle(delete_times_out=True)
-        self.sample(26.0, frame=ipv4_frame(sport=8))        # handle 2
-        self.sample(26.1, frame=ipv4_frame(sport=9))
+        self.sample(33.0, frame=ipv4_frame(sport=8))        # handle 2
+        self.sample(33.1, frame=ipv4_frame(sport=9))
         self.assertEqual(self.watch.counters.watch_full, 1)
         self.assertEqual(self.watch.watched_count(), 1)
 
     def test_the_retry_waits_for_the_budget(self):
         self.watch_udp_then_let_it_go_idle(delete_times_out=True)
-        self.watch.spent = fw.BUDGET_S
-        self.watch.budget_second = 26
         runs = len(self.tc.batches)
         self.watch.tick(26.5)
-        self.assertEqual(len(self.tc.batches), runs)
-        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertEqual(len(self.tc.batches), runs, "the timed-out run is not paid back yet")
+        self.assertEqual(self.watch.set_aside, {1: (27, UDP)})
+        self.watch.tick(32.0)
+        self.assertEqual(self.watch.set_aside, {})
 
 
 class TheRealTcLinesClassifyTest(unittest.TestCase):
@@ -912,12 +974,40 @@ class BudgetTest(WatchFixture):
         self.assertLess(self.watch.spent, fw.BUDGET_S, "removals and changes still have time")
 
     def test_a_slow_tc_holds_itself_back(self):
+        # A run of 0.4 s is paid back in three seconds.
         self.tc.cost = 0.4
         for n in range(10):
             self.sample(10.0 + n * 0.01, frame=ipv4_frame(sport=n))
         self.assertEqual(len(self.tc.batches), 1)
-        self.sample(11.0, frame=ipv4_frame(sport=99))
+        self.sample(11.0, frame=ipv4_frame(sport=97))
+        self.sample(12.0, frame=ipv4_frame(sport=98))
+        self.assertEqual(len(self.tc.batches), 1)
+        self.sample(13.0, frame=ipv4_frame(sport=99))
         self.assertEqual(len(self.tc.batches), 2)
+
+    def test_a_slow_but_working_tc_takes_no_more_than_its_share_over_a_minute(self):
+        # 0.9 s a run, new flows all the time: about BUDGET_S of each second, not 90 %.
+        self.tc.cost = 0.9
+        for n in range(600):
+            now = 10.0 + n * 0.1
+            self.sample(now, frame=ipv4_frame(sport=n))
+            self.watch.tick(now)
+        self.assertLessEqual(self.clock.t / 60.0, fw.BUDGET_S + 0.9 / 60.0)
+        self.assertGreaterEqual(len(self.tc.batches), 9)
+
+    def test_upkeep_gets_its_turn_while_new_flows_keep_coming(self):
+        # A large flow's removal (upkeep) waits behind nothing: when the debt is paid it comes
+        # below the upkeep limit a second before new flows may run again.
+        self.sample(10.5)
+        for t in (11.5, 12.5, 13.5):
+            self.sample(t, rate=5000)
+        self.tc.cost = 0.3
+        for n in range(200):
+            now = 13.6 + n * 0.02
+            self.sample(now, frame=ipv4_frame(sport=n))
+            self.watch.tick(now)
+        self.assertFalse(self.flow().watched, "the large flow lost its rule")
+        self.assertIn("del", self.tc.verbs())
 
     def test_take_backs_are_charged_too(self):
         self.tc.refuse = lambda line: line.startswith("filter add") and "s1-eth1 " in line
@@ -990,6 +1080,149 @@ class TheRateTest(WatchFixture):
             for i in range(4):
                 self.sample(second + 0.1 + i / 4.0, rate=240)
         self.assertEqual(self.watch.rate(self.flow(), 14.0), 1000)
+
+
+# =============================================================================================
+# the state machine, walked at random against a tc that fails at random
+# =============================================================================================
+
+class ModelTc(FakeTc):
+    """FakeTc that, while `faulty`, at random refuses some lines, refuses all, does part of the
+    work and then runs out of time, does all of it and then runs out of time, or is slow. Every
+    `File exists` / `Filter already exists` it answers on its own is recorded: those mean a key
+    or a handle was written twice (I4)."""
+
+    DUPLICATE = ("RTNETLINK answers: File exists", "Error: Filter already exists.")
+
+    def __init__(self, rng, clock):
+        super().__init__(clock=clock)
+        self.rng = rng
+        self.faulty = True
+        self.duplicates = []
+
+    def __call__(self, argv, **kwargs):
+        lines = kwargs["input"].splitlines()
+        self.batches.append(lines)
+        rng, mode = self.rng, "ok"
+        if self.faulty:
+            r = rng.random()
+            mode = ("some" if r < 0.06 else "all" if r < 0.09 else "part-late" if r < 0.13
+                    else "all-late" if r < 0.16 else "slow" if r < 0.21 else "ok")
+        done = rng.randrange(len(lines)) if mode == "part-late" else len(lines)
+        out, failed = [], False
+        for number, line in enumerate(lines[:done], 1):
+            if mode == "all" or (mode == "some" and rng.random() < 0.3):
+                said = ["Error: Operation not permitted.", KERNEL]
+            else:
+                said = self._answer(line)
+                if said and said[0] in self.DUPLICATE:
+                    self.duplicates.append(line)
+            if said:
+                failed = True
+                out += said + ["Command failed -:%d" % number]
+        if mode in ("part-late", "all-late"):
+            self.clock.t += kwargs["timeout"]
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        self.clock.t += 0.4 if mode == "slow" else 0.002 + rng.random() * 0.004
+        return Completed(1 if failed else 0, "".join(x + "\n" for x in out))
+
+
+def aside_pref(value):
+    return value[0] if isinstance(value, tuple) else value
+
+
+def check_invariants(watch, tc, started, now):
+    """I1-I4 and I6 of flow_watch's docstring, against the watcher and the fake tc's rules."""
+    everything = set(range(1, watch.capacity + 1))
+    free, aside = list(watch.free), set(watch.set_aside)
+    held = {f.slot: f for f in watch.flows.values() if f.watched}
+    assert len(free) == len(set(free)), "I1: a handle twice on the free list"
+    assert not (set(free) & aside) and not (set(free) & set(held)) and not (aside & set(held)), \
+        "I1: a handle in two places"
+    assert set(free) | aside | set(held) == everything, "I1: a handle lost"
+    handles_of = {}
+    for at in tc.rules.values():
+        for pref, rules in at.items():
+            for handle, match in rules.items():
+                handles_of.setdefault(match, set()).add((pref, handle))
+                owner = held.get(handle)
+                if owner is not None and owner.pref == pref:
+                    assert fw._match(owner.key) == match, "I3: a held handle carries another key"
+                    continue
+                assert handle in watch.set_aside and aside_pref(watch.set_aside[handle]) == pref, \
+                    "I3: a rule under a handle neither held nor set aside (%d, %d)" % (pref, handle)
+    for match, where in handles_of.items():
+        assert len(where) <= 1, "I2: one key under handles %s" % sorted(where)
+    assert not tc.duplicates, "I4: tc answered %r" % tc.duplicates[0]
+    assert tc.clock.t <= fw.BUDGET_S * (int(now) - int(started) + 1) + 2 * fw.TC_TIMEOUT_S + 0.5, \
+        "I6: %.2f s of tc in %.0f s" % (tc.clock.t, now - started)
+
+
+class TheStateMachineHoldsItsInvariantsTest(unittest.TestCase):
+    """Random walks over fixed seeds: flows of random rates start, stop, come back, grow and
+    shrink; tc fails at random; the invariants are checked after every step, and once tc works
+    again every handle set aside must come back within a bounded number of ticks (I5)."""
+
+    STEPS, RECOVERY_TICKS = 200, 40
+
+    def walk(self, seed, capacity):
+        import random
+        rng = random.Random(seed)
+        clock = Clock()
+        tc = ModelTc(rng, clock)
+        watch = fw.Watch.from_manifest(dict(MANIFEST, flow_watch=capacity), run=tc, clock=clock)
+        frames = [ipv4_frame(sport=1000 + i) for i in range(6)]
+        frames += [ipv4_frame(protocol=1, sport=0x0800, dport=0),
+                   ipv4_frame(protocol=6, sport=40000, dport=5201)]
+        weight = {i: rng.choice((1, 4, 64, 256, 2000)) for i in range(len(frames))}
+        sending = set(range(len(frames)))
+        points = (ENTRY, EXIT, (2, 1, True), (3, 1, True))
+        started = now = 10.0
+        for step in range(self.STEPS):
+            now += rng.choice((0.05, 0.2, 0.5, 1.0, 1.0, 3.0, 16.0))
+            r = rng.random()
+            if r < 0.05:
+                sending ^= {rng.randrange(len(frames))}
+            elif r < 0.10:
+                weight[rng.randrange(len(frames))] = rng.choice((1, 4, 64, 256, 2000))
+            elif r < 0.75 and sending:
+                i = rng.choice(sorted(sending))
+                for _ in range(rng.randrange(1, 4)):
+                    watch.on_sample(frames[i], *rng.choice(points), weight[i], now)
+            else:
+                watch.tick(now)
+            check_invariants(watch, tc, started, now)
+        tc.faulty = False
+        for k in range(self.RECOVERY_TICKS):
+            now += 1.0
+            watch.tick(now)
+            check_invariants(watch, tc, started, now)
+        if not watch.stopped:
+            assert not watch.set_aside, "I5: set aside after %d ticks: %s" % (
+                self.RECOVERY_TICKS, watch.set_aside)
+            assert len(watch.free) == watch.capacity, "I5: places not all back"
+        return watch
+
+    def run_walks(self, capacity, keep_going, walks):
+        from unittest import mock
+        stopped = 0
+        with mock.patch.object(fw, "REFUSALS_TO_STOP", 10 ** 6 if keep_going else fw.REFUSALS_TO_STOP):
+            for seed in range(walks):
+                try:
+                    stopped += self.walk(seed, capacity).stopped
+                except AssertionError as exc:
+                    self.fail("seed %d (capacity %d, keep_going %s): %s"
+                              % (seed, capacity, keep_going, exc))
+        return stopped
+
+    def test_with_few_places_and_tc_never_given_up(self):
+        self.run_walks(capacity=3, keep_going=True, walks=200)
+
+    def test_with_many_places_and_tc_never_given_up(self):
+        self.run_walks(capacity=64, keep_going=True, walks=100)
+
+    def test_with_the_real_stop_rule(self):
+        self.run_walks(capacity=3, keep_going=False, walks=200)
 
 
 # =============================================================================================

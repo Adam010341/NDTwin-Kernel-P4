@@ -137,14 +137,14 @@ report "M-FW2: a flow silent exactly three seconds keeps its place" "$m" \
        "test_the_sixty_fifth_takes_the_place_of_the_flow_silent_three_seconds"
 
 m=$(mutant m_fw3 "$WATCH" \
-    '            if flow.watched and pps >= self.large_pps:' \
-    '            if flow.watched and pps > self.large_pps:  # MUTANT')
+    '            if idle or (flow.watched and pps is not None and pps >= self.large_pps):' \
+    '            if idle or (flow.watched and pps is not None and pps > self.large_pps):  # MUTANT')
 report "M-FW3: a flow at exactly the large rate keeps its rule" "$m" \
        "test_large_loses_its_rule"
 
 m=$(mutant m_fw4 "$WATCH" \
-    '            elif not flow.watched and pps < self.small_pps:' \
-    '            elif not flow.watched and pps <= self.small_pps:  # MUTANT')
+    '            elif not flow.watched and pps < self.small_pps and flow.seen.get(int(now) - 1):' \
+    '            elif not flow.watched and pps <= self.small_pps and flow.seen.get(int(now) - 1):  # MUTANT')
 report "M-FW4: a flow at exactly the small rate gets its rule back" "$m" \
        "test_at_small_it_stays_without_one"
 
@@ -161,8 +161,8 @@ report "M-FW6: a decision is taken before three whole seconds in the state" "$m"
        "test_no_decision_before_three_whole_seconds_in_the_state"
 
 m=$(mutant m_fw7 "$WATCH" \
-    '            if now - flow.last >= IDLE_S:' \
-    '            if now - flow.last > IDLE_S:  # MUTANT')
+    '            idle = now - flow.last >= IDLE_S' \
+    '            idle = now - flow.last > IDLE_S  # MUTANT')
 report "M-FW7: a flow silent exactly fifteen seconds keeps its rule" "$m" \
        "test_fifteen_seconds_silent_removes_the_rule_and_forgets_the_flow"
 
@@ -173,7 +173,7 @@ report "M-FW8: new flows leave nothing for removals and changes" "$m" \
        "test_new_flows_leave_the_rest_of_the_second_for_upkeep"
 
 m=$(mutant m_fw9 "$WATCH" \
-    '            if self.refusals_in_a_row >= REFUSALS_TO_STOP:' \
+    '            if len(self.failures) >= REFUSALS_TO_STOP:' \
     '            if False:  # MUTANT: a tc that refuses everything is asked for ever')
 report "M-FW9: three total refusals in a row do not stop the watch" "$m" \
        "test_three_writes_refused_in_full_in_a_row_stop_the_watch_and_say_so_once"
@@ -213,8 +213,8 @@ report "M-FW14: every is not changed when the rate has exactly doubled" "$m" \
 # --- the take-back, the late sample, the rate --------------------------------------------------
 
 m=$(mutant m_fw15 "$WATCH" \
-    '        clean = outcome == REFUSED or self._delete(flow.pref, slot)' \
-    '        clean = True  # MUTANT: what tc did add stays, and its handle is reused')
+    '            clean = outcome in (REFUSED, STOPPED) or self._delete(flow.pref, handle)' \
+    '            clean = True  # MUTANT: what tc did add stays, and its handle is reused')
 report "M-FW15: a write refused in part is not taken back" "$m" \
        "test_a_write_refused_in_part_is_taken_back_and_counted"
 
@@ -295,19 +295,19 @@ report "M-FW25: an error in the watcher stops the samples" "$m" \
 
 m=$(mutant m_fw28 "$WATCH" \
     '        if clean:
-            self.free.append(slot)
+            self.free.append(handle)
         else:
-            self.set_aside[slot] = pref' \
-    '        self.free.append(slot)  # MUTANT: freed whatever the delete left behind')
+            self.set_aside[handle] = (pref, key)' \
+    '        self.free.append(handle)  # MUTANT: freed whatever the delete left behind')
 report "M-FW28: a handle is reused after a delete that may have left its rule" "$m" \
        "test_a_delete_that_timed_out_keeps_the_handle_from_the_other_preference"
 
 m=$(mutant m_fw29 "$WATCH" \
-    '        self._roll(now)
+    '        self.upkeep_waiting = False
         self._retry_set_aside()' \
-    '        self._roll(now)  # MUTANT: a handle set aside is never tried again')
+    '        self.upkeep_waiting = False  # MUTANT: a handle set aside is never tried again')
 report "M-FW29: a handle set aside is never tried again" "$m" \
-       "test_the_old_flow_coming_back_waits_for_the_retry_and_is_then_not_refused"
+       "test_the_retry_waits_for_the_budget"
 
 m=$(mutant m_fw30 "$WATCH" \
     '        self.spent += max(0.0, self.clock() - started)' \
@@ -330,10 +330,8 @@ report "M-FW32: a stopped watcher still runs tc" "$m" \
        "test_one_interface_that_always_refuses_stops_the_watcher_after_three_flows"
 
 m=$(mutant m_fw33 "$WATCH" \
-    '                if not flow.seen.get(int(now) - 1):
-                    continue' \
-    '                if False:  # MUTANT: an ended flow gets its rule back
-                    continue')
+    '            elif not flow.watched and pps < self.small_pps and flow.seen.get(int(now) - 1):' \
+    '            elif not flow.watched and pps < self.small_pps:  # MUTANT: an ended flow gets its rule back')
 report "M-FW33: a large flow that has ended gets its rule back" "$m" \
        "test_a_large_flow_that_has_ended_gets_no_rule_back"
 
@@ -354,6 +352,46 @@ m=$(mutant m_fw36 "$WATCH" \
     'TC_TIMEOUT_S = 5.0  # MUTANT')
 report "M-FW36: tc gets five seconds a run" "$m" \
        "test_tc_has_a_time_limit_of_about_a_second"
+
+# --- a handle belongs to its key; the budget's debt; the stop window (fix round 2) ----------
+
+m=$(mutant m_fw37 "$WATCH" \
+    '        handle = self._aside_for(flow.key)' \
+    '        handle = None  # MUTANT: a returning flow takes a free handle with add')
+report "M-FW37: a flow with a handle set aside takes a free one with add" "$m" \
+       "test_the_old_flow_coming_back_takes_its_own_handle_back_with_replace"
+
+m=$(mutant m_fw38 "$WATCH" \
+    '        else:
+            self.set_aside[handle] = (pref, key)' \
+    '        else:
+            self.set_aside[handle] = (pref, None)  # MUTANT: the key is not remembered')
+report "M-FW38: a handle set aside does not remember its key" "$m" \
+       "test_with_every_place_free_it_still_takes_its_own_handle"
+
+m=$(mutant m_fw39 "$WATCH" \
+    '                self.spent = max(0.0, self.spent - BUDGET_S * (second - self.budget_second))' \
+    '                self.spent = 0.0  # MUTANT: the debt is forgiven at each new second')
+report "M-FW39: the budget's debt is forgiven at each new second" "$m" \
+       "test_a_slow_but_working_tc_takes_no_more_than_its_share_over_a_minute"
+
+m=$(mutant m_fw40 "$WATCH" \
+    '            self.failures = [t for t in self.failures if self.now - t < STOP_WINDOW_S]' \
+    '            self.failures = list(self.failures)  # MUTANT: no 60 s window')
+report "M-FW40: failures far apart stop the watcher" "$m" \
+       "test_three_failures_far_apart_without_an_ok_between_never_stop_it"
+
+m=$(mutant m_fw41 "$WATCH" \
+    '        if outcome not in (REFUSED, STOPPED):' \
+    '        if outcome == PARTIAL:  # MUTANT: a replace that timed out is left half done')
+report "M-FW41: a replace that timed out is not taken off" "$m" \
+       "test_a_replace_that_times_out_takes_the_rule_off_and_sets_the_handle_aside"
+
+m=$(mutant m_fw42 "$WATCH" \
+    '        if self.upkeep_waiting or not self._may_run(NEW_FLOW_BUDGET_S):' \
+    '        if not self._may_run(NEW_FLOW_BUDGET_S):  # MUTANT: new flows never wait for upkeep')
+report "M-FW42: new flows keep upkeep waiting for ever" "$m" \
+       "test_upkeep_gets_its_turn_while_new_flows_keep_coming"
 
 # --- the manifest key --------------------------------------------------------------------------
 

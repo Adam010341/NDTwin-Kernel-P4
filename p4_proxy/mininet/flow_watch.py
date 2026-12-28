@@ -34,20 +34,33 @@ THE RULES (each a named constant below):
   * At most `capacity` flows (link_telemetry.LINK_FLOW_WATCH). When every place is taken, a new
     flow takes the place of the flow silent longest, if that one has been silent GIVE_WAY_S or
     more; otherwise it is turned away and counted (`watch_full`).
-  * `tc` gets BUDGET_S of wall time in each whole second, every run charged with the time it
-    took: a run starts only while some is left, and a run for a new flow only while less than
-    NEW_FLOW_BUDGET_S has been spent (the rest is kept for removals and changes, which wait for
-    the next second otherwise). A write `tc` refuses in part is taken back at once, charged too.
-    So a fast `tc` follows many new flows at once, a slow one holds itself back, and a port scan
-    of thousands of one-packet flows costs about BUDGET_S a second plus one run and its take-back.
-  * A (preference, handle) is given to another flow only after a delete of it left nothing behind:
-    every line worked or found nothing to delete (NOTHING_THERE). Until then it is set aside and
-    the delete is tried again from `tick`; while handles are set aside there are fewer places.
-  * Any run that did not fully work -- refused in whole or in part, out of time, take-backs
-    included -- counts towards REFUSALS_TO_STOP in a row; a run that fully worked starts the count
-    again, a delete that found nothing left changes nothing. At the limit the watcher says once
-    that it stops (a kernel without packet policing, a hung `tc`, an interface that refuses every
-    rule) and runs nothing more. Rules already placed stay until the network is taken down.
+  * `tc` is paid BUDGET_S of wall time a second and every run is charged with the time it took:
+    a run starts only while the debt (`spent`) is under BUDGET_S, a run for a new flow only while
+    it is under NEW_FLOW_BUDGET_S, and the debt goes down by BUDGET_S for every whole second that
+    passes. A run of 0.9 s therefore holds `tc` back for six seconds, and a fast `tc` follows many
+    new flows at once. A write `tc` refuses in part is taken back at once, charged too. Work `tick`
+    had to leave for want of budget holds new flows back until it has had its turn.
+  * A handle belongs to a flow from the moment its first rule may exist until a delete of it left
+    nothing behind (every line worked or found nothing to delete, NOTHING_THERE); while it does,
+    that flow uses that handle and no other. A handle whose delete may have left something is set
+    aside with its preference and key, and its delete is tried again from `tick`; a key that comes
+    back while it has one writes its rule there with `replace` (which creates what is missing).
+    All of it happens in `_add` and `_let_go`.
+  * A run that did not fully work -- refused in whole or in part, out of time, take-backs
+    included -- is a failure; a run that fully worked clears them, a delete that found nothing
+    left changes nothing. REFUSALS_TO_STOP failures within STOP_WINDOW_S with no OK run between
+    them stop the watcher (a kernel without packet policing, a hung `tc`, an interface that
+    refuses every rule): it says so once and runs nothing more. Rules already placed stay until
+    the network is taken down.
+
+THE INVARIANTS, held by test_flow_watch's random walks against a `tc` that fails at random:
+  I1 every handle is in exactly one of: free, set aside, held by a watched flow;
+  I2 at any moment a key has rules under at most one handle;
+  I3 every rule in `tc` belongs to a handle that is held or set aside;
+  I4 no run ever adds a key that already has a rule somewhere (`File exists` never happens);
+  I5 once `tc` works again, every handle set aside is free or held after a bounded number of
+     ticks, and all places are back;
+  I6 the time spent in `tc` stays within the budget rule above.
 
 🔴 EVERY VALUE THAT REACHES `tc` IS THIS MODULE'S OWN FORMATTING OF AN INTEGER. This runs as root
 and its rules are built from packet contents. Addresses, ports, ICMP type and code are read with
@@ -91,8 +104,10 @@ NEW_FLOW_BUDGET_S = 0.100
 UNWATCHED_FACTOR = 4
 #: `tc` gets this long per run.
 TC_TIMEOUT_S = 1.0
-#: Runs that did not fully work, in a row, before nothing more is tried.
+#: Runs that did not fully work, with no OK run between them and within STOP_WINDOW_S of each
+#: other, before nothing more is tried.
 REFUSALS_TO_STOP = 3
+STOP_WINDOW_S = 60
 #: What `tc` says when a delete found nothing to delete (iproute2 6.1, Linux 7.0): the rule, its
 #: preference or the interface's clsact qdisc is not there, or the interface itself is gone.
 NOTHING_THERE = ("Filter with specified priority/protocol not found",
@@ -443,11 +458,13 @@ class Watch:
         self.timeout = timeout
         self.flows = {}
         self.free = list(range(self.capacity, 0, -1))
-        self.set_aside = {}     # handle -> preference: its delete may have left a rule behind
+        self.set_aside = {}     # handle -> (preference, key): a rule of that key may still be there
         self.next_tick = None
+        self.now = None
         self.budget_second = None
-        self.spent = 0.0
-        self.refusals_in_a_row = 0
+        self.spent = 0.0        # tc time not yet paid back; BUDGET_S is paid back every second
+        self.failures = []      # when the runs that did not fully work since the last OK ran
+        self.upkeep_waiting = False
         self.stopped = False
         self.tc_runs = 0
 
@@ -489,17 +506,21 @@ class Watch:
     # --- tc ------------------------------------------------------------------------------------
 
     def _roll(self, now):
+        """The budget pays its debts: BUDGET_S comes off `spent` for every whole second passed."""
+        self.now = now
         second = int(now)
-        if second != self.budget_second:
+        if self.budget_second is None or second > self.budget_second:
+            if self.budget_second is not None:
+                self.spent = max(0.0, self.spent - BUDGET_S * (second - self.budget_second))
             self.budget_second = second
-            self.spent = 0.0
 
     def _may_run(self, limit=BUDGET_S):
         return not self.stopped and self.spent < limit
 
     def _tc(self, lines, deleting=False):
-        """One run of `tc -force -batch -`, charged to this second's budget. Returns its outcome;
-        everything but OK and CLEAN counts towards stopping."""
+        """One run of `tc -force -batch -`, charged to the budget. Returns its outcome; anything
+        but OK and CLEAN is a failure, and REFUSALS_TO_STOP failures within STOP_WINDOW_S with no
+        OK between them stop the watcher."""
         if self.stopped:
             return STOPPED
         self.tc_runs += 1
@@ -516,41 +537,62 @@ class Watch:
             outcome, first = REFUSED, _first_line(str(exc))
         self.spent += max(0.0, self.clock() - started)
         if outcome == OK:
-            self.refusals_in_a_row = 0
+            self.failures = []
         elif outcome != CLEAN:
-            self.refusals_in_a_row += 1
-            if self.refusals_in_a_row >= REFUSALS_TO_STOP:
+            self.failures = [t for t in self.failures if self.now - t < STOP_WINDOW_S]
+            self.failures.append(self.now)
+            if len(self.failures) >= REFUSALS_TO_STOP:
                 self.stopped = True
                 self.log("low-rate flows are not followed any more on this machine: %d tc runs "
-                         "in a row did not fully work (tc said: %s); the rules already placed "
+                         "within %d s did not fully work (tc said: %s); the rules already placed "
                          "stay until the network is taken down"
-                         % (REFUSALS_TO_STOP, first or "nothing"))
+                         % (REFUSALS_TO_STOP, STOP_WINDOW_S, first or "nothing"))
         return outcome
 
-    def _delete(self, pref, slot):
+    def _delete(self, pref, handle):
         """Delete one handle everywhere. True when nothing of it is left behind."""
-        return self._tc(delete_lines(self.interfaces, pref, slot), deleting=True) in (OK, CLEAN)
+        return self._tc(delete_lines(self.interfaces, pref, handle), deleting=True) in (OK, CLEAN)
 
-    def _put_back(self, pref, slot, clean):
-        """A handle goes back to the free list only after a delete that left nothing behind."""
+    # --- handles: the one place where a handle changes hands -----------------------------------
+
+    def _aside_for(self, key):
+        """The handle set aside for `key`, or None."""
+        for handle, (_pref, owner) in self.set_aside.items():
+            if owner == key:
+                return handle
+        return None
+
+    def _let_go(self, key, pref, handle, clean):
+        """A handle `key` no longer uses: free after a delete that left nothing, else set aside
+        for that key (I1, I3)."""
         if clean:
-            self.free.append(slot)
+            self.free.append(handle)
         else:
-            self.set_aside[slot] = pref
+            self.set_aside[handle] = (pref, key)
 
     def _add(self, flow, every, now):
-        slot = self.free.pop()
-        outcome = self._tc(rule_lines("add", self.interfaces, flow.key, slot, every,
-                                      self.group, self.trunc))
+        """Give `flow` a rule. A key that still has a handle set aside writes on that handle with
+        `replace` (which creates what is missing), needs no free handle and gives no place away;
+        only a key without one takes a free handle, with `add` (I2, I4). OK makes the handle the
+        flow's; anything else leaves an own handle set aside, and takes a fresh one back."""
+        handle = self._aside_for(flow.key)
+        own = handle is not None
+        if not own:
+            handle = self.free.pop()
+        outcome = self._tc(rule_lines("replace" if own else "add", self.interfaces, flow.key,
+                                      handle, every, self.group, self.trunc))
         if outcome == OK:
-            flow.slot, flow.every, flow.since = slot, every, now
+            if own:
+                del self.set_aside[handle]
+            flow.slot, flow.every, flow.since = handle, every, now
             self._count("watch_added")
             self._gauge()
             return True
         self._count("watch_refused")
-        # Taken back unless every line was refused (then nothing was added).
-        clean = outcome == REFUSED or self._delete(flow.pref, slot)
-        self._put_back(flow.pref, slot, clean)
+        if not own:
+            # Nothing was added when every line was refused; otherwise take back what was.
+            clean = outcome in (REFUSED, STOPPED) or self._delete(flow.pref, handle)
+            self._let_go(flow.key, flow.pref, handle, clean)
         return False
 
     def _change(self, flow, every, now):
@@ -562,7 +604,7 @@ class Watch:
             self._count("watch_changed")
             return
         self._count("watch_refused")
-        if outcome != REFUSED:
+        if outcome not in (REFUSED, STOPPED):
             # Some interfaces have the new rule and some the old: neither is the flow's rule.
             self._release(flow, self._delete(flow.pref, flow.slot))
 
@@ -573,17 +615,18 @@ class Watch:
         flow.since = now
 
     def _release(self, flow, clean):
-        self._put_back(flow.pref, flow.slot, clean)
+        self._let_go(flow.key, flow.pref, flow.slot, clean)
         flow.slot = None
         self._gauge()
 
     def _retry_set_aside(self):
-        for slot, pref in list(self.set_aside.items()):
+        for handle, (pref, _key) in list(self.set_aside.items()):
             if not self._may_run():
+                self.upkeep_waiting = True
                 return
-            if self._delete(pref, slot):
-                del self.set_aside[slot]
-                self.free.append(slot)
+            if self._delete(pref, handle):
+                del self.set_aside[handle]
+                self.free.append(handle)
 
     # --- places --------------------------------------------------------------------------------
 
@@ -595,30 +638,29 @@ class Watch:
         victim = min(watched, key=lambda f: f.last)
         return victim if now - victim.last >= GIVE_WAY_S else None
 
-    def _make_room(self, now, limit):
-        """True when a free handle can be had now, giving a silent flow's place up if needed."""
-        if self.free:
+    def _make_room(self, key, now, limit):
+        """True when `key` can have a handle now: its own set aside, a free one, or the place of a
+        silent flow whose delete left nothing behind."""
+        if self._aside_for(key) is not None or self.free:
             return True
         victim = self._victim(now)
-        if victim is None:
-            self._count("watch_full")
-            return False
-        if not self._may_run(limit):
+        if victim is not None and not self._may_run(limit):
             self._count("watch_throttled")
             return False
-        self._remove(victim, now)
-        del self.flows[victim.key]
-        return bool(self.free)
+        if victim is not None:
+            self._remove(victim, now)
+            del self.flows[victim.key]
+            if self.free:
+                return True
+        self._count("watch_full")
+        return False
 
     def _start(self, key, now):
         """A flow seen for the first time: a rule for it, or it is not tracked at all."""
-        if not self._may_run(NEW_FLOW_BUDGET_S):
-            if self.free or self._victim(now) is not None:
-                self._count("watch_throttled")
-            else:
-                self._count("watch_full")
+        if self.upkeep_waiting or not self._may_run(NEW_FLOW_BUDGET_S):
+            self._count("watch_throttled")
             return None
-        if not self._make_room(now, NEW_FLOW_BUDGET_S):
+        if not self._make_room(key, now, NEW_FLOW_BUDGET_S):
             return None
         if not self._may_run(NEW_FLOW_BUDGET_S):
             self._count("watch_throttled")
@@ -683,13 +725,15 @@ class Watch:
 
     def tick(self, now):
         """About once a second, also when no sample arrives: handles set aside, idle, large,
-        small, `every`."""
+        small, `every`. Work it had to leave for want of budget holds new flows back until it
+        has had its turn (`upkeep_waiting`)."""
         if self.stopped:
             return
         if self.next_tick is not None and now < self.next_tick:
             return
         self.next_tick = now + 1.0
         self._roll(now)
+        self.upkeep_waiting = False
         self._retry_set_aside()
         oldest_kept = int(now) - WINDOW_S
         for flow in list(self.flows.values()):
@@ -699,29 +743,34 @@ class Watch:
                 continue                # gave its place to another flow earlier in this tick
             for second in [s for s in flow.seen if s < oldest_kept]:
                 del flow.seen[second]
-            if now - flow.last >= IDLE_S:
-                if flow.watched:
-                    if not self._may_run():
-                        continue
-                    self._remove(flow, now)
+            idle = now - flow.last >= IDLE_S
+            pps = None if idle else self.rate(flow, now)
+            if idle and not flow.watched:
                 del self.flows[flow.key]
                 continue
-            pps = self.rate(flow, now)
-            if pps is None or not self._may_run():
+            if idle or (flow.watched and pps is not None and pps >= self.large_pps):
+                action = "remove"
+            elif pps is None:
                 continue
-            if flow.watched and pps >= self.large_pps:
-                self._remove(flow, now)
-            elif not flow.watched and pps < self.small_pps:
-                # Only a flow still sending: a large flow that has ended gets no rule back.
-                if not flow.seen.get(int(now) - 1):
-                    continue
-                if not self._make_room(now, BUDGET_S) or not self._may_run():
-                    flow.since = now
-                    continue
-                if not self._add(flow, every_for(pps), now):
-                    flow.since = now
+            elif not flow.watched and pps < self.small_pps and flow.seen.get(int(now) - 1):
+                action = "add"          # back to small and still sending (an ended flow is not)
             elif flow.watched and needs_change(flow.every, pps):
+                action = "change"
+            else:
+                continue
+            if not self._may_run():
+                self.upkeep_waiting = True
+                continue
+            if action == "remove":
+                self._remove(flow, now)
+                if idle:
+                    del self.flows[flow.key]
+            elif action == "change":
                 self._change(flow, every_for(pps), now)
+            elif not self._make_room(flow.key, now, BUDGET_S) or not self._may_run():
+                flow.since = now
+            elif not self._add(flow, every_for(pps), now):
+                flow.since = now
         self._forget_surplus()
 
     def _forget_surplus(self):

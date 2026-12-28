@@ -13,9 +13,9 @@ Refer to the git log for more details if you wish.
 #### P4 proxy
 
 - With link telemetry, once one packet of a TCP, UDP or ICMP flow has been sampled, a `tc` rule for
-  exactly that flow goes on every sampled interface, so a flow under 1280 packets a second shows an
-  `observed` `path` in nearly every second and stays in the default view of
-  `GET /ndt/get_detected_flow_data`. Up to 64 flows at a time (`LINK_FLOW_WATCH` in
+  exactly that flow goes on every sampled interface, so a flow under 1280 packets a second that sends
+  about one packet a second or more shows an `observed` `path` in nearly every second and stays in
+  the default view of `GET /ndt/get_detected_flow_data`. Up to 64 flows at a time (`LINK_FLOW_WATCH` in
   `p4_proxy/mininet/link_telemetry.py`, 0 turns it off); the rules and what is not followed are in the
   P4 application guide, section 6. It needs packet-rate policing in the kernel and in `tc`. The
   emitter's statistics line gains eight fields after `enobufs`: `flows_watched` (flows with a rule
