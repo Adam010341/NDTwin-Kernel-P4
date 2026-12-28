@@ -1875,7 +1875,7 @@ class _Switch:
 
 
 class _Plan:
-    rate, trunc, group, ifindex_width = rate, 128, 1, 16
+    rate, flow_watch, trunc, group, ifindex_width = rate, lt.LINK_FLOW_WATCH, 128, 1, 16
     collector, sub_agent_id, commands = ("127.0.0.1", 6343), 1, []
     switches = [_Switch(i) for i in range(1, nsw + 1)]
 
