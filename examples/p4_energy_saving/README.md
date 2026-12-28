@@ -70,14 +70,20 @@ link usage.
 
 An edge leaves `silent` when the switch it leads to samples a packet, and reads `silent` again once
 that switch has sampled none for 5 s (the kernel's window). A switch samples each packet it
-receives with a chance of 1 in 256, so under light steady traffic an edge goes back and forth
-between `silent` and `live` or `idle` instead of settling. The pings below bring s3 about 290
-packets a second and s4 about 97, so s3 is sampled about once a second and s4 every few seconds. In
-a measured minute (2026-11-13) s3's edges never read `silent`, and s4's read `silent` about one
-read in five; the app keeps a switch whose edges read `silent` on, and says so. Do not wait for
-every edge to read `live` or `idle` at once: run step 2 again, a few seconds apart and while the
-pings last (each run reads the links afresh, and one that names no switch writes nothing), until it
-names one. In
+receives with a chance of 1 in 256. With link telemetry, which `ndt up p4 --app` uses for this
+package, NDTwin also follows a flow once one packet of it has been sampled, on every link it crosses
+([P4 application guide, section 6](../../doc/2026-10-31_p4-app-guide.md#6-who-programs-the-switches-and-telemetry)).
+So a few seconds after the pings below start, the switches they cross are sampled every second and
+their edges stay `live` or `idle`: read every 0.5 s from 10 s to 44 s after the start, none was
+`silent` in either of two measured runs (2026-12-28). Traffic that is not followed (that section
+lists it) is sampled 1 in 256 only, and under light steady traffic of that kind an edge goes back and
+forth between `silent` and `live` or `idle`. The pings below did that before NDTwin followed flows:
+in a measured minute (2026-11-13) the edges of s4, which they bring about 97 packets a second, read
+`silent` about one read in five.
+
+The app keeps a switch whose edges read `silent` on, and says so. Do not wait for every edge to read
+`live` or `idle` at once: run step 2 again, a few seconds apart and while the pings last (each run
+reads the links afresh, and one that names no switch writes nothing), until it names one. In
 `GET /ndt/get_graph_data`, each switch-to-switch edge's `agent_last_sample_age_seconds` is how many
 seconds ago the switch it leads to last sampled a packet (`-1` for never).
 
@@ -159,8 +165,9 @@ route to h4 and s2's route to h2 onto s3, reads both tables back, and powers s4 
 moves s1's route to h3 and s2's route to h1 onto s4. On 2026-11-13, with `energy_saving_sdk.py` and
 pings at the rate of step 1, it powered a switch off in 20 of 20 runs: s4 in 14 and s3 in 6. In 5
 of those 6 it said s4 stays on, its links reading `silent`; in the other one, started about 8 s
-after s4 had been powered back on, it gave no reason. So s4 is not certain. `energy_saving.py` was
-not run in those measurements.
+after s4 had been powered back on, it gave no reason. So s4 is not certain. That was before NDTwin
+followed flows (see above). On 2026-12-28, with flows followed, it powered s4 off in 6 of 6 runs,
+each on a fresh fabric, and no ping was lost. `energy_saving.py` was not run in those measurements.
 
 On 2026-10-31 an earlier version of both apps did that for s4 on a bmv2 1.15.5 fabric of that
 exercise, with pings through every switch, without losing a ping; the tests show the same against a
