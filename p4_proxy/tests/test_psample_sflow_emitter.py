@@ -677,9 +677,10 @@ class TheFlowWatchHooksTest(PortMapFixture):
         self.assertEqual(len(watch.samples), 1, "after the error the loop goes on without it")
         self.assertEqual(watch.ticks, [])
         self.assertEqual(self.stats.watch_errors, 1)
-        notes = [line for line in said if "no longer followed" in line]
+        notes = [line for line in said if "not followed any more" in line]
         self.assertEqual(len(notes), 1)
         self.assertIn("RuntimeError", notes[0])
+        self.assertIn("the rules already placed stay until the network is taken down", notes[0])
 
     def test_a_tick_that_raises_never_stops_the_samples_either(self):
         watch = RecordingWatch([], raise_on="tick")
@@ -690,7 +691,7 @@ class TheFlowWatchHooksTest(PortMapFixture):
         self.assertEqual(len(watch.ticks), 1)
         self.assertEqual(len(watch.samples), 1)
         self.assertEqual(self.stats.watch_errors, 1)
-        self.assertEqual(len([line for line in said if "no longer followed" in line]), 1)
+        self.assertEqual(len([line for line in said if "not followed any more" in line]), 1)
 
     def test_a_manifest_without_the_key_builds_no_watcher(self):
         said = []

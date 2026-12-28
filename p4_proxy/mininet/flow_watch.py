@@ -34,13 +34,20 @@ THE RULES (each a named constant below):
   * At most `capacity` flows (link_telemetry.LINK_FLOW_WATCH). When every place is taken, a new
     flow takes the place of the flow silent longest, if that one has been silent GIVE_WAY_S or
     more; otherwise it is turned away and counted (`watch_full`).
-  * At most WRITES_PER_S runs of `tc` a whole second, each one flow's rules on every sampled
-    interface; new flows may use all but UPKEEP_WRITES of them (the rest is kept for removals and
-    changes, which wait for the next second when there is none left). A write that `tc` refuses
-    in part is taken back at once, which is the one run allowed past the budget -- so a port scan
-    of thousands of one-packet flows costs at most WRITES_PER_S + 1 runs a second.
-  * `tc` refusing every line of a write REFUSALS_TO_STOP times in a row (a kernel without packet
-    policing): said once, and nothing more is tried.
+  * `tc` gets BUDGET_S of wall time in each whole second, every run charged with the time it
+    took: a run starts only while some is left, and a run for a new flow only while less than
+    NEW_FLOW_BUDGET_S has been spent (the rest is kept for removals and changes, which wait for
+    the next second otherwise). A write `tc` refuses in part is taken back at once, charged too.
+    So a fast `tc` follows many new flows at once, a slow one holds itself back, and a port scan
+    of thousands of one-packet flows costs about BUDGET_S a second plus one run and its take-back.
+  * A (preference, handle) is given to another flow only after a delete of it left nothing behind:
+    every line worked or found nothing to delete (NOTHING_THERE). Until then it is set aside and
+    the delete is tried again from `tick`; while handles are set aside there are fewer places.
+  * Any run that did not fully work -- refused in whole or in part, out of time, take-backs
+    included -- counts towards REFUSALS_TO_STOP in a row; a run that fully worked starts the count
+    again, a delete that found nothing left changes nothing. At the limit the watcher says once
+    that it stops (a kernel without packet policing, a hung `tc`, an interface that refuses every
+    rule) and runs nothing more. Rules already placed stay until the network is taken down.
 
 🔴 EVERY VALUE THAT REACHES `tc` IS THIS MODULE'S OWN FORMATTING OF AN INTEGER. This runs as root
 and its rules are built from packet contents. Addresses, ports, ICMP type and code are read with
@@ -59,6 +66,7 @@ from __future__ import annotations
 import re
 import struct
 import subprocess
+import time
 from typing import NamedTuple, Optional
 
 #: Samples a second wanted from each link of a watched flow.
@@ -75,16 +83,23 @@ WINDOW_S = 3
 IDLE_S = 15.0
 #: A watched flow silent this long gives its place to a new flow when every place is taken.
 GIVE_WAY_S = 3.0
-#: Runs of `tc` in one whole second ...
-WRITES_PER_S = 10
-#: ... of which new flows leave this many for removals and changes.
-UPKEEP_WRITES = 4
+#: Wall time `tc` may use in one whole second, all runs together ...
+BUDGET_S = 0.150
+#: ... of which a run for a new flow may start only while less than this has been spent.
+NEW_FLOW_BUDGET_S = 0.100
 #: Flows remembered without a rule (large ones), at most this many times `capacity`.
 UNWATCHED_FACTOR = 4
 #: `tc` gets this long per run.
-TC_TIMEOUT_S = 5.0
-#: Writes refused on every line, in a row, before nothing more is tried.
+TC_TIMEOUT_S = 1.0
+#: Runs that did not fully work, in a row, before nothing more is tried.
 REFUSALS_TO_STOP = 3
+#: What `tc` says when a delete found nothing to delete (iproute2 6.1, Linux 7.0): the rule, its
+#: preference or the interface's clsact qdisc is not there, or the interface itself is gone.
+NOTHING_THERE = ("Filter with specified priority/protocol not found",
+                 "Specified filter handle not found",
+                 "Cannot find specified filter chain",
+                 "Parent Qdisc doesn't exists",
+                 'Cannot find device "')
 
 #: One mask per flower preference, so ports and ICMP type/code each have their own. Both must
 #: be consulted before link telemetry's 1-in-256 rule, which is added without a preference and
@@ -171,6 +186,7 @@ class _Parsed(NamedTuple):
     ends_captured: bool
     raw_code: int
     more_fragments: bool
+    encapsulated: bool
 
 
 def _parse(frame) -> Optional[_Parsed]:
@@ -180,16 +196,19 @@ def _parse(frame) -> Optional[_Parsed]:
         return None
     ethertype = struct.unpack_from("!H", frame, 12)[0]
     offset = 14
+    encapsulated = False
     # One VLAN tag, stripped, when its four bytes are there.
     if ethertype == _ETH_VLAN and _fits(offset, 4, length):
         ethertype = struct.unpack_from("!H", frame, offset + 2)[0]
         offset += 4
+        encapsulated = True
     # A label stack after the tag; when what is behind it is not recognisably IP, the frame keeps
     # the L2 identity, which is not a flow.
     if ethertype in _ETH_MPLS:
         behind = _ip_behind_labels(frame, offset)
         if behind is not None:
             ethertype, offset = behind
+            encapsulated = True
     # IPv6 and L2 identities are filed apart from the flow table; only IPv4 rows are flows.
     if ethertype != _ETH_IPV4 or not _fits(offset, 20, length):
         return None
@@ -217,7 +236,7 @@ def _parse(frame) -> Optional[_Parsed]:
         if captured:
             a, b = struct.unpack_from("!HH", frame, l4)
     return _Parsed(FlowKey(protocol, src, dst, a, b), captured, raw_code,
-                   bool(fragment_word & 0x2000))
+                   bool(fragment_word & 0x2000), encapsulated)
 
 
 def flow_of(frame) -> Optional[FlowKey]:
@@ -229,13 +248,15 @@ def flow_of(frame) -> Optional[FlowKey]:
 def watchable(frame) -> Optional[FlowKey]:
     """The flow key, when a rule can match exactly the packets the kernel files under it.
 
-    Three frames name a flow but cannot start a watch: one whose ports (ICMP type and code) the
+    Four frames name a flow but cannot start a watch: one whose ports (ICMP type and code) the
     capture cut off, since the kernel then files it under ports 0; an ICMP code above 15, which
-    the kernel masks to four bits; and a first fragment, whose ports the rule's classifier does
-    not read. Later unfragmented packets of the same flow start it.
+    the kernel masks to four bits; a first fragment, whose ports the rule's classifier does not
+    read; and one carrying a VLAN tag or an MPLS label, which the rule (`protocol ip`) does not
+    match. Later plain packets of the same flow start it.
     """
     parsed = _parse(frame)
-    if parsed is None or not parsed.ends_captured or parsed.more_fragments:
+    if (parsed is None or not parsed.ends_captured or parsed.more_fragments
+            or parsed.encapsulated):
         return None
     if parsed.key.protocol == PROTO_ICMP and parsed.raw_code > 15:
         return None
@@ -313,30 +334,54 @@ def delete_lines(interfaces, pref, slot):
 # running tc
 # ---------------------------------------------------------------------------------------------
 
-#: What one run of `tc -force -batch -` came to.
-OK, PARTIAL, REFUSED, UNSURE = "ok", "partial", "refused", "unsure"
+#: What one run of `tc -force -batch -` came to. CLEAN is a delete whose failed lines all found
+#: nothing to delete; STOPPED is a run not made because the watcher has stopped.
+OK, CLEAN, PARTIAL, REFUSED, UNSURE, STOPPED = "ok", "clean", "partial", "refused", "unsure", "stopped"
 
-_FAILED_LINE = re.compile(r"^Command failed -:(\d+)\s*$", re.MULTILINE)
+_FAILED_LINE = re.compile(r"^Command failed -:(\d+)\s*$")
+
+
+def _printable(line) -> str:
+    return "".join(ch for ch in line.strip() if " " <= ch <= "~")[:200]
 
 
 def _first_line(text) -> str:
     for line in (text or "").splitlines():
-        line = "".join(ch for ch in line.strip() if " " <= ch <= "~")
+        line = _printable(line)
         if line:
-            return line[:200]
+            return line
     return ""
 
 
-def classify(returncode, output, lines):
-    """(outcome, tc's first line). With `-force` tc carries on past a failed line and prints
-    `Command failed -:<n>` for each; all of them failing is REFUSED, some is PARTIAL, a failure
-    with no such line (tc could not start the batch at all) is UNSURE."""
+def failed_lines(output, count):
+    """{line number: what tc printed for it}. With `-force` tc carries on past a failed line,
+    prints the error, then `Command failed -:<n>`; the text since the previous such line is
+    line n's error."""
+    failed, said = {}, []
+    for line in (output or "").splitlines():
+        match = _FAILED_LINE.match(line.strip())
+        if match:
+            number = int(match.group(1))
+            if 1 <= number <= count:
+                failed[number] = " ".join(x for x in (_printable(t) for t in said) if x)
+            said = []
+        else:
+            said.append(line)
+    return failed
+
+
+def classify(returncode, output, lines, deleting=False):
+    """(outcome, tc's first line). All lines failing is REFUSED, some PARTIAL; a failure with no
+    `Command failed` line (tc could not start the batch at all) is UNSURE. For a delete, failed
+    lines that all found nothing to delete make it CLEAN: it left nothing behind."""
     if returncode == 0:
         return OK, ""
-    failed = {int(n) for n in _FAILED_LINE.findall(output or "") if 1 <= int(n) <= len(lines)}
     first = _first_line(output)
+    failed = failed_lines(output, len(lines))
     if not failed:
         return UNSURE, first
+    if deleting and all(any(m in said for m in NOTHING_THERE) for said in failed.values()):
+        return CLEAN, first
     return (REFUSED if len(failed) >= len(lines) else PARTIAL), first
 
 
@@ -374,7 +419,7 @@ class Watch:
     """Decides which flows have a rule and what it is; runs `tc` through `run`."""
 
     def __init__(self, interfaces, host_ports, group, trunc, base_rate, capacity,
-                 counters=None, log=None, run=None, timeout=TC_TIMEOUT_S):
+                 counters=None, log=None, run=None, timeout=TC_TIMEOUT_S, clock=None):
         self.interfaces = []
         for dev, direction in interfaces:
             if not isinstance(dev, str) or not IFNAME.fullmatch(dev):
@@ -394,18 +439,20 @@ class Watch:
         self.counters = counters if counters is not None else _Counters()
         self.log = log or (lambda _line: None)
         self.run = run or subprocess.run
+        self.clock = clock or time.monotonic
         self.timeout = timeout
         self.flows = {}
         self.free = list(range(self.capacity, 0, -1))
+        self.set_aside = {}     # handle -> preference: its delete may have left a rule behind
         self.next_tick = None
         self.budget_second = None
-        self.budget = WRITES_PER_S
+        self.spent = 0.0
         self.refusals_in_a_row = 0
         self.stopped = False
         self.tc_runs = 0
 
     @classmethod
-    def from_manifest(cls, document, counters=None, log=None, run=None):
+    def from_manifest(cls, document, counters=None, log=None, run=None, clock=None):
         """The watcher a link-telemetry manifest asks for, or None when it asks for none.
 
         A manifest without `flow_watch`, or with 0, turns it off.
@@ -425,7 +472,8 @@ class Watch:
                     # link_telemetry samples egress on a port facing a host, and only there.
                     host_ports.add((dpid, int(port_text)))
         return cls(interfaces, host_ports, document.get("group"), document.get("trunc"),
-                   document.get("rate"), capacity, counters=counters, log=log, run=run)
+                   document.get("rate"), capacity, counters=counters, log=log, run=run,
+                   clock=clock)
 
     # --- counts --------------------------------------------------------------------------------
 
@@ -444,38 +492,51 @@ class Watch:
         second = int(now)
         if second != self.budget_second:
             self.budget_second = second
-            self.budget = WRITES_PER_S
+            self.spent = 0.0
 
-    def _tc(self, lines, streak=True):
-        """One run of `tc -force -batch -`. Returns its outcome; feeds the refusal streak."""
-        self.budget -= 1
+    def _may_run(self, limit=BUDGET_S):
+        return not self.stopped and self.spent < limit
+
+    def _tc(self, lines, deleting=False):
+        """One run of `tc -force -batch -`, charged to this second's budget. Returns its outcome;
+        everything but OK and CLEAN counts towards stopping."""
+        if self.stopped:
+            return STOPPED
         self.tc_runs += 1
+        started = self.clock()
         try:
             result = self.run(["tc", "-force", "-batch", "-"], input="\n".join(lines) + "\n",
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=self.timeout, check=False)
             outcome, first = classify(getattr(result, "returncode", 0),
-                                      getattr(result, "stdout", "") or "", lines)
+                                      getattr(result, "stdout", "") or "", lines, deleting)
         except subprocess.TimeoutExpired:
             outcome, first = UNSURE, "tc did not finish within %g s" % self.timeout
         except OSError as exc:
             outcome, first = REFUSED, _first_line(str(exc))
-        if streak:
-            if outcome in (REFUSED, UNSURE):
-                self.refusals_in_a_row += 1
-                if self.refusals_in_a_row >= REFUSALS_TO_STOP and not self.stopped:
-                    self.stopped = True
-                    self.log("low-rate flows are not followed on this machine, because tc "
-                             "refused every rule it was given %d times in a row (tc said: %s)"
-                             % (REFUSALS_TO_STOP, first or "nothing"))
-            else:
-                self.refusals_in_a_row = 0
+        self.spent += max(0.0, self.clock() - started)
+        if outcome == OK:
+            self.refusals_in_a_row = 0
+        elif outcome != CLEAN:
+            self.refusals_in_a_row += 1
+            if self.refusals_in_a_row >= REFUSALS_TO_STOP:
+                self.stopped = True
+                self.log("low-rate flows are not followed any more on this machine: %d tc runs "
+                         "in a row did not fully work (tc said: %s); the rules already placed "
+                         "stay until the network is taken down"
+                         % (REFUSALS_TO_STOP, first or "nothing"))
         return outcome
 
-    def _take_back(self, pref, slot):
-        """Delete one flow's rule everywhere, after a write tc refused in part. Not budgeted:
-        it always runs, and it is the one run that may take the budget below zero."""
-        self._tc(delete_lines(self.interfaces, pref, slot), streak=False)
+    def _delete(self, pref, slot):
+        """Delete one handle everywhere. True when nothing of it is left behind."""
+        return self._tc(delete_lines(self.interfaces, pref, slot), deleting=True) in (OK, CLEAN)
+
+    def _put_back(self, pref, slot, clean):
+        """A handle goes back to the free list only after a delete that left nothing behind."""
+        if clean:
+            self.free.append(slot)
+        else:
+            self.set_aside[slot] = pref
 
     def _add(self, flow, every, now):
         slot = self.free.pop()
@@ -487,9 +548,9 @@ class Watch:
             self._gauge()
             return True
         self._count("watch_refused")
-        if outcome in (PARTIAL, UNSURE):
-            self._take_back(flow.pref, slot)
-        self.free.append(slot)
+        # Taken back unless every line was refused (then nothing was added).
+        clean = outcome == REFUSED or self._delete(flow.pref, slot)
+        self._put_back(flow.pref, slot, clean)
         return False
 
     def _change(self, flow, every, now):
@@ -501,45 +562,67 @@ class Watch:
             self._count("watch_changed")
             return
         self._count("watch_refused")
-        if outcome in (PARTIAL, UNSURE):
+        if outcome != REFUSED:
             # Some interfaces have the new rule and some the old: neither is the flow's rule.
-            self._take_back(flow.pref, flow.slot)
-            self._release(flow)
+            self._release(flow, self._delete(flow.pref, flow.slot))
 
     def _remove(self, flow, now):
-        outcome = self._tc(delete_lines(self.interfaces, flow.pref, flow.slot))
-        self._count("watch_removed" if outcome == OK else "watch_refused")
-        self._release(flow)
+        clean = self._delete(flow.pref, flow.slot)
+        self._count("watch_removed" if clean else "watch_refused")
+        self._release(flow, clean)
         flow.since = now
 
-    def _release(self, flow):
-        self.free.append(flow.slot)
+    def _release(self, flow, clean):
+        self._put_back(flow.pref, flow.slot, clean)
         flow.slot = None
         self._gauge()
 
+    def _retry_set_aside(self):
+        for slot, pref in list(self.set_aside.items()):
+            if not self._may_run():
+                return
+            if self._delete(pref, slot):
+                del self.set_aside[slot]
+                self.free.append(slot)
+
     # --- places --------------------------------------------------------------------------------
 
-    def _place(self, now):
-        """(True, victim or None) when a place can be had now, else (False, None)."""
-        if self.watched_count() < self.capacity:
-            return True, None
-        victim = min((f for f in self.flows.values() if f.watched), key=lambda f: f.last)
-        if now - victim.last >= GIVE_WAY_S:
-            return True, victim
-        return False, None
+    def _victim(self, now):
+        """The watched flow silent longest, if silent GIVE_WAY_S or more; else None."""
+        watched = [f for f in self.flows.values() if f.watched]
+        if not watched:
+            return None
+        victim = min(watched, key=lambda f: f.last)
+        return victim if now - victim.last >= GIVE_WAY_S else None
+
+    def _make_room(self, now, limit):
+        """True when a free handle can be had now, giving a silent flow's place up if needed."""
+        if self.free:
+            return True
+        victim = self._victim(now)
+        if victim is None:
+            self._count("watch_full")
+            return False
+        if not self._may_run(limit):
+            self._count("watch_throttled")
+            return False
+        self._remove(victim, now)
+        del self.flows[victim.key]
+        return bool(self.free)
 
     def _start(self, key, now):
         """A flow seen for the first time: a rule for it, or it is not tracked at all."""
-        ok, victim = self._place(now)
-        if not ok:
-            self._count("watch_full")
+        if not self._may_run(NEW_FLOW_BUDGET_S):
+            if self.free or self._victim(now) is not None:
+                self._count("watch_throttled")
+            else:
+                self._count("watch_full")
             return None
-        if self.budget - (2 if victim else 1) < UPKEEP_WRITES:
+        if not self._make_room(now, NEW_FLOW_BUDGET_S):
+            return None
+        if not self._may_run(NEW_FLOW_BUDGET_S):
             self._count("watch_throttled")
             return None
-        if victim is not None:
-            self._remove(victim, now)
-            del self.flows[victim.key]
         flow = self.flows[key] = _Flow(key, now)
         if not self._add(flow, 1, now):
             del self.flows[key]
@@ -599,13 +682,15 @@ class Watch:
         return max(per_point.values(), default=0) / WINDOW_S
 
     def tick(self, now):
-        """About once a second, also when no sample arrives: idle, large, small, `every`."""
+        """About once a second, also when no sample arrives: handles set aside, idle, large,
+        small, `every`."""
         if self.stopped:
             return
         if self.next_tick is not None and now < self.next_tick:
             return
         self.next_tick = now + 1.0
         self._roll(now)
+        self._retry_set_aside()
         oldest_kept = int(now) - WINDOW_S
         for flow in list(self.flows.values()):
             if self.stopped:
@@ -616,26 +701,23 @@ class Watch:
                 del flow.seen[second]
             if now - flow.last >= IDLE_S:
                 if flow.watched:
-                    if self.budget < 1:
+                    if not self._may_run():
                         continue
                     self._remove(flow, now)
                 del self.flows[flow.key]
                 continue
             pps = self.rate(flow, now)
-            if pps is None or self.budget < 1:
+            if pps is None or not self._may_run():
                 continue
             if flow.watched and pps >= self.large_pps:
                 self._remove(flow, now)
             elif not flow.watched and pps < self.small_pps:
-                ok, victim = self._place(now)
-                if not ok or (victim is not None and self.budget < 2):
-                    if not ok:
-                        self._count("watch_full")
+                # Only a flow still sending: a large flow that has ended gets no rule back.
+                if not flow.seen.get(int(now) - 1):
+                    continue
+                if not self._make_room(now, BUDGET_S) or not self._may_run():
                     flow.since = now
                     continue
-                if victim is not None:
-                    self._remove(victim, now)
-                    del self.flows[victim.key]
                 if not self._add(flow, every_for(pps), now):
                     flow.since = now
             elif flow.watched and needs_change(flow.every, pps):

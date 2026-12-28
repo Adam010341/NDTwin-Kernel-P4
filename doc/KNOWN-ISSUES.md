@@ -350,11 +350,11 @@ same bandwidth and smaller frames the flow is seen again. Measured with one flow
 only around 5 pps. `get_num_of_flows_passing_a_switch` was the narrowest: 21 of 30 at 179 pps, 6 of 30 at
 22 pps.
 
-It applies to cooperative telemetry and OVS. With link telemetry it applies to a flow only until one of
-its packets has been sampled (on average 256 / (links x packets a second) seconds) and to the flows link
-telemetry does not follow (P4 application guide, section 6): a followed flow is sampled 10 to 20 times a
-second on every link and stays in the default view while it sends about one packet a second or more.
-That has not yet been verified on a live fabric.
+With link telemetry this applies to a flow only until its first sample, and to the flows it does not
+follow: a followed flow stays in the default view while it sends (`doc/2026-01-02_ndt_api.md`, section 4,
+`path`).
+
+LIVE-RESULT-HERE
 
 **Why.** A flow is "active" only if a sample for it arrived in the last 3 seconds
 (`include/ndt_core/collection/FlowLinkUsageCollector.hpp:91`), and the per-edge flow sets used by the
@@ -962,8 +962,7 @@ mistake for defects.
 
 Link usage comes from packet sampling, 1 in 256 by default, and each sampled packet is credited with
 its length times the rate it was sampled at (256 by default; it can be changed, see the user guide's
-section 4.6; with link telemetry the packets of a followed low-rate flow, see B-21, are sampled at a
-finer rate, so a link carrying one is read in smaller steps)
+section 4.6)
 (`src/ndt_core/collection/FlowLinkUsageCollector.cpp:1540`, `:1557`, `:1568`, `:1577`, `:1589`). A link with
 little traffic (roughly under 3 Mbit/s with 1,400-byte frames) therefore shows a reading that is a whole
 multiple of one sample's worth rather than a smooth value. Under Mininet the figure is recomputed
@@ -976,7 +975,8 @@ section 3). At the default rate, one sample a second on average is 256 packets a
 and the fewer it carries, the more often it does. In the 2026-11 run recorded under F-19, 22 of 42
 reads of a switch's link to a host were 0 while about 1 Mbit/s was being sent into the port. An earlier
 measurement on an OVS fabric, in 2026-08, found no loaded host link reading 0; it does not show that
-a single read cannot be 0.
+a single read cannot be 0. With link telemetry, a followed flow (B-21) is sampled at a finer rate, so a
+link carrying one reads in smaller steps and is seldom 0.
 
 ### F-bmv2 The software switch forwards at a limited packet rate
 

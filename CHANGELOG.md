@@ -12,16 +12,16 @@ Refer to the git log for more details if you wish.
 
 #### P4 proxy
 
-- With link telemetry, a low-rate flow is followed once one of its packets has been sampled: the
-  emitter puts a `tc` rule for exactly that flow on every sampled interface, which samples 10 to 20
-  of its packets a second at its own rate, so the flow's observed `path` is seen every second and it
-  stays in the default flow list. Up to 64 flows at a time (`LINK_FLOW_WATCH` in
-  `p4_proxy/mininet/link_telemetry.py`, 0 turns it off); a flow of 1280 packets a second or more has
-  no rule, since it needs none. It needs packet-rate policing in the kernel and in `tc`; where `tc`
-  refuses the rule, the emitter's log says so once and sampling stays at 1 in 256. The emitter's
-  statistics line gains `flows_watched`, `watch_added`, `watch_changed`, `watch_removed`,
-  `watch_refused`, `watch_full`, `watch_throttled` and `watch_errors` at its end. Not yet verified on
-  a live fabric. (#N)
+- With link telemetry, once one packet of a TCP, UDP or ICMP flow has been sampled, a `tc` rule for
+  exactly that flow goes on every sampled interface, so a flow under 1280 packets a second shows an
+  `observed` `path` in nearly every second and stays in the default view of
+  `GET /ndt/get_detected_flow_data`. Up to 64 flows at a time (`LINK_FLOW_WATCH` in
+  `p4_proxy/mininet/link_telemetry.py`, 0 turns it off); the rules and what is not followed are in the
+  P4 application guide, section 6. It needs packet-rate policing in the kernel and in `tc`. The
+  emitter's statistics line gains eight fields after `enobufs`: `flows_watched` (flows with a rule
+  now), `watch_added`, `watch_changed`, `watch_removed` (rule changes), `watch_refused` (tc refused),
+  `watch_full` (no free place), `watch_throttled` (the second's time for tc spent) and
+  `watch_errors`. (#N)
 
 ### Fixed
 

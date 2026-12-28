@@ -26,7 +26,10 @@ WHAT IT NEEDS AND WHY
 
 WHAT IT PRINTS. One statistics line to stderr every `--stats-interval` seconds (default 10),
 and one final line on the way out. Every drop has a named counter: a sample this program threw
-away is a number an operator can read, not a gap in a graph.
+away is a number an operator can read, not a gap in a graph. With the low-rate flow watch
+(`flow_watch.py`) on, also one line at the start (`following up to N low-rate flows`) and one
+line if the watch stops or cannot start, saying why; its counters are in the statistics line.
+[Co-developed with claude code -- Adam]
 
 THE DECODER COMES FROM A LIVE SPIKE. The netlink/genetlink plumbing below is carried over from
 a standalone psample listener that was run live on 2026-09-17, so what follows was MEASURED
@@ -490,8 +493,9 @@ def _watch_call(watch, call, stats, report):
         return watch
     except Exception as exc:                         # noqa: BLE001 -- the samples come first
         stats.watch_errors += 1
-        report("psample_sflow_emitter: low-rate flows are no longer followed after an error "
-               "in the watcher (%s: %s); the samples go on" % (type(exc).__name__, exc))
+        report("psample_sflow_emitter: low-rate flows are not followed any more after an "
+               "error in the watcher (%s: %s); the samples go on, and the rules already placed "
+               "stay until the network is taken down" % (type(exc).__name__, exc))
         return None
 
 
@@ -641,8 +645,7 @@ def main(argv=None) -> int:
     watch = build_watch(ports, stats,
                         lambda line: print(line, file=sys.stderr, flush=True))
     if watch is not None:
-        print("psample_sflow_emitter: following up to %d low-rate flows on %d sampled "
-              "interface direction(s)" % (watch.capacity, len(watch.interfaces)),
+        print("psample_sflow_emitter: following up to %d low-rate flows" % watch.capacity,
               file=sys.stderr, flush=True)
     try:
         run(sock, family_id, ports, emitter, stats, lambda: bool(stopping),

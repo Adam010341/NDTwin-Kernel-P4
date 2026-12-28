@@ -125,14 +125,14 @@ echo
 # --- the limits --------------------------------------------------------------------------------
 
 m=$(mutant m_fw1 "$WATCH" \
-    '        if self.watched_count() < self.capacity:' \
-    '        if self.watched_count() <= self.capacity:  # MUTANT: one place too many')
+    '        self.free = list(range(self.capacity, 0, -1))' \
+    '        self.free = list(range(self.capacity + 1, 0, -1))  # MUTANT: one place too many')
 report "M-FW1: a 65th flow is given a place" "$m" \
        "test_the_sixty_fifth_is_turned_away_while_every_flow_spoke_within_three_seconds"
 
 m=$(mutant m_fw2 "$WATCH" \
-    '        if now - victim.last >= GIVE_WAY_S:' \
-    '        if now - victim.last > GIVE_WAY_S:  # MUTANT')
+    '        return victim if now - victim.last >= GIVE_WAY_S else None' \
+    '        return victim if now - victim.last > GIVE_WAY_S else None  # MUTANT')
 report "M-FW2: a flow silent exactly three seconds keeps its place" "$m" \
        "test_the_sixty_fifth_takes_the_place_of_the_flow_silent_three_seconds"
 
@@ -167,14 +167,14 @@ report "M-FW7: a flow silent exactly fifteen seconds keeps its rule" "$m" \
        "test_fifteen_seconds_silent_removes_the_rule_and_forgets_the_flow"
 
 m=$(mutant m_fw8 "$WATCH" \
-    '        if self.budget - (2 if victim else 1) < UPKEEP_WRITES:' \
-    '        if False:  # MUTANT: new flows may spend the whole second')
+    'NEW_FLOW_BUDGET_S = 0.100' \
+    'NEW_FLOW_BUDGET_S = 0.150  # MUTANT: new flows may spend the whole second')
 report "M-FW8: new flows leave nothing for removals and changes" "$m" \
-       "test_new_flows_leave_the_upkeep_share_of_each_second"
+       "test_new_flows_leave_the_rest_of_the_second_for_upkeep"
 
 m=$(mutant m_fw9 "$WATCH" \
-    '                if self.refusals_in_a_row >= REFUSALS_TO_STOP and not self.stopped:' \
-    '                if False:  # MUTANT: a tc that refuses everything is asked for ever')
+    '            if self.refusals_in_a_row >= REFUSALS_TO_STOP:' \
+    '            if False:  # MUTANT: a tc that refuses everything is asked for ever')
 report "M-FW9: three total refusals in a row do not stop the watch" "$m" \
        "test_three_writes_refused_in_full_in_a_row_stop_the_watch_and_say_so_once"
 
@@ -213,10 +213,8 @@ report "M-FW14: every is not changed when the rate has exactly doubled" "$m" \
 # --- the take-back, the late sample, the rate --------------------------------------------------
 
 m=$(mutant m_fw15 "$WATCH" \
-    '        if outcome in (PARTIAL, UNSURE):
-            self._take_back(flow.pref, slot)' \
-    '        if False:  # MUTANT: what tc did add stays
-            self._take_back(flow.pref, slot)')
+    '        clean = outcome == REFUSED or self._delete(flow.pref, slot)' \
+    '        clean = True  # MUTANT: what tc did add stays, and its handle is reused')
 report "M-FW15: a write refused in part is not taken back" "$m" \
        "test_a_write_refused_in_part_is_taken_back_and_counted"
 
@@ -292,6 +290,70 @@ m=$(mutant m_fw25 "$EMITTER" \
     except ZeroDivisionError as exc:  # MUTANT: an error in the watcher ends the loop')
 report "M-FW25: an error in the watcher stops the samples" "$m" \
        "test_a_watcher_that_raises_never_stops_the_samples"
+
+# --- handles, the time budget, stopping (fix round 1) ----------------------------------------
+
+m=$(mutant m_fw28 "$WATCH" \
+    '        if clean:
+            self.free.append(slot)
+        else:
+            self.set_aside[slot] = pref' \
+    '        self.free.append(slot)  # MUTANT: freed whatever the delete left behind')
+report "M-FW28: a handle is reused after a delete that may have left its rule" "$m" \
+       "test_a_delete_that_timed_out_keeps_the_handle_from_the_other_preference"
+
+m=$(mutant m_fw29 "$WATCH" \
+    '        self._roll(now)
+        self._retry_set_aside()' \
+    '        self._roll(now)  # MUTANT: a handle set aside is never tried again')
+report "M-FW29: a handle set aside is never tried again" "$m" \
+       "test_the_old_flow_coming_back_waits_for_the_retry_and_is_then_not_refused"
+
+m=$(mutant m_fw30 "$WATCH" \
+    '        self.spent += max(0.0, self.clock() - started)' \
+    '        pass  # MUTANT: tc time is not charged')
+report "M-FW30: the time tc takes is not charged to the budget" "$m" \
+       "test_a_slow_tc_holds_itself_back"
+
+m=$(mutant m_fw31 "$WATCH" \
+    '        elif outcome != CLEAN:' \
+    '        elif outcome == REFUSED:  # MUTANT: only a full refusal counts')
+report "M-FW31: partial refusals do not count towards stopping" "$m" \
+       "test_one_interface_that_always_refuses_stops_the_watcher_after_three_flows"
+
+m=$(mutant m_fw32 "$WATCH" \
+    '        if self.stopped:
+            return STOPPED' \
+    '        if False:  # MUTANT: a stopped watcher still runs tc
+            return STOPPED')
+report "M-FW32: a stopped watcher still runs tc" "$m" \
+       "test_one_interface_that_always_refuses_stops_the_watcher_after_three_flows"
+
+m=$(mutant m_fw33 "$WATCH" \
+    '                if not flow.seen.get(int(now) - 1):
+                    continue' \
+    '                if False:  # MUTANT: an ended flow gets its rule back
+                    continue')
+report "M-FW33: a large flow that has ended gets its rule back" "$m" \
+       "test_a_large_flow_that_has_ended_gets_no_rule_back"
+
+m=$(mutant m_fw34 "$WATCH" \
+    '            or parsed.encapsulated):' \
+    '            or False):  # MUTANT: a tagged frame starts a watch')
+report "M-FW34: a tagged or labelled frame starts a watch" "$m" \
+       "test_a_tagged_or_labelled_sample_does_not_start_a_watch_and_a_plain_one_does"
+
+m=$(mutant m_fw35 "$WATCH" \
+    '    if deleting and all(any(m in said for m in NOTHING_THERE) for said in failed.values()):' \
+    '    if False:  # MUTANT: nothing to delete is a failure')
+report "M-FW35: a delete that found nothing to delete is read as a failure" "$m" \
+       "test_a_take_back_where_the_rule_never_was_is_clean"
+
+m=$(mutant m_fw36 "$WATCH" \
+    'TC_TIMEOUT_S = 1.0' \
+    'TC_TIMEOUT_S = 5.0  # MUTANT')
+report "M-FW36: tc gets five seconds a run" "$m" \
+       "test_tc_has_a_time_limit_of_about_a_second"
 
 # --- the manifest key --------------------------------------------------------------------------
 

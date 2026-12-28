@@ -81,15 +81,69 @@ class Completed:
         self.returncode, self.stdout = returncode, stdout
 
 
-class FakeTc:
-    """`subprocess.run` for `tc -force -batch -`: records each batch, refuses what it is told."""
+class Clock:
+    """The timer the watcher charges its tc runs to; only FakeTc moves it."""
 
-    def __init__(self, refuse=None, error="Error: Unknown action \"police\"."):
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+KERNEL = "We have an error talking to the kernel"
+
+
+class FakeTc:
+    """`subprocess.run` for `tc -force -batch -`, with the kernel's side kept as state.
+
+    Rules are kept per (interface, direction) and preference, by handle. Each line gets what the
+    real tc answered in a private network (iproute2 6.1, Linux 7.0, see brief-fix1): a handle in
+    use, the same match under another handle, a delete of something not there, an interface
+    without clsact or gone. `refuse(line)` refuses a line outright (a kernel without packet
+    policing); `timeout` makes the run time out before it changes anything; each run moves
+    `clock` by `cost` seconds.
+    """
+
+    def __init__(self, refuse=None, error="Error: Unknown action \"police\".", clock=None,
+                 cost=0.005, devices=None):
         self.batches = []
         self.kwargs = []
         self.refuse = refuse            # line -> bool
         self.error = error
         self.timeout = False
+        self.clock = clock or Clock()
+        self.cost = cost
+        self.rules = {}                 # (dev, direction) -> {pref: {handle: match}}
+        self.devices = set(devices) if devices is not None else None
+        self.no_clsact = set()
+
+    def _answer(self, line):
+        words = line.split()
+        verb, dev, direction = words[1], words[3], words[4]
+        pref, handle = int(words[words.index("pref") + 1]), int(words[words.index("handle") + 1])
+        if self.devices is not None and dev not in self.devices:
+            return ['Cannot find device "%s"' % dev]
+        if dev in self.no_clsact:
+            return ["Error: Parent Qdisc doesn't exists.", KERNEL]
+        if self.refuse and self.refuse(line):
+            return [self.error, KERNEL]
+        at = self.rules.setdefault((dev, direction), {})
+        if verb == "del":
+            if not at.get(pref):
+                return ["Error: Cannot find specified filter chain.", KERNEL]
+            if handle not in at[pref]:
+                return ["Error: Specified filter handle not found.", KERNEL]
+            del at[pref][handle]
+            return None
+        match = line[line.index(" flower ") + 8:line.index(" action ")]
+        rules = at.setdefault(pref, {})
+        if verb == "add" and handle in rules:
+            return ["Error: Filter already exists.", KERNEL]
+        if any(m == match for h, m in rules.items() if h != handle):
+            return ["RTNETLINK answers: File exists", KERNEL]
+        rules[handle] = match
+        return None
 
     def __call__(self, argv, **kwargs):
         assert argv == ["tc", "-force", "-batch", "-"], argv
@@ -97,13 +151,23 @@ class FakeTc:
         lines = kwargs["input"].splitlines()
         self.batches.append(lines)
         if self.timeout:
+            self.clock.t += kwargs.get("timeout") or 0
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
-        failed = [n for n, line in enumerate(lines, 1) if self.refuse and self.refuse(line)]
-        out = "".join("%s\nCommand failed -:%d\n" % (self.error, n) for n in failed)
-        return Completed(1 if failed else 0, out)
+        self.clock.t += self.cost
+        out, failed = [], False
+        for number, line in enumerate(lines, 1):
+            said = self._answer(line)
+            if said:
+                failed = True
+                out += said + ["Command failed -:%d" % number]
+        return Completed(1 if failed else 0, "".join(x + "\n" for x in out))
 
     def verbs(self):
         return [batch[0].split()[1] for batch in self.batches]
+
+    def handles(self, pref):
+        """Every handle at `pref` on any interface."""
+        return sorted({h for at in self.rules.values() for h in at.get(pref, {})})
 
 
 #: Three switches in a row, h1 on s1 port 3, h4 on s3 port 3; s1-s2 on port 1/1, s2-s3 on 2/1.
@@ -128,10 +192,14 @@ EXIT = (3, 3, False)
 
 class WatchFixture(unittest.TestCase):
 
+    manifest = MANIFEST
+
     def setUp(self):
-        self.tc = FakeTc()
+        self.clock = Clock()
+        self.tc = FakeTc(clock=self.clock)
         self.said = []
-        self.watch = fw.Watch.from_manifest(MANIFEST, log=self.said.append, run=self.tc)
+        self.watch = fw.Watch.from_manifest(self.manifest, log=self.said.append, run=self.tc,
+                                            clock=self.clock)
 
     def sample(self, now, frame=None, point=ENTRY, rate=256):
         dpid, port, ingress = point
@@ -260,6 +328,10 @@ class WhatCanStartAWatchTest(unittest.TestCase):
         self.assertEqual(fw.watchable(ipv4_frame(protocol=1, sport=0x030F, dport=0)),
                          key(1, "10.0.0.2", "10.0.0.4", 3, 15))
         self.assertIsNone(fw.watchable(ipv4_frame(protocol=1, sport=0x0310, dport=0)))
+
+    def test_a_tagged_or_labelled_frame_cannot(self):
+        self.assertIsNone(fw.watchable(with_vlan_tag(ipv4_frame())))
+        self.assertIsNone(fw.watchable(with_labels(ipv4_frame(), [1000])))
 
     def test_a_first_fragment_cannot(self):
         first = ipv4_frame(fragment_word=0x2000)
@@ -400,6 +472,16 @@ class StartOnTheFirstSampleTest(WatchFixture):
             self.sample(t, rate=1)
         self.assertEqual(len(self.tc.batches), 1)
 
+    def test_a_tagged_or_labelled_sample_does_not_start_a_watch_and_a_plain_one_does(self):
+        self.sample(10.0, frame=with_vlan_tag(ipv4_frame()))
+        self.sample(10.1, frame=with_labels(ipv4_frame(), [1000]))
+        self.assertEqual(self.tc.batches, [])
+        self.assertEqual(fw.flow_of(with_vlan_tag(ipv4_frame())), UDP, "the same flow")
+        self.sample(10.2)
+        self.assertEqual(self.tc.verbs(), ["add"])
+        self.sample(10.3, frame=with_vlan_tag(ipv4_frame()), rate=1)
+        self.assertEqual(sum(self.flow().seen[10].values()), 256 + 1, "and it is counted")
+
     def test_a_frame_that_names_no_flow_runs_nothing(self):
         self.sample(10.0, frame=ethernet(ethertype=0x0806) + b"\x00" * 28)
         self.sample(10.0, frame=ipv4_frame(fragment_word=0x2000))
@@ -453,6 +535,13 @@ class LargeAndSmallTest(WatchFixture):
     def test_at_small_it_stays_without_one(self):
         self.watched_large_flow()
         self.feed(512, (15, 16, 17))
+        self.watch.tick(18.0)
+        self.assertFalse(self.flow().watched)
+        self.assertEqual(self.tc.verbs(), ["add", "del"])
+
+    def test_a_large_flow_that_has_ended_gets_no_rule_back(self):
+        self.watched_large_flow()
+        self.feed(100, (15, 16))                    # nothing in second 17: it has ended
         self.watch.tick(18.0)
         self.assertFalse(self.flow().watched)
         self.assertEqual(self.tc.verbs(), ["add", "del"])
@@ -586,8 +675,9 @@ class RefusalTest(WatchFixture):
             self.sample(10.0 + n, frame=ipv4_frame(sport=2000 + n))
         self.assertTrue(self.watch.stopped)
         self.assertEqual(len(self.said), 1)
-        self.assertIn("low-rate flows are not followed on this machine", self.said[0])
+        self.assertIn("low-rate flows are not followed any more on this machine", self.said[0])
         self.assertIn('Error: Unknown action "police".', self.said[0])
+        self.assertIn("the rules already placed stay until the network is taken down", self.said[0])
         self.assertEqual(len(self.said[0].splitlines()), 1)
         self.sample(20.0, frame=ipv4_frame(sport=3000))
         self.watch.tick(21.0)
@@ -606,48 +696,233 @@ class RefusalTest(WatchFixture):
         self.assertFalse(self.watch.stopped)
         self.assertEqual(self.said, [])
 
-    def test_tc_has_a_time_limit_and_one_that_ran_out_is_taken_back(self):
+    def test_tc_has_a_time_limit_of_about_a_second(self):
+        self.assertLessEqual(fw.TC_TIMEOUT_S, 1.0)
         self.tc.timeout = True
         self.sample(10.0)
         self.assertEqual(self.tc.kwargs[0]["timeout"], fw.TC_TIMEOUT_S)
+
+    def test_a_run_that_ran_out_of_time_is_taken_back_and_its_handle_set_aside(self):
+        self.tc.timeout = True
+        self.sample(10.0)
         self.assertEqual(self.tc.verbs(), ["add", "del"])
         self.assertEqual(self.watch.counters.watch_refused, 1)
-        self.assertEqual(self.watch.refusals_in_a_row, 1)
+        self.assertEqual(self.watch.refusals_in_a_row, 2, "the add and its take-back")
+        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertNotIn(1, self.watch.free)
+
+    def test_a_hung_tc_stops_the_watcher_after_three_runs(self):
+        self.tc.timeout = True
+        self.sample(10.0)
+        self.sample(11.0, frame=ipv4_frame(sport=2))
+        self.assertTrue(self.watch.stopped)
+        self.assertEqual(len(self.tc.batches), 3)
+        self.assertIn("tc did not finish within 1 s", self.said[0])
+        self.sample(12.0, frame=ipv4_frame(sport=3))
+        self.watch.tick(13.0)
+        self.assertEqual(len(self.tc.batches), 3)
+
+    def test_one_interface_that_always_refuses_stops_the_watcher_after_three_flows(self):
+        # Every add is refused in part and taken back; without counting partial refusals this
+        # would cost an add and a take-back for every new flow, for ever.
+        self.tc.refuse = lambda line: line.startswith("filter add") and "s3-eth3 egress" in line
+        for n in range(10):
+            self.sample(10.0 + n * 0.01, frame=ipv4_frame(sport=n))
+        self.assertTrue(self.watch.stopped)
+        # the third add stops it; its take-back is not run (nothing is run once stopped)
+        self.assertEqual(self.tc.verbs(), ["add", "del", "add", "del", "add"])
+        self.assertEqual(len(self.said), 1)
+
+
+class MoreBranchesTest(WatchFixture):
+
+    def test_a_change_refused_in_full_keeps_the_old_rule(self):
+        self.sample(10.5)
+        for t in (11.5, 12.5, 13.5):
+            self.sample(t, rate=160)
+        self.tc.refuse = lambda line: line.startswith("filter replace")
+        self.watch.tick(14.0)
+        self.assertEqual(self.tc.verbs(), ["add", "replace"])
+        self.assertTrue(self.flow().watched)
+        self.assertEqual(self.flow().every, 1)
+        self.assertEqual(self.watch.counters.watch_refused, 1)
+
+    def test_no_tc_at_all_stops_the_watcher_after_three_tries(self):
+        def missing(argv, **kwargs):
+            raise FileNotFoundError(2, "No such file or directory", "tc")
+        self.watch.run = missing
+        for n in range(4):
+            self.sample(10.0 + n, frame=ipv4_frame(sport=n))
+        self.assertTrue(self.watch.stopped)
+        self.assertEqual(self.watch.tc_runs, 3)
+        self.assertIn("No such file or directory", self.said[0])
+
+    def test_flows_without_a_rule_are_remembered_up_to_four_times_the_places(self):
+        for n in range(4 * 64 + 10):
+            k = fw.FlowKey(17, 1, 2, n, 9)
+            flow = self.watch.flows[k] = fw._Flow(k, 10.0 + n * 0.001)
+        self.watch.tick(11.0)
+        self.assertEqual(len(self.watch.flows), 4 * 64)
+        self.assertNotIn(fw.FlowKey(17, 1, 2, 0, 9), self.watch.flows, "the longest silent go")
+
+
+class TheHandleIsReusedOnlyWhenNothingIsLeftTest(WatchFixture):
+    """A handle goes back to the free list only after a delete that left nothing behind."""
+
+    manifest = dict(MANIFEST, flow_watch=2)
+
+    def watch_udp_then_let_it_go_idle(self, delete_times_out):
+        """UDP gets handle 1 at 10.0; at 25.0 it is idle and its delete runs (a timed-out run
+        spends the rest of second 25, so the tests go on in second 26)."""
+        self.sample(10.0)
+        self.tc.timeout = delete_times_out
+        self.watch.tick(25.0)
+        self.tc.timeout = False
+
+    def test_a_clean_delete_frees_the_handle_for_the_same_preference(self):
+        self.watch_udp_then_let_it_go_idle(delete_times_out=False)
+        self.assertEqual(self.watch.set_aside, {})
+        self.sample(26.0, frame=ipv4_frame(sport=7))
+        self.assertTrue(self.watch.flows[fw.watchable(ipv4_frame(sport=7))].slot in (1, 2))
+        self.assertEqual(self.watch.counters.watch_refused, 0)
+
+    def test_a_delete_that_timed_out_keeps_the_handle_from_the_other_preference(self):
+        self.watch_udp_then_let_it_go_idle(delete_times_out=True)
+        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertEqual(self.tc.handles(27), [1], "the stale rule is still in tc")
+        ping = ipv4_frame(protocol=1, sport=0x0800, dport=0)
+        self.sample(26.0, frame=ping)
+        self.assertEqual(self.watch.flows[fw.watchable(ping)].slot, 2)
+        self.assertEqual(self.tc.handles(28), [2])
+
+    def test_the_old_flow_coming_back_waits_for_the_retry_and_is_then_not_refused(self):
+        self.watch_udp_then_let_it_go_idle(delete_times_out=True)
+        ping = ipv4_frame(protocol=1, sport=0x0800, dport=0)
+        self.sample(26.0, frame=ping)                       # takes handle 2
+        self.sample(26.1)                                   # the UDP flow again: no place
+        self.assertEqual(self.watch.counters.watch_full, 1)
+        self.assertNotIn(UDP, self.watch.flows)
+        self.watch.tick(27.0)                               # the retry
+        self.assertEqual(self.watch.set_aside, {})
+        self.assertEqual(self.tc.handles(27), [])
+        self.sample(27.1)
+        self.assertEqual(self.watch.flows[UDP].slot, 1)
+        self.assertEqual(self.watch.counters.watch_refused, 1, "only the delete that timed out")
+
+    def test_a_delete_refused_for_a_real_reason_is_set_aside_and_tried_again(self):
+        self.sample(10.0)
+        self.tc.refuse = lambda line: line.startswith("filter del dev s2-eth1")
+        self.watch.tick(25.0)
+        self.assertEqual(self.watch.set_aside, {1: 27})
+        self.assertEqual(self.watch.counters.watch_refused, 1)
+        self.watch.tick(26.0)
+        self.assertEqual(self.watch.set_aside, {1: 27}, "still refused, still set aside")
+        self.tc.refuse = None
+        self.watch.tick(27.0)
+        self.assertEqual(self.watch.set_aside, {})
+        self.assertIn(1, self.watch.free)
+
+    def test_a_take_back_where_the_rule_never_was_is_clean(self):
+        self.tc.refuse = lambda line: line.startswith("filter add") and "s1-eth1 " in line
+        self.sample(10.0)
+        self.assertEqual(self.tc.verbs(), ["add", "del"])
+        self.assertEqual(self.watch.set_aside, {})
+        self.assertIn(1, self.watch.free)
+        self.assertEqual(self.tc.handles(27), [])
+
+    def test_set_aside_handles_shrink_the_places(self):
+        self.watch_udp_then_let_it_go_idle(delete_times_out=True)
+        self.sample(26.0, frame=ipv4_frame(sport=8))        # handle 2
+        self.sample(26.1, frame=ipv4_frame(sport=9))
+        self.assertEqual(self.watch.counters.watch_full, 1)
+        self.assertEqual(self.watch.watched_count(), 1)
+
+    def test_the_retry_waits_for_the_budget(self):
+        self.watch_udp_then_let_it_go_idle(delete_times_out=True)
+        self.watch.spent = fw.BUDGET_S
+        self.watch.budget_second = 26
+        runs = len(self.tc.batches)
+        self.watch.tick(26.5)
+        self.assertEqual(len(self.tc.batches), runs)
+        self.assertEqual(self.watch.set_aside, {1: 27})
+
+
+class TheRealTcLinesClassifyTest(unittest.TestCase):
+    """What the real tc printed (brief-fix1's table), read line by line."""
+
+    def test_each_failed_line_gets_the_text_printed_before_it(self):
+        out = ("Error: Parent Qdisc doesn't exists.\n" + KERNEL + "\nCommand failed -:2\n"
+               'Cannot find device "zz"\nCommand failed -:4\n')
+        self.assertEqual(fw.failed_lines(out, 4), {
+            2: "Error: Parent Qdisc doesn't exists. " + KERNEL,
+            4: 'Cannot find device "zz"'})
+
+    def test_a_delete_that_found_nothing_is_clean(self):
+        for said in ("Error: Filter with specified priority/protocol not found.",
+                     "Error: Specified filter handle not found.",
+                     "Error: Cannot find specified filter chain.",
+                     "Error: Parent Qdisc doesn't exists.", 'Cannot find device "zz"'):
+            out = said + "\n" + KERNEL + "\nCommand failed -:1\n"
+            self.assertEqual(fw.classify(1, out, ["a", "b"], deleting=True)[0], fw.CLEAN, said)
+            self.assertEqual(fw.classify(1, out, ["a", "b"])[0], fw.PARTIAL, said)
+
+    def test_a_delete_refused_for_another_reason_is_not_clean(self):
+        out = ("Error: Specified filter handle not found.\n" + KERNEL + "\nCommand failed -:1\n"
+               "Error: Operation not permitted.\n" + KERNEL + "\nCommand failed -:2\n")
+        self.assertEqual(fw.classify(1, out, ["a", "b"], deleting=True)[0], fw.REFUSED)
+        self.assertEqual(fw.classify(1, "", ["a"], deleting=True)[0], fw.UNSURE)
 
 
 class BudgetTest(WatchFixture):
 
-    def test_a_port_scan_costs_a_bounded_number_of_tc_runs_a_second(self):
+    def test_a_port_scan_costs_a_bounded_amount_of_tc_time_a_second(self):
         # 10000 one-packet flows, 500 a second for twenty seconds, ticking all the while: the
         # places fill, silent flows give theirs up, idle ones are removed, all inside the budget.
         per_second = {}
         for n in range(10000):
             now = 100.0 + n / 500.0
-            before = self.watch.tc_runs
+            before = self.clock.t
             self.sample(now, frame=ipv4_frame(sport=n % 65536, dport=n // 65536 + 1))
             self.watch.tick(now)
-            per_second[int(now)] = per_second.get(int(now), 0) + self.watch.tc_runs - before
-        self.assertLessEqual(max(per_second.values()), fw.WRITES_PER_S + 1)
-        self.assertLessEqual(self.watch.counters.watch_added,
-                             20 * (fw.WRITES_PER_S - fw.UPKEEP_WRITES))
+            per_second[int(now)] = per_second.get(int(now), 0) + self.clock.t - before
+        self.assertLessEqual(max(per_second.values()), fw.BUDGET_S + self.tc.cost + 1e-9)
         self.assertGreater(self.watch.counters.watch_removed, 0, "places were given up")
         self.assertGreater(self.watch.counters.watch_throttled + self.watch.counters.watch_full,
                            9000)
         self.assertLessEqual(len(self.watch.flows), 64 + fw.UNWATCHED_FACTOR * 64)
 
-    def test_new_flows_leave_the_upkeep_share_of_each_second(self):
-        for n in range(20):
-            self.sample(10.0 + n * 0.01, frame=ipv4_frame(sport=n))
-        self.assertEqual(self.watch.counters.watch_added, fw.WRITES_PER_S - fw.UPKEEP_WRITES)
-        self.assertEqual(self.watch.counters.watch_throttled, 20 - (fw.WRITES_PER_S - fw.UPKEEP_WRITES))
-        self.sample(11.0, frame=ipv4_frame(sport=99))
-        self.assertEqual(self.watch.counters.watch_added, fw.WRITES_PER_S - fw.UPKEEP_WRITES + 1)
+    def test_a_fast_tc_follows_many_new_flows_at_once(self):
+        # 48 pings starting together, 3 ms a run: all within the first second's budget for new
+        # flows -- 34 runs fit under 100 ms -- and the rest in the next.
+        self.tc.cost = 0.003
+        for n in range(48):
+            self.sample(10.0 + n * 0.001, frame=ipv4_frame(protocol=1, sport=0x0800, dport=0,
+                                                         src="10.0.1.%d" % n))
+        self.assertEqual(self.watch.counters.watch_added, 34)
+        for n in range(48):
+            self.sample(11.0 + n * 0.001, frame=ipv4_frame(protocol=1, sport=0x0800, dport=0,
+                                                         src="10.0.1.%d" % n))
+        self.assertEqual(self.watch.counters.watch_added, 48)
 
-    def test_writes_refused_in_part_stay_within_the_budget_plus_one(self):
-        self.tc.refuse = lambda line: "s3-eth3 egress" in line and line.startswith("filter add")
-        for n in range(50):
+    def test_new_flows_leave_the_rest_of_the_second_for_upkeep(self):
+        for n in range(30):
             self.sample(10.0 + n * 0.01, frame=ipv4_frame(sport=n))
-        self.assertLessEqual(len(self.tc.batches), fw.WRITES_PER_S + 1)
+        self.assertEqual(self.watch.counters.watch_added, 20)
+        self.assertEqual(self.watch.counters.watch_throttled, 10)
+        self.assertLess(self.watch.spent, fw.BUDGET_S, "removals and changes still have time")
+
+    def test_a_slow_tc_holds_itself_back(self):
+        self.tc.cost = 0.4
+        for n in range(10):
+            self.sample(10.0 + n * 0.01, frame=ipv4_frame(sport=n))
+        self.assertEqual(len(self.tc.batches), 1)
+        self.sample(11.0, frame=ipv4_frame(sport=99))
+        self.assertEqual(len(self.tc.batches), 2)
+
+    def test_take_backs_are_charged_too(self):
+        self.tc.refuse = lambda line: line.startswith("filter add") and "s1-eth1 " in line
+        self.sample(10.0)
+        self.assertAlmostEqual(self.watch.spent, 2 * self.tc.cost)
 
 
 class IdleFabricTest(WatchFixture):
@@ -715,6 +990,136 @@ class TheRateTest(WatchFixture):
             for i in range(4):
                 self.sample(second + 0.1 + i / 4.0, rate=240)
         self.assertEqual(self.watch.rate(self.flow(), 14.0), 1000)
+
+
+# =============================================================================================
+# the real tc, in a private network of this test's own
+# =============================================================================================
+
+#: Runs inside `unshare -Urn`: a user and network namespace of its own, with root only there, two
+#: dummy interfaces and their clsact qdiscs; nothing outside it is touched, and it goes when the
+#: process ends. Prints what `tc filter show` read back after each step, as JSON.
+INSIDE = r"""
+import json, socket, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import flow_watch as fw
+
+def sh(*argv):
+    return subprocess.run(argv, capture_output=True, text=True).stdout
+
+def frame(protocol, a, b, src="10.0.0.2", dst="10.0.0.4"):
+    l4 = bytes([a, b, 0, 0]) if protocol == 1 else a.to_bytes(2, "big") + b.to_bytes(2, "big")
+    return (b"\x02" * 6 + b"\x01" * 6 + b"\x08\x00" + bytes([0x45, 0, 0, 28, 0, 1, 0, 0, 64,
+            protocol, 0, 0]) + socket.inet_aton(src) + socket.inet_aton(dst) + l4 + b"\x00" * 4)
+
+def show():
+    return {dev + " " + d: sh("tc", "filter", "show", "dev", dev, d)
+            for dev, d in (("d0", "ingress"), ("d0", "egress"), ("d1", "ingress"))}
+
+for dev in ("d0", "d1"):
+    sh("ip", "link", "add", dev, "type", "dummy")
+    sh("tc", "qdisc", "add", "dev", dev, "clsact")
+said = []
+watch = fw.Watch([("d0", "ingress"), ("d0", "egress"), ("d1", "ingress")], {(1, 1)}, 27, 128,
+                 256, 4, log=said.append)
+out = {}
+udp, tcp, icmp = frame(17, 47339, 5002), frame(6, 40000, 5201), frame(1, 8, 0)
+watch.on_sample(udp, 1, 1, True, 256, 10.0)
+watch.on_sample(tcp, 1, 1, True, 256, 11.0)
+watch.on_sample(icmp, 1, 1, True, 256, 12.0)
+out["added"] = show()
+for t in (12.5, 13.5, 14.5):
+    watch.on_sample(udp, 1, 1, True, 160, t)
+watch.tick(15.0)
+out["changed"] = show()
+watch.next_tick = None
+watch.on_sample(tcp, 1, 1, True, 1, 25.0)
+watch.on_sample(icmp, 1, 1, True, 1, 25.0)
+watch.tick(30.0)                     # the UDP flow is idle: removed
+out["udp_removed"] = show()
+watch.next_tick = None
+watch.tick(45.0)                     # all idle
+out["all_removed"] = show()
+sh("tc", "qdisc", "del", "dev", "d1", "clsact")
+watch.on_sample(frame(17, 1111, 2222), 1, 1, True, 256, 46.0)
+out["taken_back"] = show()
+c = watch.counters
+out["counters"] = [c.watch_added, c.watch_changed, c.watch_removed, c.watch_refused]
+out["set_aside"], out["free"] = watch.set_aside, sorted(watch.free)
+out["stopped"], out["said"] = watch.stopped, said
+print(json.dumps(out))
+"""
+
+_PROBE = ("ip link add d0 type dummy && tc qdisc add dev d0 clsact && tc filter add dev d0 "
+          "ingress protocol ip pref 27 handle 1 flower ip_proto udp action police pkts_rate 40 "
+          "pkts_burst 20 conform-exceed continue/pipe action sample rate 1 group 27 trunc 128")
+
+
+class TheRealTcInAPrivateNetworkTest(unittest.TestCase):
+    """Add, change, remove and take-back of a UDP, a TCP and an ICMP rule with the real `tc`,
+    read back with `tc filter show`. Skipped, with the reason, where this machine does not let an
+    ordinary user make a private network (`unshare -Urn`) or its kernel lacks flower, police or
+    sample."""
+
+    result = None
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        for tool in ("unshare", "tc", "ip"):
+            if shutil.which(tool) is None:
+                raise unittest.SkipTest("no %s on PATH: the private-network check cannot run" % tool)
+        probe = subprocess.run(["unshare", "-Urn", "sh", "-c", _PROBE], capture_output=True,
+                               text=True, timeout=60)
+        if probe.returncode != 0:
+            raise unittest.SkipTest("this machine refuses a private network with a flow rule "
+                                    "(`unshare -Urn`, flower, police, sample): %s"
+                                    % (probe.stderr.strip().splitlines() or ["rc %d"
+                                                                             % probe.returncode])[0])
+        run = subprocess.run(["unshare", "-Urn", sys.executable, "-c", INSIDE,
+                              os.path.join(PROXY_DIR, "mininet")],
+                             capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        if run.returncode != 0:
+            raise AssertionError("the run in the private network failed: " + run.stderr[-2000:])
+        import json
+        cls.result = json.loads(run.stdout)
+
+    def test_the_three_rules_are_in_tc_on_every_sampled_direction(self):
+        added = self.result["added"]
+        for where in ("d0 ingress", "d0 egress", "d1 ingress"):
+            for word in ("ip_proto udp", "ip_proto tcp", "ip_proto icmp"):
+                self.assertIn(word, added[where], where)
+        shown = added["d0 ingress"]
+        self.assertIn("handle 0x1", shown)
+        self.assertIn("dst_port 5002", shown)
+        self.assertIn("ip_proto tcp", shown)
+        self.assertIn("dst_port 5201", shown)
+        self.assertIn("pref 28", shown)
+        self.assertIn("icmp_type 8", shown)
+        self.assertIn("pkts_rate 40 pkts_burst 20 action continue/pipe", shown)
+        self.assertIn("sample rate 1/1 group 27 trunc_size 128", shown)
+
+    def test_the_change_is_in_tc(self):
+        for where, shown in self.result["changed"].items():
+            self.assertIn("pkts_rate 640 pkts_burst 320 action continue/pipe", shown, where)
+            self.assertIn("sample rate 1/16 group 27", shown, where)
+
+    def test_the_removals_leave_nothing(self):
+        for where, shown in self.result["udp_removed"].items():
+            self.assertNotIn("ip_proto udp", shown, where)
+            self.assertIn("ip_proto tcp", shown, where)
+        for shown in self.result["all_removed"].values():
+            self.assertNotIn("handle", shown)
+
+    def test_a_take_back_after_a_partial_add_leaves_nothing_and_frees_the_handle(self):
+        for where in ("d0 ingress", "d0 egress"):
+            self.assertNotIn("handle", self.result["taken_back"][where], where)
+        self.assertEqual(self.result["set_aside"], {})
+        self.assertEqual(self.result["free"], [1, 2, 3, 4])
+        self.assertEqual(self.result["counters"], [3, 1, 3, 1])
+        self.assertFalse(self.result["stopped"])
+        self.assertEqual(self.result["said"], [])
 
 
 if __name__ == "__main__":

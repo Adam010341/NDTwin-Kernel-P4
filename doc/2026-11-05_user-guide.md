@@ -1036,6 +1036,8 @@ reads 5.0 there.
 | bmv2 build | `p4_proxy/mininet/bmv2_binary_override` (section 2) | next bring-up |
 | package files, telemetry source (P4) | edit the package, or change `--telemetry`, and run `ndt up p4` again | that `ndt up p4` rebuilds the fabric (4.3) |
 | sampling rate (P4) | the `SAMPLE_RATE` constant in `p4_proxy/p4_src/ndtwin_switch.p4`, recompile (section 2) | after recompiling **and** restarting the fabric |
+| sampling rate, link telemetry (P4) | the `LINK_SAMPLE_RATE` constant in `p4_proxy/mininet/link_telemetry.py` | after `ndt down` and the next `ndt up p4` |
+| low-rate flows followed, link telemetry (P4) | the `LINK_FLOW_WATCH` constant in the same file (64; 0 turns it off; P4 application guide, section 6) | after `ndt down` and the next `ndt up p4` |
 
 There is no runtime switch for the P4 sampling rate. If you recompile while a fabric is up, `ndt
 status` reads the new JSON while the switches still run the old pipeline, so its sample rate describes
