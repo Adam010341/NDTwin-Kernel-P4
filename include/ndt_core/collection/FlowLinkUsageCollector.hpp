@@ -495,7 +495,6 @@ class FlowLinkUsageCollector
     inline std::string ourIpToString(uint32_t ipFront, uint32_t ipBack);
     inline uint32_t ipFromFrontBack(uint32_t ipFront, uint32_t ipBack);
     void calAvgFlowSendingRatesPeriodically();
-    void calAvgFlowSendingRatesImmediately();
     void testCalAvgFlowSendingRatesRandomly();
     void run(size_t numWorkers, size_t queueCapacity);
 
@@ -670,6 +669,17 @@ class FlowLinkUsageCollector
      * exactly one thread (the rate loop) calls this in production.
      */
     void runFlowRatePass();
+
+    /**
+     * @brief Republishes every flow's `_in_the_last_sec` rates from its sliding window.
+     *
+     * [Co-developed with claude code -- Adam]
+     *
+     * Protected for the same reason as runFlowRatePass: a test feeds samples through the ingest
+     * and reads the figure this publishes, without the thread that calls it at random
+     * intervals in production. Nothing else about it changed.
+     */
+    void calAvgFlowSendingRatesImmediately();
 
     /**
      * @brief Sampled bytes x sampling rate banked so far for one (agent IP, port).

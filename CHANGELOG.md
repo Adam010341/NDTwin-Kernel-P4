@@ -10,6 +10,17 @@ Refer to the git log for more details if you wish.
 
 ### Fixed
 
+#### Kernel
+
+- A flow's sending rate was worked out by multiplying every sample banked in the interval by
+  the sampling rate of the last sample. When one link reports the same flow at two sampling
+  rates within a second (1 in 1 and 1 in 256, say), the rate came out wrong by up to 256
+  times. Each sample is now counted at its own sampling rate when it arrives, for both the
+  rate over the last second (`..._in_the_last_sec`) and the periodic rate
+  (`..._in_the_proceeding_1sec_timeslot`), in bits and in packets. A flow sampled at one
+  constant rate reads the same as before. Tested with the same flow sampled at two rates in
+  either order; not yet run on a live fabric. (#237)
+
 #### P4 proxy
 
 - On a host that drops IPv6 loopback packets, a connect to `[::1]` gets no answer, so an agent
