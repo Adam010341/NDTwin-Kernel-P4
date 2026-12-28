@@ -4,7 +4,9 @@
 [Co-developed with claude code -- Adam]
 
 `link_telemetry.py` attaches `tc ... action sample` filters to the
-switch-side veths; the kernel then multicasts a PSAMPLE_CMD_SAMPLE for one packet in every 256.
+switch-side veths; the kernel then multicasts a PSAMPLE_CMD_SAMPLE for one packet in every 256
+(and, for a low-rate flow `flow_watch.py` follows, for more of its packets: every sample carries
+the rate it was taken at). [Co-developed with claude code -- Adam]
 This program joins that multicast group, maps each sample back to the (dpid, port) the filter
 was attached to, and hands it to `proxy_agent/sflow_emitter.py` -- the SAME builder the
 cooperative path uses, so the bytes that reach the NDTwin kernel's collector are the bytes it
@@ -24,7 +26,10 @@ WHAT IT NEEDS AND WHY
 
 WHAT IT PRINTS. One statistics line to stderr every `--stats-interval` seconds (default 10),
 and one final line on the way out. Every drop has a named counter: a sample this program threw
-away is a number an operator can read, not a gap in a graph.
+away is a number an operator can read, not a gap in a graph. With the low-rate flow watch
+(`flow_watch.py`) on, also one line at the start (`following up to N low-rate flows`) and one
+line if the watch stops or cannot start, saying why; its counters are in the statistics line.
+[Co-developed with claude code -- Adam]
 
 THE DECODER COMES FROM A LIVE SPIKE. The netlink/genetlink plumbing below is carried over from
 a standalone psample listener that was run live on 2026-09-17, so what follows was MEASURED
@@ -286,6 +291,10 @@ class PortMap:
         self.rate = int(document.get("rate") or 0)
         self.group = document.get("group")
         self.sub_agent_id = int(document.get("sub_agent_id") or 0)
+        # [Co-developed with claude code -- Adam] How many low-rate flows to follow; a manifest
+        # without the key follows none. The document is kept for flow_watch.Watch.from_manifest.
+        self.flow_watch = document.get("flow_watch") or 0
+        self.document = document
         collector = document.get("collector") or list(sflow_emitter.DEFAULT_COLLECTOR)
         self.collector = (collector[0], int(collector[1]))
         self.agents = {}
@@ -368,7 +377,13 @@ class Stats:
 
     FIELDS = ("samples", "emitted", "dropped_unknown_ifindex", "dropped_no_direction",
               "dropped_ambiguous_direction", "dropped_no_origsize", "dropped_other_group",
-              "dropped_decode_error", "emit_failed", "enobufs")
+              "dropped_decode_error", "emit_failed", "enobufs",
+              # [Co-developed with claude code -- Adam] The low-rate flow watch (flow_watch.py),
+              # at the end so no earlier column moves: flows with a rule now, rules added,
+              # changed, removed, writes tc refused, new flows turned away because every place
+              # was taken or because this second's tc runs were spent, and watcher errors.
+              "flows_watched", "watch_added", "watch_changed", "watch_removed", "watch_refused",
+              "watch_full", "watch_throttled", "watch_errors")
 
     def __init__(self, started=None):
         for name in self.FIELDS:
@@ -448,9 +463,51 @@ def build_emitter(ports: PortMap, emitter=None):
     return emitter
 
 
+def build_watch(ports, stats, report, run=None):
+    """The low-rate flow watcher the manifest asks for, or None. Never raises.
+
+    [Co-developed with claude code -- Adam]
+    A watcher that cannot be built (a manifest value it refuses) is said once and counted; the
+    samples go on without it.
+    """
+    if not ports.flow_watch:
+        return None
+    try:
+        if _HERE not in sys.path:
+            sys.path.insert(0, _HERE)
+        import flow_watch  # noqa: PLC0415 -- beside this file, standard library only
+        return flow_watch.Watch.from_manifest(
+            ports.document, counters=stats, run=run,
+            log=lambda line: report("psample_sflow_emitter: " + line))
+    except Exception as exc:                         # noqa: BLE001 -- the samples come first
+        stats.watch_errors += 1
+        report("psample_sflow_emitter: low-rate flows are not followed: %s" % exc)
+        return None
+
+
+def _watch_call(watch, call, stats, report):
+    """Run one watcher call; on any exception count it, say it once, and return None so the
+    loop carries on without the watcher. [Co-developed with claude code -- Adam]"""
+    try:
+        call(watch)
+        return watch
+    except Exception as exc:                         # noqa: BLE001 -- the samples come first
+        stats.watch_errors += 1
+        report("psample_sflow_emitter: low-rate flows are not followed any more after an "
+               "error in the watcher (%s: %s); the samples go on, and the rules already placed "
+               "stay until the network is taken down" % (type(exc).__name__, exc))
+        return None
+
+
 def run(sock, family_id, ports, emitter, stats, stop, stats_interval=10.0,
-        report=None, now=time.monotonic):
-    """The loop. `stop` is a zero-argument predicate, so SIGTERM is one flag and not a raise."""
+        report=None, now=time.monotonic, watch=None):
+    """The loop. `stop` is a zero-argument predicate, so SIGTERM is one flag and not a raise.
+
+    [Co-developed with claude code -- Adam]
+    `watch` (flow_watch.Watch, or None) is shown every sample that names a known interface,
+    after the sample has been sent on, and ticked on every turn of the loop -- the select's
+    half-second timeout makes that happen also when no sample arrives.
+    """
     report = report or (lambda line: print(line, file=sys.stderr, flush=True))
     next_stats = now() + stats_interval
     while not stop():
@@ -490,6 +547,16 @@ def run(sock, family_id, ports, emitter, stats, stop, stats_interval=10.0,
                     stats.credit(ports.names.get(dpid, f"s{dpid}"))
                 else:
                     stats.emit_failed += 1
+                if watch is not None:
+                    ingress = sample.ingress_port != 0
+                    port = sample.ingress_port if ingress else sample.egress_port
+                    at = now()
+                    watch = _watch_call(watch, lambda w: w.on_sample(
+                        sample.frame, dpid, port, ingress, sample.sampling_rate, at),
+                        stats, report)
+        if watch is not None:
+            at = now()
+            watch = _watch_call(watch, lambda w: w.tick(at), stats, report)
         if now() >= next_stats:
             report(stats.line())
             next_stats = now() + stats_interval
@@ -575,9 +642,14 @@ def main(argv=None) -> int:
           % (manifest_path, len(ports.switches()), ports.group, ports.rate, group_id,
              _netns_inode()),
           file=sys.stderr, flush=True)
+    watch = build_watch(ports, stats,
+                        lambda line: print(line, file=sys.stderr, flush=True))
+    if watch is not None:
+        print("psample_sflow_emitter: following up to %d low-rate flows" % watch.capacity,
+              file=sys.stderr, flush=True)
     try:
         run(sock, family_id, ports, emitter, stats, lambda: bool(stopping),
-            stats_interval=args.stats_interval)
+            stats_interval=args.stats_interval, watch=watch)
     finally:
         try:
             emitter.flush()

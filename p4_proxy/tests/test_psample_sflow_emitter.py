@@ -483,6 +483,8 @@ class TheStatisticsLineTest(unittest.TestCase):
             "psample_sflow_emitter: samples=5 emitted=4 dropped_unknown_ifindex=1 "
             "dropped_no_direction=0 dropped_ambiguous_direction=0 dropped_no_origsize=0 "
             "dropped_other_group=0 dropped_decode_error=0 emit_failed=0 enobufs=0 "
+            "flows_watched=0 watch_added=0 watch_changed=0 watch_removed=0 watch_refused=0 "
+            "watch_full=0 watch_throttled=0 watch_errors=0 "
             "per_switch=s1:2,s2:1 elapsed=12.3s")
         self.assertEqual(len(line.splitlines()), 1)
 
@@ -577,6 +579,150 @@ class TheBytesAreTheProxysBuilderTest(PortMapFixture):
         offset = 28 + 8 + 5 * 4
         input_port, output_port = struct.unpack_from(">II", expected, offset)
         self.assertEqual((input_port, output_port), (0, 3))
+
+
+class RecordingWatch:
+    """flow_watch.Watch, reduced to the two calls `run()` makes, with a shared event log."""
+
+    def __init__(self, events, raise_on=None):
+        self.events = events
+        self.samples = []
+        self.ticks = []
+        self.raise_on = raise_on
+
+    def on_sample(self, frame, dpid, port, ingress, rate, now):
+        self.events.append("watch")
+        self.samples.append((frame, dpid, port, ingress, rate))
+        if self.raise_on == "on_sample":
+            raise RuntimeError("boom")
+
+    def tick(self, now):
+        self.ticks.append(now)
+        if self.raise_on == "tick":
+            raise KeyError("tock")
+
+
+class OrderedEmitter(RecordingEmitter):
+
+    def __init__(self, events):
+        super().__init__()
+        self.events = events
+
+    def emit(self, dpid, sample, uptime_ms):
+        self.events.append("emit")
+        return super().emit(dpid, sample, uptime_ms)
+
+
+class TheFlowWatchHooksTest(PortMapFixture):
+    """The low-rate flow watch sees every sample that names a known interface, after it was sent
+    on; it ticks also when nothing arrives; and nothing it does can stop the samples.
+
+    [Co-developed with claude code -- Adam]"""
+
+    def run_with(self, datagrams, watch, emitter, idle_turns=0):
+        stop = [False]
+        clock = [0.0]
+        turns = [0]
+
+        def now():
+            clock[0] += 0.4
+            return clock[0]
+
+        def fake_select(r, w, x, t):
+            if sock.datagrams:
+                return r, [], []
+            turns[0] += 1
+            if turns[0] > idle_turns:
+                stop[0] = True
+            return [], [], []
+        said = []
+        sock = FakeNetlinkSocket(datagrams)
+        real_select = emitter_module.select.select
+        emitter_module.select.select = fake_select
+        try:
+            emitter_module.run(sock, FAMILY_ID, self.ports, emitter, self.stats,
+                               lambda: stop[0], stats_interval=1000.0, report=said.append,
+                               now=now, watch=watch)
+        finally:
+            emitter_module.select.select = real_select
+        return said
+
+    def test_every_sample_naming_a_known_interface_is_shown_after_it_was_sent_on(self):
+        events = []
+        watch = RecordingWatch(events)
+        message = b"".join([
+            encode_sample(a_sample(iifindex=1011, rate=256, data=b"\x01" * 40)),
+            encode_sample(a_sample(oifindex=1013, rate=1, data=b"\x02" * 40)),
+            encode_sample(a_sample(iifindex=999, rate=1, data=b"\x03" * 40)),
+        ])
+        self.run_with([message], watch, OrderedEmitter(events))
+        self.assertEqual(watch.samples, [(b"\x01" * 40, 1, 1, True, 256),
+                                         (b"\x02" * 40, 1, 3, False, 1)])
+        self.assertEqual(events, ["emit", "watch", "emit", "watch"])
+
+    def test_the_watcher_ticks_when_no_sample_arrives(self):
+        watch = RecordingWatch([])
+        self.run_with([], watch, RecordingEmitter(), idle_turns=4)
+        self.assertGreaterEqual(len(watch.ticks), 4)
+        self.assertEqual(watch.samples, [])
+
+    def test_a_watcher_that_raises_never_stops_the_samples(self):
+        events = []
+        watch = RecordingWatch(events, raise_on="on_sample")
+        message = b"".join(encode_sample(a_sample(iifindex=1011)) for _ in range(3))
+        emitter = OrderedEmitter(events)
+        said = self.run_with([message], watch, emitter)
+        self.assertEqual(len(emitter.calls), 3)
+        self.assertEqual(self.stats.emitted, 3)
+        self.assertEqual(len(watch.samples), 1, "after the error the loop goes on without it")
+        self.assertEqual(watch.ticks, [])
+        self.assertEqual(self.stats.watch_errors, 1)
+        notes = [line for line in said if "not followed any more" in line]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("RuntimeError", notes[0])
+        self.assertIn("the rules already placed stay until the network is taken down", notes[0])
+
+    def test_a_tick_that_raises_never_stops_the_samples_either(self):
+        watch = RecordingWatch([], raise_on="tick")
+        message = encode_sample(a_sample(iifindex=1011))
+        emitter = RecordingEmitter()
+        said = self.run_with([message, message], watch, emitter, idle_turns=3)
+        self.assertEqual(len(emitter.calls), 2)
+        self.assertEqual(len(watch.ticks), 1)
+        self.assertEqual(len(watch.samples), 1)
+        self.assertEqual(self.stats.watch_errors, 1)
+        self.assertEqual(len([line for line in said if "not followed any more" in line]), 1)
+
+    def test_a_manifest_without_the_key_builds_no_watcher(self):
+        said = []
+        self.assertEqual(self.ports.flow_watch, 0)
+        self.assertIsNone(emitter_module.build_watch(self.ports, self.stats, said.append))
+        self.assertEqual(said, [])
+
+    def test_a_manifest_with_the_key_builds_one_of_that_size_counting_into_the_stats(self):
+        document = dict(json.loads(json.dumps(MANIFEST)), flow_watch=64)
+        ports = emitter_module.PortMap(document)
+        watch = emitter_module.build_watch(ports, self.stats, [].append)
+        self.assertEqual(watch.capacity, 64)
+        self.assertIs(watch.counters, self.stats)
+        self.assertEqual(len(watch.interfaces), 4)
+
+    def test_a_watcher_that_cannot_be_built_is_said_once_and_the_samples_go_on(self):
+        document = dict(json.loads(json.dumps(MANIFEST)), flow_watch=64)
+        document["switches"][0]["ports"]["1"]["ifname"] = "s1-eth1;reboot"
+        said = []
+        watch = emitter_module.build_watch(emitter_module.PortMap(document), self.stats,
+                                           said.append)
+        self.assertIsNone(watch)
+        self.assertEqual(self.stats.watch_errors, 1)
+        self.assertEqual(len(said), 1)
+        self.assertIn("low-rate flows are not followed", said[0])
+
+    def test_the_watch_counters_are_at_the_end_of_the_line(self):
+        self.assertEqual(emitter_module.Stats.FIELDS[-8:], (
+            "flows_watched", "watch_added", "watch_changed", "watch_removed", "watch_refused",
+            "watch_full", "watch_throttled", "watch_errors"))
+        self.assertEqual(emitter_module.Stats.FIELDS[9], "enobufs")
 
 
 if __name__ == "__main__":

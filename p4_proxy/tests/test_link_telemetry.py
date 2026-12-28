@@ -379,6 +379,34 @@ class TheManifestTest(PlanFixture):
                          {"ifname": "s1-eth3", "ifindex": 1013, "key": 1013,
                           "ingress": True, "egress": True})
 
+    def test_it_records_how_many_low_rate_flows_the_emitter_follows(self):
+        # [Co-developed with claude code -- Adam] The emitter reads the number from here, so
+        # the constant, the file and the emitter's watcher must all say the same.
+        self.assertEqual(link_telemetry.LINK_FLOW_WATCH, 64)
+        link_telemetry.write_manifest(self.plan(), 1, path=self.path)
+        with open(self.path) as fh:
+            document = json.load(fh)
+        self.assertEqual(document["flow_watch"], 64)
+        import psample_sflow_emitter  # noqa: PLC0415
+        ports = psample_sflow_emitter.PortMap(document)
+        stats = psample_sflow_emitter.Stats(started=0.0)
+        watch = psample_sflow_emitter.build_watch(ports, stats, [].append)
+        self.assertEqual(watch.capacity, 64)
+        # one rule line per sampled direction: an ingress filter on every port, an egress one
+        # on every port facing a host
+        plan = self.plan()
+        self.assertEqual(len(watch.interfaces), plan.ingress_filters() + plan.egress_filters())
+
+    def test_a_plan_that_follows_none_says_zero_and_the_emitter_follows_none(self):
+        import dataclasses  # noqa: PLC0415
+        import psample_sflow_emitter  # noqa: PLC0415
+        plan = dataclasses.replace(self.plan(), flow_watch=0)
+        document = link_telemetry.manifest_document(plan, 1)
+        self.assertEqual(document["flow_watch"], 0)
+        stats = psample_sflow_emitter.Stats(started=0.0)
+        self.assertIsNone(psample_sflow_emitter.build_watch(
+            psample_sflow_emitter.PortMap(document), stats, [].append))
+
     def test_it_records_the_tc_commands_so_the_file_says_what_was_installed(self):
         plan = self.plan()
         document = link_telemetry.write_manifest(plan, 1, path=self.path)
