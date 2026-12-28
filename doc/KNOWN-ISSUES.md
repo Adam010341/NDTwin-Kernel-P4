@@ -355,7 +355,8 @@ follow: a followed flow stays in the default view while it sends about one packe
 (`doc/2026-01-02_ndt_api.md`, section 4, `path`).
 
 On a live fabric on 2026-12-28 (ten bmv2 switches, link telemetry, 24 pings of 20 packets a second) the
-default view listed the pings in 98 % of the reads, against 54 % without following.
+default view listed the pings in 98 % of the reads from 8 s after they started, against 54 % without
+following.
 
 **Why.** A flow is "active" only if a sample for it arrived in the last 3 seconds
 (`include/ndt_core/collection/FlowLinkUsageCollector.hpp:91`), and the per-edge flow sets used by the

@@ -1845,7 +1845,7 @@ section "19. 🔴 'ndt status' names the telemetry source, the emitter and the s
 # WRITES IT.
 #
 # 🔴 NOT A HAND-WRITTEN DICT. An earlier version wrote the key `emitter_pid`;
-# link_telemetry.manifest_document writes `pid` (link_telemetry.py:402-405), and its switches are a
+# link_telemetry.manifest_document writes `pid` (link_telemetry.py:421), and its switches are a
 # LIST, not a dict. All 391 cells were green over an `ndt` reader that would have answered
 # `unreadable` for every real fabric: verify_p4_telemetry requires a `link` switch's emitter to be
 # alive, so [3/3] would have failed on every `--telemetry link` and on `auto` over a foreign
