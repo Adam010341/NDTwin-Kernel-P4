@@ -56,7 +56,7 @@ SURVIVOR_LIST=()
 harness_fault() {
     printf '\n🔴 HARNESS FAULT: %s\n' "$1" >&2
     printf '   This run measured nothing. It is not a pass and not a survivor count.\n' >&2
-    printf '   Reached mutation slot %d of 13.\n' "$MUTATIONS" >&2
+    printf '   Reached mutation slot %d of 16.\n' "$MUTATIONS" >&2
     exit 2
 }
 
@@ -160,8 +160,9 @@ printf '  ✅ green -- %s\n' "$(grep -o '\[  PASSED  \].*' <<<"$base_out" | head
 
 # --- F1: the defect itself ------------------------------------------------------------------
 # This restores the expression the kernel actually shipped, less the sampling multiplier the
-# ingest now applies per sample: delta * 8, with no division. Seeing the named test red against it IS the "seen failing against the unfixed code"
-# observation for this fix, and unlike a one-off manual check it is reproducible.
+# ingest now applies per sample: delta * 8, with no division. Seeing the named test red against
+# it IS the "seen failing against the unfixed code" observation for this fix, and unlike a
+# one-off manual check it is reproducible.
 run_mutation "F1. drop the division on the BIT rate (restores the shipped defect)" "$SFT" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
@@ -211,39 +212,51 @@ assert old in s, "anchor missing"
 p.write_text(s.replace(old,new,1))
 ' TheFlowDivisorStartsAtASentinelNotZero
 
-# --- S1-S8: EACH SAMPLE IS SCALED BY ITS OWN SAMPLING RATE ---------------------------------
+# --- S1-S9: EACH SAMPLE IS SCALED BY ITS OWN SAMPLING RATE ---------------------------------
 # [Co-developed with claude code -- Adam]
 # The ingest credits every sample of a flow with frameLength x its own rate (bytes) and its own
 # rate (packets), and the sliding window keeps both. These mutations take that away one piece at
 # a time. The tests they name feed real datagrams through the ingest at two rates on one link.
-# A mutation that touches the ingress line and the egress line of one branch does both on
-# purpose, so that the test of either side can kill it.
+# The existing-flow lines (S1, S2) are one mutant per side, ingress and egress, because each side
+# is a separate line of code and only a test that takes that side can see it go wrong.
 
-run_mutation "S1. an existing flow's bytes are not scaled" "$FLUC" '
+run_mutation "S1a. an existing flow's ingress bytes are credited unscaled" "$FLUC" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="stats.ingressByteCountCurrent += scaledBytes;"
 assert s.count(old)==1, "anchor missing"
 s=s.replace(old,"stats.ingressByteCountCurrent += uint64_t(frameLength);",1)
+p.write_text(s)
+' FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+
+run_mutation "S1b. an existing flow's egress bytes are credited unscaled" "$FLUC" '
+import sys,pathlib
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="stats.egressByteCountCurrent += scaledBytes;"
 assert s.count(old)==1, "anchor missing"
 s=s.replace(old,"stats.egressByteCountCurrent += uint64_t(frameLength);",1)
 p.write_text(s)
-' FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+' FlowIngestScalesAnEgressOnlySampleToo
 
-run_mutation "S2. an existing flow's packets are not scaled" "$FLUC" '
+run_mutation "S2a. an existing flow's ingress packets are credited unscaled" "$FLUC" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="stats.ingresspacketCountCurrent += scaledPackets;"
 assert s.count(old)==1, "anchor missing"
 s=s.replace(old,"stats.ingresspacketCountCurrent += 1;",1)
+p.write_text(s)
+' FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+
+run_mutation "S2b. an existing flow's egress packets are credited unscaled" "$FLUC" '
+import sys,pathlib
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="stats.egresspacketCountCurrent += scaledPackets;"
 assert s.count(old)==1, "anchor missing"
 s=s.replace(old,"stats.egresspacketCountCurrent += 1;",1)
 p.write_text(s)
-' FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+' FlowIngestScalesAnEgressOnlySampleToo
 
-run_mutation "S3. a new flow's first sample is not scaled" "$FLUC" '
+run_mutation "S3. a new flow's first sample is credited unscaled (counters)" "$FLUC" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="stats.ingressByteCountCurrent = scaledBytes;"
@@ -265,25 +278,26 @@ run_mutation "S4. the sliding window sums raw frame lengths" "$FLUC" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 assert s.count("stats.packetQueue.push({scaledBytes,")==2, "anchor missing"
-p.write_text(s.replace("stats.packetQueue.push({scaledBytes,","stats.packetQueue.push({frameLength,"))
+p.write_text(s.replace("stats.packetQueue.push({scaledBytes,",
+                       "stats.packetQueue.push({frameLength,"))
 ' FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
 
 run_mutation "S5. the sliding window counts samples instead of packets" "$FLUC" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-old="uint64_t estimatedPackets = packetQueueTemp.getPacketSum();"
-new="uint64_t estimatedPackets = packetQueueTemp.size();"
+old="uint64_t estimatedPackets = window.scaledPackets;"
 assert s.count(old)==1, "anchor missing"
-p.write_text(s.replace(old,new,1))
+s=s.replace(old,"uint64_t estimatedPackets = packetQueueTemp.size();",1)
+p.write_text(s)
 ' FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
 
 run_mutation "S6. a sampling rate of 0 is kept as 0" "$FLUC" '
 import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="const uint64_t sampleRate = (samplingRate > 0) ? samplingRate : 1;"
-new="const uint64_t sampleRate = samplingRate;"
 assert s.count(old)==1, "anchor missing"
-p.write_text(s.replace(old,new,1))
+s=s.replace(old,"const uint64_t sampleRate = samplingRate;",1)
+p.write_text(s)
 ' FlowIngestCountsARateOfZeroAsOne
 
 run_mutation "S7. an expired sample leaves its packets in the window" "$SFT" '
@@ -291,7 +305,8 @@ import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="            m_packetSum -= m_queue.front().scaledPackets;\n"
 assert s.count(old)==1, "anchor missing"
-p.write_text(s.replace(old,"",1))
+s=s.replace(old,"",1)
+p.write_text(s)
 ' TheWindowExpiresBytesAndPacketsTogether
 
 run_mutation "S8. an expired sample leaves its bytes in the window" "$SFT" '
@@ -299,8 +314,18 @@ import sys,pathlib
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 old="            m_sum -= m_queue.front().scaledBytes;\n"
 assert s.count(old)==1, "anchor missing"
-p.write_text(s.replace(old,"",1))
+s=s.replace(old,"",1)
+p.write_text(s)
 ' TheWindowExpiresBytesAndPacketsTogether
+
+run_mutation "S9. frame length x rate is cut to 32 bits" "$FLUC" '
+import sys,pathlib
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="const uint64_t scaledBytes = uint64_t(frameLength) * sampleRate;"
+assert s.count(old)==1, "anchor missing"
+s=s.replace(old,"const uint64_t scaledBytes = uint32_t(frameLength * sampleRate);",1)
+p.write_text(s)
+' FlowIngestKeepsAProductOfTwoToThe32AndMore
 
 # --- after restore --------------------------------------------------------------------------
 restore_all || harness_fault "a source did not come back byte-identical after the last mutation"

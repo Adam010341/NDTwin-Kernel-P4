@@ -2476,9 +2476,12 @@ FlowLinkUsageCollector::calAvgFlowSendingRatesImmediately()
                 // [Co-developed with claude code -- Adam]
                 // The window already holds what its samples stand for (each was scaled by its
                 // own sampling rate when it was banked), so these two are sums, not products.
-                // size() only says whether the hop has a sample in the window.
-                uint64_t estimatedBytes = packetQueueTemp.getSum();
-                uint64_t estimatedPackets = packetQueueTemp.getPacketSum();
+                // size() only says whether the hop has a sample in the window. One call reads
+                // both sums after a single refresh: two calls, each refreshing on its own, could
+                // see a sample that expired between them in the bytes and not in the packets.
+                const auto window = packetQueueTemp.sums();
+                uint64_t estimatedBytes = window.scaledBytes;
+                uint64_t estimatedPackets = window.scaledPackets;
 
                 accumulatedEstimatedBytes += estimatedBytes;
                 accumulatedEstimatedPackets += estimatedPackets;

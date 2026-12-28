@@ -63,14 +63,23 @@
  * so oneHopFlow below fills the counters as the ingest does, and the FlowIngest* tests at the
  * end feed real datagrams through the ingest and read both rate figures a flow publishes.
  *
- *   S1. existing flow: bytes not scaled      -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
- *   S2. existing flow: packets not scaled    -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
- *   S3. new flow: not scaled                 -> FlowIngestScalesEachSampleByItsOwnRateHighThenLow
- *   S4. the window sums raw frame lengths    -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
- *   S5. the window counts samples            -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
- *   S6. a rate of 0 is kept as 0             -> FlowIngestCountsARateOfZeroAsOne
- *   S7. expiry leaves the window's packets   -> TheWindowExpiresBytesAndPacketsTogether
- *   S8. expiry leaves the window's bytes     -> TheWindowExpiresBytesAndPacketsTogether
+ *   S1a. existing flow, ingress: bytes unscaled   -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S1b. existing flow, egress: bytes unscaled    -> FlowIngestScalesAnEgressOnlySampleToo
+ *   S2a. existing flow, ingress: packets unscaled -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S2b. existing flow, egress: packets unscaled  -> FlowIngestScalesAnEgressOnlySampleToo
+ *   S3.  new flow: counters unscaled              -> FlowIngestScalesEachSampleByItsOwnRateHighThenLow
+ *   S4.  the window sums raw frame lengths        -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S5.  the window counts samples                -> FlowIngestScalesEachSampleByItsOwnRateLowThenHigh
+ *   S6.  a rate of 0 is kept as 0                 -> FlowIngestCountsARateOfZeroAsOne
+ *   S7.  expiry leaves the window's packets       -> TheWindowExpiresBytesAndPacketsTogether
+ *   S8.  expiry leaves the window's bytes         -> TheWindowExpiresBytesAndPacketsTogether
+ *   S9.  frame x rate is cut to 32 bits           -> FlowIngestKeepsAProductOfTwoToThe32AndMore
+ *
+ * Two separate refreshes of the window (one per sum) cannot be caught here: the refresh reads
+ * the steady clock inside the queue and the collector's read goes through one call, so a test
+ * would need the collector to take a clock. AutoRefreshQueue::sumsAt() is the seam for the
+ * queue itself (TheWindowEdgeSampleIsInBothSumsOrNeither); the single call in
+ * calAvgFlowSendingRatesImmediately is held by its comment and by there being no other getter.
  */
 #include <arpa/inet.h>
 #include <chrono>
@@ -581,11 +590,12 @@ udpFrame(size_t payloadBytes)
 
 /// One sample as the ingest sees it: a frame of `frameLength` bytes (at least 42), sampled at
 /// 1 in `rate`, taken on the ingress side or, with `ingressSide` false, on the egress side only.
+/// Every sample names all three fields.
 struct IngestSample
 {
     uint32_t frameLength;
     uint32_t rate;
-    bool ingressSide = true;
+    bool ingressSide;
 };
 
 /// A one-sample Brocade datagram, in the layout appendBrocadeSample in test_FlowKeyFamilies.cpp
@@ -770,10 +780,28 @@ class IngestRig
     }
 
     /// Both figures a flow publishes, after one pass of each rate loop, against the wire totals.
+    /// All samples are on one side. The flow's hop is keyed by the port of that side, which is
+    /// what shows which branch of the ingest took them: the ingress side is keyed by the input
+    /// port and credits the ingress counters, the egress-only side by the output port and the
+    /// egress counters.
     void expectBothFigures(const std::vector<IngestSample>& samples)
     {
+        ASSERT_FALSE(samples.empty());
+        const bool ingress = samples.front().ingressSide;
         const WireTotals wire = wireTotalsOf(samples);
         feedAll(samples);
+
+        const sflow::FlowInfo banked = theFlow();
+        ASSERT_EQ(banked.agentFlowStats.size(), 1u);
+        const auto& [hopKey, hopStats] = *banked.agentFlowStats.begin();
+        EXPECT_EQ(hopKey.interfacePort, ingress ? kIngestInPort : kIngestOutPort)
+            << "the flow's hop is keyed by the port of the side the samples were taken on";
+        EXPECT_EQ(ingress ? hopStats.ingressByteCountCurrent : hopStats.egressByteCountCurrent,
+                  wire.bytes);
+        EXPECT_EQ(ingress ? hopStats.ingresspacketCountCurrent : hopStats.egresspacketCountCurrent,
+                  wire.packets);
+        EXPECT_EQ(ingress ? hopStats.egressByteCountCurrent : hopStats.ingressByteCountCurrent, 0u)
+            << "nothing may be banked on the other side";
 
         // `_in_the_last_sec`: the sliding window, summed over the one hop (no division).
         collector->calAvgFlowSendingRatesImmediately();
@@ -808,7 +836,7 @@ TEST(FlowRateDenominator, FlowIngestScalesEachSampleByItsOwnRateLowThenHigh)
     // 2 x 256 = 512 packets; the wire carried 100 + 200 x 256 = 51 300 B and 1 + 256 = 257
     // packets. The second sample takes the existing-flow branch of the ingest.
     IngestRig rig;
-    rig.expectBothFigures({{100, 1}, {200, 256}});
+    rig.expectBothFigures({{100, 1, true}, {200, 256, true}});
 }
 
 TEST(FlowRateDenominator, FlowIngestScalesEachSampleByItsOwnRateHighThenLow)
@@ -817,7 +845,7 @@ TEST(FlowRateDenominator, FlowIngestScalesEachSampleByItsOwnRateHighThenLow)
     // now 1, so the old figure was 300 B x 1 = 300 B, 2 packets -- 171 times too small. The
     // first sample, at rate 256, takes the new-flow branch of the ingest.
     IngestRig rig;
-    rig.expectBothFigures({{200, 256}, {100, 1}});
+    rig.expectBothFigures({{200, 256, true}, {100, 1, true}});
 }
 
 TEST(FlowRateDenominator, FlowIngestAtOneConstantRateIsWhatItWasBefore)
@@ -826,22 +854,32 @@ TEST(FlowRateDenominator, FlowIngestAtOneConstantRateIsWhatItWasBefore)
     // as when the rate loop multiplied. Passes before the change and after it; it is here so
     // that the change cannot move a constant-rate flow.
     IngestRig rig;
-    rig.expectBothFigures({{100, 256}, {150, 256}, {200, 256}});
+    rig.expectBothFigures({{100, 256, true}, {150, 256, true}, {200, 256, true}});
 }
 
 TEST(FlowRateDenominator, FlowIngestCountsARateOfZeroAsOne)
 {
     // A datagram whose sampling rate field is 0 is worth one frame each, as it was.
     IngestRig rig;
-    rig.expectBothFigures({{100, 0}, {200, 0}});
+    rig.expectBothFigures({{100, 0, true}, {200, 0, true}});
 }
 
 TEST(FlowRateDenominator, FlowIngestScalesAnEgressOnlySampleToo)
 {
     // The egress-only shape (no input port) banks into the egress counters; the same scaling
-    // has to hold there, first at rate 256 and then at rate 1.
+    // has to hold there. The first sample, at 256, is the new-flow branch; the second, at 1,
+    // and the third, at 256 again, are the existing-flow branch -- and only the third can
+    // tell a scaled credit from an unscaled one there, because at rate 1 the two are equal.
     IngestRig rig;
-    rig.expectBothFigures({{200, 256, false}, {100, 1, false}});
+    rig.expectBothFigures({{200, 256, false}, {100, 1, false}, {300, 256, false}});
+}
+
+TEST(FlowRateDenominator, FlowIngestKeepsAProductOfTwoToThe32AndMore)
+{
+    // 1500 bytes at 1 in 4 000 000 stand for 6e9 bytes per sample, past what 32 bits hold. The
+    // second sample takes the existing-flow branch, so the counter itself is past 2^33 as well.
+    IngestRig rig;
+    rig.expectBothFigures({{1500, 4'000'000, true}, {1500, 4'000'000, true}});
 }
 
 TEST(FlowRateDenominator, TheWindowExpiresBytesAndPacketsTogether)
@@ -854,8 +892,27 @@ TEST(FlowRateDenominator, TheWindowExpiresBytesAndPacketsTogether)
     window.push({100 * 256, 256, now - 5'000});
     window.push({200 * 256, 256, now});
     EXPECT_EQ(window.size(), 1u);
-    EXPECT_EQ(window.getSum(), 200u * 256) << "the expired sample's bytes must leave the sum";
-    EXPECT_EQ(window.getPacketSum(), 256u) << "and its packets must leave the packet sum";
+    const sflow::WindowSums sums = window.sums();
+    EXPECT_EQ(sums.scaledBytes, 200u * 256) << "the expired sample's bytes must leave the sum";
+    EXPECT_EQ(sums.scaledPackets, 256u) << "and its packets must leave the packet sum";
+}
+
+TEST(FlowRateDenominator, TheWindowEdgeSampleIsInBothSumsOrNeither)
+{
+    // A sample exactly one window old is still in (the window drops what is MORE than its
+    // interval old), and one millisecond later it is gone -- from both sums at once. Read at one
+    // instant through the seam sumsAt(), because with the real clock the edge cannot be hit.
+    const int64_t stamp = utils::getCurrentTimeMillisSteadyClock();
+    sflow::AutoRefreshQueue window;
+    window.push({100 * 256, 256, stamp});
+
+    const sflow::WindowSums atTheEdge = window.sumsAt(stamp + TIME_UNIT_INTERVAL);
+    EXPECT_EQ(atTheEdge.scaledBytes, 100u * 256);
+    EXPECT_EQ(atTheEdge.scaledPackets, 256u);
+
+    const sflow::WindowSums pastIt = window.sumsAt(stamp + TIME_UNIT_INTERVAL + 1);
+    EXPECT_EQ(pastIt.scaledBytes, 0u);
+    EXPECT_EQ(pastIt.scaledPackets, 0u);
 }
 
 }   // namespace

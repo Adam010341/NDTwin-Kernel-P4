@@ -841,6 +841,17 @@ struct ExtractedSFlowData
 };
 
 /**
+ * @brief The two sums of a sliding window, read at one instant.
+ *
+ * [Co-developed with claude code -- Adam]
+ */
+struct WindowSums
+{
+    uint64_t scaledBytes = 0;
+    uint64_t scaledPackets = 0;
+};
+
+/**
  * @brief Time-based sliding window over packet samples.
  *
  * Maintains a deque of ExtractedSFlowData entries and keeps only those
@@ -869,35 +880,37 @@ class AutoRefreshQueue
         m_queue.push_back(sample);
         m_sum += sample.scaledBytes;
         m_packetSum += sample.scaledPackets;
-        refresh();
+        refresh(steadyNowMs());
     }
 
     /**
-     * @brief Returns the scaled bytes of the samples in the current window.
+     * @brief Returns the scaled bytes and the scaled packets of the samples in the window.
      *
-     * Before returning, the queue is refreshed so that only samples from
-     * the last interval are counted.
+     * [Co-developed with claude code -- Adam]
+     * The queue is refreshed ONCE and both sums are read after that, so a sample is in both
+     * or in neither. Two separate getters, each refreshing on its own, let a sample that
+     * expired between the two calls stay in the bytes and be gone from the packets. The
+     * packets are what the samples stand for, not how many samples there are (that is size()).
      */
-    uint64_t getSum()
+    WindowSums sums()
     {
-        refresh();
-        return m_sum;
+        return sumsAt(steadyNowMs());
     }
 
     /**
-     * @brief Returns the scaled packets of the samples in the current window.
+     * @brief sums() at a given instant (steady clock, milliseconds).
      *
-     * [Co-developed with claude code -- Adam] Same refresh as getSum(). This is the packets the
-     * samples stand for, not how many samples there are (that is size()).
+     * The seam a test uses to put a sample exactly on the edge of the window; production goes
+     * through sums().
      */
-    uint64_t getPacketSum()
+    WindowSums sumsAt(int64_t nowMs)
     {
-        refresh();
-        return m_packetSum;
+        refresh(nowMs);
+        return {m_sum, m_packetSum};
     }
 
     /**
-     * @brief Clears all samples and resets the accumulated sum.
+     * @brief Clears all samples and resets both sums.
      */
     void clear()
     {
@@ -915,17 +928,21 @@ class AutoRefreshQueue
     }
 
   private:
+    static int64_t steadyNowMs()
+    {
+        return duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
     /**
      * @brief Removes samples older than the configured interval.
      *
-     * Compares each sample timestamp against the current time and drops
-     * those that fall outside the time window, updating the running sum.
+     * Compares each sample timestamp against `now` and drops those that fall outside the
+     * time window, taking each one's scaled bytes and scaled packets out of the two sums.
      */
-    void refresh()
+    void refresh(int64_t now)
     {
-        int64_t now = duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
         while (!m_queue.empty() && now - m_queue.front().timestampInMilliseconds > m_interval)
         {
             m_sum -= m_queue.front().scaledBytes;
@@ -1070,9 +1087,9 @@ class BoundedWords
  *
  * @details These counters are meant to be monotonic, so the rate loop subtracted them directly.
  * They are `uint64_t`, so any reading that goes backwards does not produce a small negative number
- * -- it wraps to about **1.8e19**. That is then multiplied by 8 and by the sampling rate and
- * reported as a flow's bit rate, and it sails past `MICE_FLOW_UNDER_THRESHOLD` (10 Mbps) into the
- * elephant-flow classification.
+ * -- it wraps to about **1.8e19**. That is then multiplied by 8 (the counters already hold
+ * the sampling rate) and reported as a flow's bit rate, and it sails past
+ * `MICE_FLOW_UNDER_THRESHOLD` (10 Mbps) into the elephant-flow classification.
  *
  * A counter going backwards is not hypothetical. It happened whenever two sFlow worker threads
  * raced on a newly created flow: the loser's branch *assigned* the byte count instead of

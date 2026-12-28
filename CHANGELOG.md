@@ -13,12 +13,11 @@ Refer to the git log for more details if you wish.
 #### Kernel
 
 - A flow's sending rate was worked out by multiplying every sample banked in the interval by
-  the sampling rate of the last sample. When one link reported the same flow at two sampling
-  rates within one interval (1 in 1 and 1 in 256, say), the rate came out wrong by up to 256
-  times: a flow of 1000 packets/s read between 41 and 2783 on a live fabric. Each sample is now
-  counted at its own sampling rate when it arrives, for both the rate over the last second
-  (`..._in_the_last_sec`) and the periodic rate (`..._in_the_proceeding_1sec_timeslot`), in
-  bits and in packets. A flow sampled at one
+  the sampling rate of the last sample. When one link reports the same flow at two sampling
+  rates within a second (1 in 1 and 1 in 256, say), the rate came out wrong by up to 256
+  times. Each sample is now counted at its own sampling rate when it arrives, for both the
+  rate over the last second (`..._in_the_last_sec`) and the periodic rate
+  (`..._in_the_proceeding_1sec_timeslot`), in bits and in packets. A flow sampled at one
   constant rate reads the same as before. Tested with the same flow sampled at two rates in
   either order; not yet run on a live fabric. (#N)
 
