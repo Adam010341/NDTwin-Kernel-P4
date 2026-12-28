@@ -21,7 +21,7 @@ Refer to the git log for more details if you wish.
   emitter's statistics line gains eight fields after `enobufs`: `flows_watched` (flows with a rule
   now), `watch_added`, `watch_changed`, `watch_removed` (rule changes), `watch_refused` (tc refused),
   `watch_full` (no free place), `watch_throttled` (the second's time for tc spent) and
-  `watch_errors`. Run on a live fabric on 2026-12-28 (bmv2). (#N)
+  `watch_errors`. Run on a live fabric on 2026-12-28 (bmv2). (#238)
 
 ### Fixed
 
