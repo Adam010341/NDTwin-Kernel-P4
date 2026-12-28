@@ -8,6 +8,21 @@ Refer to the git log for more details if you wish.
 
 ## Unreleased
 
+### Added
+
+#### P4 proxy
+
+- With link telemetry, a low-rate flow is followed once one of its packets has been sampled: the
+  emitter puts a `tc` rule for exactly that flow on every sampled interface, which samples 10 to 20
+  of its packets a second at its own rate, so the flow's observed `path` is seen every second and it
+  stays in the default flow list. Up to 64 flows at a time (`LINK_FLOW_WATCH` in
+  `p4_proxy/mininet/link_telemetry.py`, 0 turns it off); a flow of 1280 packets a second or more has
+  no rule, since it needs none. It needs packet-rate policing in the kernel and in `tc`; where `tc`
+  refuses the rule, the emitter's log says so once and sampling stays at 1 in 256. The emitter's
+  statistics line gains `flows_watched`, `watch_added`, `watch_changed`, `watch_removed`,
+  `watch_refused`, `watch_full`, `watch_throttled` and `watch_errors` at its end. Not yet verified on
+  a live fabric. (#N)
+
 ### Fixed
 
 #### P4 proxy

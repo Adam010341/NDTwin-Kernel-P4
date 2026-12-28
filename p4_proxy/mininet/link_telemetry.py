@@ -67,6 +67,13 @@ LINK_TELEMETRY_MANIFEST = "/tmp/ndtwin_link_telemetry.json"
 #: two ways at once.
 LINK_SAMPLE_RATE = 256
 
+#: How many low-rate flows the emitter follows at once (flow_watch.py): after one sample of a
+#: flow, a rule for exactly that flow on every sampled interface samples it at its own rate, so
+#: its path is seen every second. 0 turns it off. Recorded in the manifest as `flow_watch`,
+#: which is where the emitter reads it; a manifest without the key follows none.
+#: [Co-developed with claude code -- Adam]
+LINK_FLOW_WATCH = 64
+
 #: `trunc 128` -- the bytes of each sampled frame the kernel copies up. Matches
 #: sflow_emitter.DEFAULT_MAX_HEADER_BYTES and OVS's `header=128`: the twin reads the 5-tuple
 #: out of the first ~40 bytes, and a truncation the collector does not expect would change the
@@ -166,6 +173,7 @@ class LinkTelemetryPlan:
 
     switches: Tuple[SwitchPlan, ...] = ()
     rate: int = LINK_SAMPLE_RATE
+    flow_watch: int = LINK_FLOW_WATCH
     trunc: int = LINK_SAMPLE_TRUNC
     group: int = LINK_SAMPLE_GROUP
     ifindex_width: int = IFINDEX_WIDTH_BITS
@@ -415,6 +423,7 @@ def manifest_document(plan, emitter_pid, log_path=None, identity=None):
         "start_time": identity.get("start_time"),
         "log": log_path or LINK_TELEMETRY_LOG,
         "rate": plan.rate,
+        "flow_watch": plan.flow_watch,
         "trunc": plan.trunc,
         "group": plan.group,
         "ifindex_width": plan.ifindex_width,
