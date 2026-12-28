@@ -1625,6 +1625,18 @@ FlowLinkUsageCollector::handlePacket(char* buffer, size_t len)
                 AgentKey agentKey = {agentIp, relevantPort};
 
                 // [Co-developed with claude code -- Adam]
+                // What this one sample stands for on the wire: one frame in `samplingRate`, so
+                // frameLength x samplingRate bytes and samplingRate packets, with a rate of 0
+                // counted as 1. The flow's counters and its sliding window hold these scaled
+                // figures and nothing downstream multiplies them again, so two samples of one
+                // flow taken at different rates (rate 1 and rate 256 on the same link) each
+                // count at their own. 64-bit arithmetic: frameLength is 32 bits and the rate is
+                // up to 32 bits.
+                const uint64_t sampleRate = (samplingRate > 0) ? samplingRate : 1;
+                const uint64_t scaledBytes = uint64_t(frameLength) * sampleRate;
+                const uint64_t scaledPackets = sampleRate;
+
+                // [Co-developed with claude code -- Adam]
                 // One lock taken *before* the lookup and held across the branch, rather than one
                 // per branch after it. Two separate defects were fixed by moving it:
                 //
@@ -1662,23 +1674,24 @@ FlowLinkUsageCollector::handlePacket(char* buffer, size_t len)
                                         info.isPureAck);
 
                     auto& stats = info.agentFlowStats[agentKey];
-                    stats.samplingRate = samplingRate;
 
                     if (isIngress)
                     {
-                        stats.ingressByteCountCurrent += uint64_t(frameLength);
-                        stats.ingresspacketCountCurrent += 1;
+                        stats.ingressByteCountCurrent += scaledBytes;
+                        stats.ingresspacketCountCurrent += scaledPackets;
                     }
                     else
                     {
-                        stats.egressByteCountCurrent += uint64_t(frameLength);
-                        stats.egresspacketCountCurrent += 1;
+                        stats.egressByteCountCurrent += scaledBytes;
+                        stats.egresspacketCountCurrent += scaledPackets;
                     }
 
                     // log time
                     // utils::logCurrentTimeSystemClock();
 
-                    stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
+                    stats.packetQueue.push({scaledBytes,
+                                            scaledPackets,
+                                            utils::getCurrentTimeMillisSteadyClock()});
                     info.endTime = utils::getCurrentTimeMillisSystemClock();
                     observed::recordHop(info,
                                         agentIp,
@@ -1698,22 +1711,23 @@ FlowLinkUsageCollector::handlePacket(char* buffer, size_t len)
 
                     // Initialize stats for the new flow
                     auto& stats = info.agentFlowStats[agentKey];
-                    stats.samplingRate = samplingRate;
                     if (isIngress)
                     {
-                        stats.ingressByteCountCurrent = uint64_t(frameLength);
+                        stats.ingressByteCountCurrent = scaledBytes;
                         stats.egressByteCountCurrent = 0;
-                        stats.ingresspacketCountCurrent = 1;
+                        stats.ingresspacketCountCurrent = scaledPackets;
                         stats.egresspacketCountCurrent = 0;
                     }
                     else
                     {
-                        stats.egressByteCountCurrent = uint64_t(frameLength);
+                        stats.egressByteCountCurrent = scaledBytes;
                         stats.ingressByteCountCurrent = 0;
-                        stats.egresspacketCountCurrent = 1;
+                        stats.egresspacketCountCurrent = scaledPackets;
                         stats.ingresspacketCountCurrent = 0;
                     }
-                    stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
+                    stats.packetQueue.push({scaledBytes,
+                                            scaledPackets,
+                                            utils::getCurrentTimeMillisSteadyClock()});
                     observed::recordHop(info,
                                         agentIp,
                                         inputPort,
@@ -2455,15 +2469,16 @@ FlowLinkUsageCollector::calAvgFlowSendingRatesImmediately()
         for (auto& [link_key, stats] : info.agentFlowStats)
         {
             AutoRefreshQueue& packetQueueTemp = stats.packetQueue;
-            uint32_t currentSamplingRate = (stats.samplingRate > 0) ? stats.samplingRate : 1;
             if (packetQueueTemp.size())
             {
                 hopsCounter++;
 
-                uint64_t estimatedBytes =
-                    static_cast<uint64_t>(packetQueueTemp.getSum()) * currentSamplingRate;
-                uint64_t estimatedPackets =
-                    static_cast<uint64_t>(packetQueueTemp.size()) * currentSamplingRate;
+                // [Co-developed with claude code -- Adam]
+                // The window already holds what its samples stand for (each was scaled by its
+                // own sampling rate when it was banked), so these two are sums, not products.
+                // size() only says whether the hop has a sample in the window.
+                uint64_t estimatedBytes = packetQueueTemp.getSum();
+                uint64_t estimatedPackets = packetQueueTemp.getPacketSum();
 
                 accumulatedEstimatedBytes += estimatedBytes;
                 accumulatedEstimatedPackets += estimatedPackets;

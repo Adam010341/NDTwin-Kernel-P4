@@ -120,7 +120,9 @@ ANNOTATION_SOURCE='        auto pathIt = row.find("computed_path");'
 ROW_PATH='        j["path"] = observed::pathToJson(observed::shownPath(flowInfo));'
 ROW_COMPUTED='        j["computed_path"] = observed::pathToJson(flowInfo.flowPath);'
 LOOP_CALL='        updateObservedPaths();'
-INGEST_NEW='                    stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
+INGEST_NEW='                    stats.packetQueue.push({scaledBytes,
+                                            scaledPackets,
+                                            utils::getCurrentTimeMillisSteadyClock()});
                     observed::recordHop(info,'
 INGEST_EXISTING='                    info.endTime = utils::getCurrentTimeMillisSystemClock();
                     observed::recordHop(info,'
@@ -654,7 +656,9 @@ mutate "W13 a link into a host is not checked: the host test serves it first" "$
 
 mutate "G1 a new flow's first sample records no hop" "$COLL" \
 "$INGEST_NEW" \
-'                    stats.packetQueue.push({frameLength, utils::getCurrentTimeMillisSteadyClock()});
+'                    stats.packetQueue.push({scaledBytes,
+                                            scaledPackets,
+                                            utils::getCurrentTimeMillisSteadyClock()});
                     if (false) observed::recordHop(info,' \
     FlowKeyFamiliesTest.ASampleRecordsWhereItWasTakenOnItsFlow
 
